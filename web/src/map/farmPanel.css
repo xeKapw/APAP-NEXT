@@ -1,0 +1,7 @@
+@import '../plugins.css';
+.farm-panel {background:var(--panel)}
+.farm-panel summary {cursor:pointer; padding:10px 0; color:var(--green-text)}
+.base-list {display:grid;gap:8px;background:var(--wash);border-radius:14px;padding:14px}
+.base-list .camp-stats {display:block;margin-top:4px;line-height:1.5;color:var(--green-text)}
+.leaflet-container .wp.station {background:#b74c12;color:white;border:2px solid white;box-shadow:0 0 0 3px #ffb15798;border-radius:8px}
+.farm-panel .button.primary {height:43px}

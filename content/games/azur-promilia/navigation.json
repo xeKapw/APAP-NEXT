@@ -1,12 +1,13 @@
 {
   "namespace": "ap",
-  "pages": ["ap.world", "ap.menu", "ap.map", "ap.region", "ap.daily", "ap.mail", "ap.home", "ap.buildings", "ap.mill", "ap.hatch"],
+  "pages": ["ap.world", "ap.menu", "ap.map", "ap.region", "ap.daily", "ap.mail", "ap.home", "ap.buildings", "ap.mill", "ap.smelt", "ap.hatch"],
   "edges": [
     {"id":"ap.openHome","from":"ap.menu","to":"ap.home","cost":1,"hit":"homeEntry"},
     {"id":"ap.openBuildings","from":"ap.home","to":"ap.buildings","cost":1,"hit":"manage"},
     {"id":"ap.exitHome","from":"ap.home","to":"ap.menu","cost":1,"binding":"menu"},
     {"id":"ap.exitBuildings","from":"ap.buildings","to":"ap.home","cost":1,"binding":"menu"},
     {"id":"ap.exitMill","from":"ap.mill","to":"ap.buildings","cost":1,"binding":"menu"},
+    {"id":"ap.exitSmelt","from":"ap.smelt","to":"ap.buildings","cost":1,"binding":"menu"},
     {"id":"ap.exitHatch","from":"ap.hatch","to":"ap.buildings","cost":1,"binding":"menu"},
     {"id":"ap.openMenu","from":"ap.world","to":"ap.menu","binding":"menu","cost":1},
     {"id":"ap.avatar","from":"ap.world","to":"ap.menu","hit":"menu","cost":1.2},

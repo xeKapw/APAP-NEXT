@@ -10,6 +10,7 @@ internal sealed class MenuReturn
     private long _sentFrame;
     private long? _worldSince;
     private int _attempts;
+    public bool Exhausted => _attempts >= 3;
 
     public void Reset()
     {
@@ -29,7 +30,7 @@ internal sealed class MenuReturn
             _worldSince = null;
             if (_attempts != 0 && now - _sentAt < 1650) return Action.Wait;
             if (_attempts != 0 && scene.FrameId == _sentFrame) return Action.Review;
-            if (_attempts >= 3) return Action.Review;
+            if (Exhausted) return Action.Review;
             _attempts++;
             _sentAt = now;
             _sentFrame = scene.FrameId;

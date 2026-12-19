@@ -6,7 +6,8 @@ namespace Apap.Plugins.Home;
 
 public sealed partial class HomeTask
 {
-    private bool _started, _scanComplete, _aborted;
+    private bool _started, _scanComplete;
+    private bool _surveyTargets;
     private DateTimeOffset _wake, _measured;
     private int[]? _targets;
     private int _number, _slot;
@@ -35,7 +36,14 @@ public sealed partial class HomeTask
             _targets = initial ? Plans.Select(p => p.Number).ToArray() : HomeSchedule.Due(Plans, now);
             if (_targets.Length == 0) _targets = null;
         }
-        if (_hatch && _targets == null) schedule.Index = index with { Scanned = default, Nests = [] };
+        _surveyTargets = false;
+        if (initial && !refresh && buildings.Complete && index.BuildingsChecked >= (_hatch ? index.Scanned : index.MillChecked))
+        {
+            var numbers = buildings.Numbers(job.Plugin);
+            _surveyTargets = numbers.Length > 0 && numbers.Length <= Count;
+            _targets = _surveyTargets ? numbers : null;
+        }
+        if (_hatch && (_targets == null || _surveyTargets)) schedule.Index = index with { Scanned = default, Nests = [] };
         run.Update(run.Live with { GoalIndex = 0, Status = _targets == null ? "home.scanning" : "home.locating" });
         Next(Phase.Search, run, 90000);
     }
@@ -52,6 +60,7 @@ public sealed partial class HomeTask
 
     private StepResult Rescan(RunContext run, bool inside)
     {
+        _surveyTargets = false;
         run.Log.Add("home.rescan");
         if (_hatch) schedule.Index = schedule.Index with { Scanned = default, Nests = [] };
         else schedule.Index = schedule.Index with { Mill = 0 };
@@ -147,10 +156,10 @@ public sealed partial class HomeTask
 
     private StepResult SavePlan(RunContext run)
     {
-        var plan = HomeSchedule.Plan(_number, _times, _scrolls - 1, _measured);
+        var plan = HomeSchedule.Plan(_number, _times, _scrolls - 1, _measured, lead: job.AutoVisit ? 0 : 30);
         schedule.Index = schedule.Index with { Nests = Plans.Where(p => p.Number != _number).Append(plan).OrderBy(p => p.Number).ToArray() };
         run.Log.Add(plan.Ends == null ? "hatch.unknown" : "hatch.planned",
             $"NO.{_number} / [{string.Join(", ", _times)}] s / {plan.Visit.ToLocalTime():MM-dd HH:mm}");
-        return Finish(run, _idle > 0);
+        return Finish(run, _idle > 0 ? "home.partial" : null);
     }
 }

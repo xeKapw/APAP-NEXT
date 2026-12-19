@@ -20,7 +20,7 @@ public sealed record DiscoveryCounts(string Key, int Mini, int World, bool Revie
 {
     internal static DiscoveryCounts? Read(Discovery item)
     {
-        if (!item.Source.StartsWith("patrol:", StringComparison.Ordinal)) return null;
+        if (KiboResources.RunId(item) == null) return null;
         var parts = item.Detail.Split('|');
         if (parts is not [("discovery.near" or "discovery.bearings"), _, _, ..] ||
             parts.Length > 4 || parts.Length == 4 && parts[3] != "review" ||
@@ -31,7 +31,8 @@ public sealed record DiscoveryCounts(string Key, int Mini, int World, bool Revie
 
 // The reported position is always the original measurement. Snapping is a reversible display choice.
 public sealed record MappedDiscovery(long Id, DateTimeOffset Time, string Kind, WorldPoint Position,
-    string MapId, string Source, string Detail, KiboAnchor? Habitat, string? Association, DiscoveryCounts? Counts);
+    string MapId, string Source, string Detail, KiboAnchor? Habitat, string? Association, DiscoveryCounts? Counts, string? Review,
+    bool Farm = false, bool Encounter = false, bool Unlocated = false);
 
 public sealed partial class KiboResources
 {
@@ -65,7 +66,8 @@ public sealed partial class KiboResources
                 match = Association(map, snapshot, item);
             }
             items.Add(new(item.Id, item.Time, item.Kind, item.Position, item.MapId, item.Source,
-                item.Detail, match.Habitat, match.Association, DiscoveryCounts.Read(item)));
+                item.Detail, match.Habitat, match.Association, DiscoveryCounts.Read(item), item.Review,
+                FarmSource(item), Encounter(item), Encounter(item) && item.Detail.EndsWith("|unknown", StringComparison.Ordinal)));
         }
         return new(rows.Count, items);
     }
@@ -112,7 +114,7 @@ public sealed partial class KiboResources
         private Dictionary<long, KiboAssociation> Resolve(DiscoverySnapshot batch)
         {
             var decisions = new Dictionary<long, KiboAssociation>();
-            var claims = new Dictionary<(DateTime Day, string SiteId), List<long>>();
+            var claims = new Dictionary<(DateTime Day, string SiteId, bool Farm), List<long>>();
             foreach (var (id, reading) in batch.Measurements)
             {
                 var item = reading.Item;
@@ -120,7 +122,7 @@ public sealed partial class KiboResources
                 var match = Match(reading);
                 decisions[id] = match;
                 if (match.Habitat is not { } site) continue;
-                var key = (item.Time.LocalDateTime.Date, site.Id);
+                var key = (item.Time.LocalDateTime.Date, site.Id, FarmSource(item));
                 if (!claims.TryGetValue(key, out var ids)) claims[key] = ids = [];
                 ids.Add(id);
             }
@@ -132,7 +134,7 @@ public sealed partial class KiboResources
             return decisions;
         }
 
-        private KiboAssociation Match(DiscoveryMeasurement reading)
+        public KiboAssociation Match(DiscoveryMeasurement reading)
         {
             var p = reading.Item.Position;
             if (_grid.Count == 0) return new("unavailable");

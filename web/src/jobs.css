@@ -9,19 +9,7 @@
 .job-options .field > span, .job-options .switch-field { font-size: 12px; }
 .compact-stack { gap: 8px; }
 .label { font-size: 13px; color: var(--sub); }
-.empty-route {
-  padding: 12px; text-align: left; display: flex; align-items: center; gap: 10px; width: 100%; font-size: 13px;
-  border: 1px dashed var(--edge); border-radius: 8px; background: var(--muted); color: var(--sub);
-}
-.empty-route:hover { border-color: var(--bright); background: var(--wash); color: var(--green-text); }
-.empty-route > span { flex: 1; }
-.empty-route small { display: block; margin-top: 4px; line-height: 1.5; }
 .job-buttons .button { height: 39px; }
-.check-list { max-height: 38vh; overflow-y: auto; border: 1px solid var(--stroke); border-radius: 8px; }
-.check-row { padding: 10px 12px; display: flex; gap: 9px; align-items: center; cursor: pointer; font-size: 13px; }
-.check-row + .check-row { border-top: 1px solid var(--stroke); }
-.check-row:hover { background: var(--muted); }
-.check-row:has(input:checked) { background: var(--wash); color: var(--green-text); }
 .frame {
   background: var(--muted); border-radius: 7px; overflow: hidden; position: relative;
   min-height: 86px; display: flex; align-items: center; justify-content: center; gap: 7px;
@@ -37,25 +25,18 @@
 .run-progress progress::-webkit-progress-value { background: var(--bright); }
 .stat-grid { display: flex; flex-direction: column; gap: 10px; }
 .stat-grid .fact > span { flex: none; }
-.job-list, .log-list { padding: 0; list-style: none; }
-.job-list > li, .log-list > li {
+.log-list { padding: 0; list-style: none; }
+.log-list > li {
   display: flex; align-items: center; gap: 14px; padding: 13px var(--section);
   border-bottom: 1px solid var(--stroke); min-width: 0;
 }
-.job-list > li:last-child, .log-list > li:last-child { border-bottom: 0; }
-.job-list > li > svg { color: var(--green-text); }
-.job-list .actions { gap: 1px; }
-.queue-number { color: var(--dim); font-size: 12px; }
+.log-list > li:last-child { border-bottom: 0; }
 .export-routes {
   max-height: min(145px, 22vh); overflow: auto; margin: 0; padding: 10px 12px 10px 30px;
   font-size: 13px; color: var(--sub); background: var(--muted); border-radius: 7px; line-height: 1.7;
 }
-.job-descriptor { display: flex; flex-direction: column; gap: 4px; }
 .log-panel { gap: 0; }
 .log-list > li { align-items: baseline; font-size: 13px; color: var(--sub); }
 .log-list time { font-size: 12px; color: var(--dim); flex: none; }
 .log-list small { display: block; margin-top: 4px; }
 .muted-row { font-size: 13px; padding: var(--section); text-align: center; color: var(--dim); }
-.task-modes .segments { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.mill-recipes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-.mill-recipes .check-row { padding: 6px 8px; border: 1px solid var(--stroke); border-radius: 6px; }

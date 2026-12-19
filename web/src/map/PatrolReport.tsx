@@ -3,7 +3,6 @@ import { ChevronDown, History, Route } from 'lucide-react'
 import { desktop, request, useActive, useRunId } from '../bridge'
 import type { HistoryRow, Snapshot } from '../model'
 import { elapsed, mapName, t, time } from '../text'
-import { notify, useAction } from '../ui'
 import { useWorkspace } from '../workspace'
 import './patrolReport.css'
 
@@ -25,9 +24,8 @@ export function RemainingPatrol({ data }: { data: Snapshot }) {
 export function PatrolReport() {
   const active = useActive()
   const runId = useRunId()
-  const { inspect, setHistory, page } = useWorkspace()
+  const { setHistory, page } = useWorkspace()
   const [last, setLast] = useState<HistoryRow | null>(null)
-  const { busy, run } = useAction()
   useEffect(() => {
     if (!desktop || active || page !== 'map') return
     let live = true
@@ -59,11 +57,7 @@ export function PatrolReport() {
       {last.goalCount > last.goalIndex && !done && <span>{t('patrol.beforePoint', { n: last.goalIndex + 1 })}</span>}
       {last.reason && <span>{t(last.reason)}</span>}
       <div className="h-stack">
-        <button className="link" disabled={busy} onClick={() => run(async () => {
-          const chunk = await request('track', { id: last.id })
-          if (chunk.points.length) inspect({ row: last, track: [chunk] })
-          else notify(t('history.noTrack'))
-        })}><Route size={14}/>{t('history.showTrack')}</button>
+        <button className="link" onClick={() => setHistory('history', 'patrol', last.id)}><Route size={14}/>{t('history.showTrack')}</button>
         <button className="link" onClick={() => setHistory('history')}>{t('history.history')}</button>
       </div>
     </div>

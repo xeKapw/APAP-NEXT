@@ -1,5 +1,6 @@
 using Apap.Games.AzurPromilia;
 using Apap.Plugins.Patrol;
+using Apap.Plugins.Farm;
 using Apap.Plugins.Rewards;
 using Apap.Plugins.Home;
 using Apap.Windows;
@@ -12,16 +13,27 @@ internal sealed partial class Workbench : IAsyncDisposable
     private static readonly string VersionText = Build.ToString(3);
     private readonly string _root;
     private readonly HomeSchedule _homeSchedule = new();
+    private readonly HatchAlarm _hatchAlarm = new();
     private HomeIndex? _savedIndex;
     private string IndexFile => Path.Combine(_root, "home-index.json");
     private readonly string _settingsFile;
+    private string TurnFile => Path.Combine(_root, "turn-calibration.json");
+    private string FlightFile => Path.Combine(_root, "flight-speed.json");
+    private readonly FlightSpeed _flightSpeed;
+    private FlightEstimate? _savedFlight;
+    private volatile TurnCalibration _turn;
+    private TurnEstimate? _savedTurn;
+    private long _nextTurnSave;
+    private readonly Lock _turnSave = new();
     private readonly string _content;
     private readonly RecentLog _log;
     private readonly Diagnostics _diagnostics;
     private readonly AtlasTiles _tiles = new();
     private readonly RunJournal _journal;
     private readonly GameDevice _device;
+    private readonly GameProcessTuning _processTuning;
     private readonly Engine _engine;
+    private volatile Exploration? _exploration;
     private readonly SemaphoreSlim _changes = new(1, 1);
     private readonly Lock _control = new();
     private readonly Func<string, string> _text;
@@ -56,6 +68,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         return asset == null ? null : _tiles.RenderOverview(asset.Value.Path, asset.Value.Atlas);
     }
     private volatile Dictionary<string, string> _runMaps = [];
+    private volatile Dictionary<string, Route> _patrolRoutes = [];
     public string Root => _root;
 
     public string? IconPath(string name)
@@ -100,12 +113,33 @@ internal sealed partial class Workbench : IAsyncDisposable
                 _log.Add("storage.settings");
             }
         }
+        if (File.Exists(TurnFile))
+        {
+            try { _savedTurn = JsonFile.Read<TurnEstimate>(TurnFile); }
+            catch (Exception ex) when (ex is IOException or JsonException or DataError or UnauthorizedAccessException)
+            {
+                NoteFault(ex);
+            }
+        }
+        _turn = new(_settings.TurnProfile(), _savedTurn);
+        _savedTurn = _turn.Estimate;
+        if (File.Exists(FlightFile))
+        {
+            try { _savedFlight = JsonFile.Read<FlightEstimate>(FlightFile); }
+            catch (Exception ex) when (ex is IOException or JsonException or DataError or UnauthorizedAccessException)
+            {
+                NoteFault(ex);
+            }
+        }
+        _flightSpeed = new(_savedFlight);
         _library = new GameLibrary(_root, _content, Build, _settings.GameLocale, _log, ValidateJob);
         _diagnostics = new(root, _log);
-        _journal = new(Path.Combine(_root, "records"), _log);
-        _device = new GameDevice(Emergency);
+        _journal = new(Path.Combine(_root, "records"), _log) { IsNewDiscovery = IsNewDiscovery };
+        _device = new GameDevice(Emergency, ScreenshotShortcut);
+        _processTuning = new(_log);
         _engine = new(_journal, _log, _device.Acquire, _device.Claim, _device.Revoke, _device.Send);
-        _device.Configure(new DeviceOptions(StopKey: _settings.Device.StopKey));
+        _processTuning.Configure(_settings.Device, _settings.ExcludeFirstCore, _settings.GamePriority);
+        LoadOverlay();
     }
 
     private void Emergency()
@@ -113,6 +147,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         lock (_control)
         {
             _intent++;
+            _hatchAlarm.Cancel();
             _engine?.Stop();
             UnbindIdle();
         }
@@ -124,6 +159,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         lock (_control)
         {
             _intent++;
+            _hatchAlarm.Cancel();
             _engine.Stop();
             UnbindIdle();
         }
@@ -134,12 +170,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         lock (_control)
         {
             _intent++;
-            if (_engine.View().Plugin == "hatch")
-            {
-                _engine.Stop();
-                UnbindIdle();
-            }
-            else _engine.Pause();
+            _engine.Pause();
         }
     }
 
@@ -155,9 +186,9 @@ internal sealed partial class Workbench : IAsyncDisposable
             else if (command == "resume")
             {
                 _engine.Resume();
-                shouldFocus = true;
+                shouldFocus = _engine.View().Plugin != Exploration.Spec.Id;
             }
-            else if (command == "start") _intent++;
+            else if (command is "start" or "explore") _intent++;
             current = _intent;
         }
         if (shouldFocus && _device.FocusWindow()) _log.Add("device.focused");
@@ -167,13 +198,18 @@ internal sealed partial class Workbench : IAsyncDisposable
     private void UnbindIdle()
     {
         if (!_deviceBound || _engine.Active) return;
-        _device.Configure(new DeviceOptions(StopKey: _settings.Device.StopKey));
+        _exploration = null;
+        BindIdle();
         _deviceBound = false;
     }
 
     public object Snapshot(bool withPreview)
     {
+        DateTimeOffset? hatchVisit;
+        lock (_control) hatchVisit = _hatchAlarm.Due;
         var state = _engine.View();
+        var exploration = state.Plugin == Exploration.Spec.Id && state.State is RunState.Running or RunState.Paused
+            ? _exploration : null;
         var live = state.Live;
         var settings = _settings;
         using var frame = _device.Acquire();
@@ -182,14 +218,22 @@ internal sealed partial class Workbench : IAsyncDisposable
         string? preview = withPreview ? _diagnostics.Preview(frame, state.RunId, include, device.Fps) : null;
         return new
         {
+            Screenshot = _shot, ScreenshotKeyReady = _device.ScreenshotKeyReady,
+            LearnedTurn = _turn.Estimate.Learned,
+            FlightSpeed = _flightSpeed.Estimate == null ? (double?)null : _flightSpeed.Effective(Environment.TickCount64),
             Nests = _homeSchedule.Index.Nests ?? [],
-            state.RunId, state.State, state.Plugin, state.RouteId, MapId = _runMaps.GetValueOrDefault(state.RouteId, ""),
-            RouteName = state.Plugin is "rewards" or "mill" or "hatch" ? _text(state.RouteName) : state.RouteName,
+            HatchVisit = hatchVisit,
+            OverlayOptions = _overlayOptions, OverlayStatus = _overlayStatus,
+            Wiki = _wiki is { } wiki ? new { wiki.Version, wiki.Updated, Count = wiki.Points.Length, Done = _collected.Count } : null,
+            state.RunId, state.State, state.Workflow, state.Plugin, state.RouteId, MapId = _runMaps.GetValueOrDefault(state.RouteId, ""),
+            Explore = exploration?.Options, Coverage = exploration?.Options.Scan == true ? exploration.Coverage() : null,
+            RouteName = state.Plugin is "rewards" or "mill" or "hatch" or "harvest" or "smelt" or "explore" ? _text(state.RouteName) : state.RouteName,
             state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page, live.CompletedActions,
-            live.Overlay, live.GoalIndex, live.Target, live.Pose, live.HeadingDeg, live.CameraDeg,
-            live.Confidence, state.Measured, Prediction = live.Prediction ?? [], Rejoin = live.Rejoin ?? [],
+            RemainingSeconds = Math.Max(0, live.WaitUntilMs - Environment.TickCount64 + 999) / 1000,
+            live.Overlay, live.GoalIndex, live.Target, live.Pose, live.PoseMs, live.Mounted, live.Flying, live.HeadingDeg, live.CameraDeg,
+            live.Confidence, state.Measured, state.MeasuredCount, Prediction = live.Prediction ?? [], Rejoin = live.Rejoin ?? [],
             Device = device, FrameAgeMs = frame == null ? -1 : Math.Max(0, Environment.TickCount64 - frame.CapturedMs),
-            Logs = _log.Lines(), Preview = settings.ShowPreview ? preview : ""
+            Logs = _log.Lines(), Preview = settings.ShowPreview && frame != null ? preview : ""
         };
     }
 
@@ -212,12 +256,70 @@ internal sealed partial class Workbench : IAsyncDisposable
         return key;
     }
 
-    public void Maintain()
+    public void Maintain(bool preview)
     {
-        lock (_control) UnbindIdle();
+        lock (_control)
+        {
+            if (preview && !_closed && _settings.ShowPreview && !_engine.Active)
+            {
+                _device.Configure(_settings.Device, previewOnly: !_overlayOptions.Enabled);
+                _deviceBound = true;
+                _exploration = null;
+            }
+            else UnbindIdle();
+        }
+        TryHatchVisit();
         SaveHomeIndex();
+        SaveTurn();
         _diagnostics.TraceIfEnabled(_settings.Developer);
         _tiles.TrimIdle();
+    }
+
+    private void TryHatchVisit()
+    {
+        int intent;
+        lock (_control)
+        {
+            if (_closed || _hatchAlarm.Due == null || !_changes.Wait(0)) return;
+            intent = _intent;
+        }
+        try
+        {
+            lock (_control)
+            {
+                if (_closed || intent != _intent || !_hatchAlarm.Take(DateTimeOffset.UtcNow, _engine.Active)) return;
+            }
+            Start([new Job("hatch", AutoVisit: true)], intent, null, revisit: true);
+            _log.Add("hatch.waking");
+        }
+        catch (Exception error) when (error is DataError or IOException or UnauthorizedAccessException)
+        {
+            _log.Add("hatch.wakeFailed", error.Message);
+        }
+        finally { _changes.Release(); }
+    }
+
+    private void SaveTurn(bool flush = false)
+    {
+        lock (_turnSave)
+        {
+            if (_flightSpeed.Estimate is { } flight && flight != _savedFlight)
+            {
+                try { JsonFile.Save(FlightFile, flight); _savedFlight = flight; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
+            }
+            var current = _turn.Estimate;
+            if (current == _savedTurn || (!flush && Environment.TickCount64 < _nextTurnSave)) return;
+            _nextTurnSave = Environment.TickCount64 + 10_000;
+            try { JsonFile.Save(TurnFile, current); _savedTurn = current; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
+        }
+    }
+
+    private void ResetTurn()
+    {
+        _turn = new(_settings.TurnProfile());
+        SaveTurn(flush: true);
     }
 
     private void SaveHomeIndex()
@@ -228,28 +330,73 @@ internal sealed partial class Workbench : IAsyncDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
     }
 
+    private static readonly PluginSpec[] Plugins = [Patrol.Spec, Farm.Spec, Rewards.Spec, Harvest.Spec, Smelt.Spec, HomeTask.Mill, HomeTask.Hatch];
+
     private static void ValidateJob(Job job)
     {
         if (job == null || job.Rounds is < 1 or > 999) throw new DataError("error.job");
-        bool valid = job.Plugin == Patrol.Spec.Id ? Patrol.Accepts(job) :
+        if (job.AutoVisit && (job.Plugin != "hatch" || job.Loop)) throw new DataError("error.job");
+        bool valid = job.Plugin == Farm.Spec.Id ? Farm.Accepts(job) :
+            job.Plugin == Patrol.Spec.Id ? Patrol.Accepts(job) :
             job.Plugin == Rewards.Spec.Id ? Rewards.Accepts(job) :
+            job.Plugin == Harvest.Spec.Id ? Harvest.Accepts(job) :
+            job.Plugin == Smelt.Spec.Id ? Smelt.Accepts(job) :
             job.Plugin is "mill" or "hatch" ? HomeTask.Accepts(job) : throw new DataError("error.plugin");
         if (!valid) throw new DataError("error.job");
     }
 
-    private void Start(Job[] jobs, int intent)
+    private void Explore(string mapId, ExploreOptions mode, int intent)
+    {
+        var assets = _library.Assets();
+        var settings = _settings;
+        if (mapId != assets.Atlas.Id) throw new DataError("error.cancelled");
+        if ((mode.Locate || mode.Scan) && assets.MapPath == null) throw new DataError("atlas.required");
+        if (mode.Rotate)
+        {
+            var keys = settings.PartyKeys.Split(',');
+            GameDevice.CheckBindings(settings.Device.StopKey, keys);
+            if (keys.Intersect(settings.Bindings.Values).Any()) throw new DataError("settings.partyConflict");
+            if (GameDevice.RequiresElevation(settings.Device)) throw new DataError("device.elevation");
+        }
+        lock (_control)
+        {
+            if (_closed || intent != _intent) throw new DataError("error.cancelled");
+            if (_engine.Active && _exploration == null) throw new DataError("settings.running");
+            if (!mode.Locate && !mode.Scan && !mode.Rotate)
+            {
+                if (_exploration != null) Stop();
+                return;
+            }
+            if (_engine.Active && _exploration is { } current)
+            {
+                current.Options = mode;
+                _engine.RefreshControls();
+                return;
+            }
+            var activity = new Exploration(settings, assets, GameDevice.ReadTextAsync, () => _device.Status, mode);
+            _exploration = activity;
+            _device.Configure(settings.Device);
+            _deviceBound = true;
+            _runMaps = new() { [""] = mapId };
+            _engine.Start([new Job(Exploration.Spec.Id)], _ => activity);
+        }
+    }
+
+    private void Start(Job[] jobs, int intent, Workflow? workflow, bool revisit = false)
     {
         var settings = _settings;
-        if (GameDevice.RequiresElevation(settings.Device)) throw new DataError("device.elevation");
+        if (jobs.Length > 0 && GameDevice.RequiresElevation(settings.Device)) throw new DataError("device.elevation");
         var assets = _library.Assets();
         var routes = new Dictionary<string, Route>();
         var byMap = new Dictionary<string, GameAssets>();
         var blocked = new Dictionary<string, DataError>();
-        if (jobs.Length is 0 or > 256) throw new DataError("error.queue");
+        if (jobs.Length > 256 || jobs.Length == 0 && workflow == null) throw new DataError("error.queue");
+        workflow?.Validate(jobs.Length);
         foreach (var job in jobs)
         {
             ValidateJob(job);
-            if (job.Plugin != Patrol.Spec.Id) continue;
+            if (workflow != null && job.Loop) throw new DataError("error.job");
+            if (job.Plugin != Patrol.Spec.Id && job.Plugin != Farm.Spec.Id) continue;
             try
             {
                 var stored = _library.Get(job.RouteId);
@@ -262,33 +409,67 @@ internal sealed partial class Workbench : IAsyncDisposable
             }
             catch (DataError error) { blocked[job.RouteId] = error; }
         }
-        if (jobs.All(j => j.Plugin == Patrol.Spec.Id && blocked.ContainsKey(j.RouteId))) throw blocked.Values.First();
+        workflow?.ValidateRules(jobs, Plugins);
+        if (workflow == null && jobs.All(j => (j.Plugin == Patrol.Spec.Id || j.Plugin == Farm.Spec.Id) && blocked.ContainsKey(j.RouteId))) throw blocked.Values.First();
+        var calibration = _turn;
+        var buildings = new HomeBuildings();
+        buildings.Restore(_homeSchedule.Index, DateTimeOffset.UtcNow);
+        long generation = 0;
+        void ArmVisit(DateTimeOffset visit)
+        {
+            lock (_control)
+            {
+                if (!_closed && _hatchAlarm.Set(generation, visit))
+                    _log.Add("hatch.armed", visit.ToLocalTime().ToString("MM-dd HH:mm:ss"));
+            }
+        }
         IActivity Create(Job job)
         {
-            bool patrol = job.Plugin == Patrol.Spec.Id;
+            bool patrol = job.Plugin == Patrol.Spec.Id || job.Plugin == Farm.Spec.Id;
             if (patrol && blocked.TryGetValue(job.RouteId, out var error)) throw error;
             var target = patrol ? byMap[routes[job.RouteId].MapId] : assets;
             var session = new GameSession(settings, target, GameDevice.ReadTextAsync,
-                () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), patrol);
+                () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), patrol,
+                calibration: calibration, speed: _flightSpeed, sprint: GameDevice.ShiftDown);
             try
             {
+                if (job.Plugin == "hatch")
+                    lock (_control) _hatchAlarm.Set(generation, null);
+                if (job.Plugin == Farm.Spec.Id) return new Farm(session, target.Atlas, routes[job.RouteId], job,
+                    KiboCatalog(target.Atlas.Id).Sites.Where(s => s.Kind == "boss").ToArray());
                 return patrol ? new Patrol(session, target.Atlas, routes[job.RouteId], _journal, job.Resume,
                                   levelFlight: routes[job.RouteId].Flight)
                               : job.Plugin == Rewards.Spec.Id ? new Rewards(session, job.Category)
-                              : new HomeTask(session, job, _homeSchedule);
+                              : job.Plugin == Harvest.Spec.Id ? new Harvest(session, buildings, _homeSchedule)
+                              : job.Plugin == Smelt.Spec.Id ? new Smelt(session, job.Orders!, buildings, _homeSchedule)
+                              : new HomeTask(session, job, _homeSchedule, buildings, ArmVisit);
             }
             catch { session.Dispose(); throw; }
         }
         lock (_control)
         {
             if (intent != _intent || _closed) throw new DataError("error.cancelled");
+            if (revisit && _engine.Active) throw new DataError("settings.running");
+            if (_engine.Active && _exploration == null && (workflow != null || _engine.View().Workflow != null))
+                throw new DataError("settings.running");
             _engine.Stop();
-            _device.Configure(settings.Device);
-            _deviceBound = true;
+            _exploration = null;
+            if (jobs.Length > 0)
+            {
+                _device.Configure(settings.Device);
+                _deviceBound = true;
+            }
+            else UnbindIdle();
             _runMaps = routes.ToDictionary(p => p.Key, p => p.Value.MapId);
-            _engine.Start(jobs, Create);
+            _patrolRoutes = routes;
+            var queue = jobs.Select(job => (job.Plugin == Patrol.Spec.Id || job.Plugin == Farm.Spec.Id)
+                && routes.TryGetValue(job.RouteId, out var route)
+                ? job with { Plan = new(route.Name, route.MapId, () => JsonSerializer.Serialize(route, JsonFile.Options)) }
+                : job).ToArray();
+            generation = _hatchAlarm.NewRun();
+            _engine.Start(queue, Create, workflow, GameDevice.RequestShutdown);
         }
-        if (_device.FocusWindow()) _log.Add("device.focused");
+        if (jobs.Length > 0 && _device.FocusWindow()) _log.Add("device.focused");
     }
 
     private static Settings ReadSettings(Settings candidate)
@@ -313,7 +494,9 @@ internal sealed partial class Workbench : IAsyncDisposable
         }
         JsonFile.Save(_settingsFile, next);
         _settings = next;
-        _device.Configure(new DeviceOptions(StopKey: next.Device.StopKey));
+        _processTuning.Configure(next.Device, next.ExcludeFirstCore, next.GamePriority);
+        if (_turn.Estimate.Profile != next.TurnProfile()) ResetTurn();
+        BindIdle();
         _log.Add("settings.saved");
         return next;
     }
@@ -324,15 +507,21 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             if (_closed) return;
             _closed = true;
+            _shotStop.Cancel();
             _intent++;
             _engine.Stop();
         }
+        _overlayStop.Cancel();
+        await _overlayTask.ConfigureAwait(false);
+        _overlayStop.Dispose();
         try { await _engine.DisposeAsync().ConfigureAwait(false); }
         finally
         {
             _tiles.Dispose();
             _device.Dispose();
+            _processTuning.Dispose();
             SaveHomeIndex();
+            SaveTurn(flush: true);
             await _journal.DisposeAsync().ConfigureAwait(false);
             _log.Dispose();
         }

@@ -105,10 +105,8 @@ public sealed partial class KiboResources
         catch (Exception e) when (Missing(e)) { return empty; }
     }
 
-    private static KiboSite[] Nearby(KiboMap catalog, Discovery d)
+    private static KiboSite[] Nearby(KiboMap catalog, Discovery d, string kind)
     {
-        string kind = d.Kind switch { "discovery.special" => "special", "discovery.egg" => "egg", _ => "" };
-        if (kind.Length == 0) return [];
         var near = catalog.Sites.Where(s => s.Kind == kind)
             .Select(s => (Site: s, Meters: d.Position.DistanceTo(new(s.X, s.Y))))
             .Where(x => x.Meters <= 31).OrderBy(x => x.Meters).Take(3).ToArray();
@@ -119,7 +117,15 @@ public sealed partial class KiboResources
     {
         if (context == null || context.Item.MapId != catalog.MapId) return new([], [], "", "", null, 0);
         var item = context.Item;
-        var references = Nearby(catalog, item);
+        KiboSite[] references = Encounter(item) ? [] : item.Kind switch
+        {
+            "discovery.special" => Nearby(catalog, item, "special"),
+            "discovery.egg" => Nearby(catalog, item, "egg"),
+            _ => []
+        };
+        // Keep habitat rates separate from egg data. They describe nearby spawns only.
+        if (item.Kind == "discovery.egg" && !references.Any(site => site.Species.Length > 0))
+            references = [.. references, .. Nearby(catalog, item, "special")];
         var evidence = new List<KiboEvidence>();
         if (context.RunId.HasValue && !string.IsNullOrEmpty(context.Track))
         {
@@ -139,10 +145,11 @@ public sealed partial class KiboResources
             }
             catch (Exception e) when (Missing(e)) { /* Retain the discovery if an archive is unavailable. */ }
         }
-        string source = context.RunId.HasValue ? "kibo.automatic" : "kibo.manualSource";
+        bool exploring = context.Item.Source.StartsWith(ScanPrefix, StringComparison.Ordinal);
+        string source = FarmSource(item) ? "find.farm" : exploring ? "kibo.exploring" : context.RunId.HasValue ? "kibo.automatic" : "kibo.manualSource";
         return new(references, evidence.OrderByDescending(x => x.World)
             .ThenByDescending(x => x.Reason is "kibo.passed" or "kibo.detected").ThenBy(x => x.Time).Take(12)
-            .OrderBy(x => x.Time).ToArray(), context.RouteName, source, context.RunId, evidence.Count);
+            .OrderBy(x => x.Time).ToArray(), exploring ? "" : context.RouteName, source, context.RunId, evidence.Count);
     }
 
     private void ReadEvidence(string root, string folder, DiscoveryContext context, List<KiboEvidence> evidence)
@@ -178,6 +185,7 @@ public sealed partial class KiboResources
                 }
                 string why = shot.Reason switch
                 {
+                    "encounter" => "find.encounterPose", "unlocated" => "find.encounterUnknown",
                     "Started" => "kibo.detected", "Passed" => "kibo.passed", "Rejected" => "kibo.rejected",
                     "review" => "kibo.review", "confirmation" => "kibo.confirmation", _ => "kibo.distance"
                 };
@@ -188,12 +196,12 @@ public sealed partial class KiboResources
         }
     }
 
+    private static ReadOnlySpan<byte> PngMagic => [137, 80, 78, 71, 13, 10, 26, 10];
     private static byte[]? ReadPng(string path)
     {
         if (new FileInfo(path).Length is < 8 or > MaxPicture) return null;
         byte[] bytes = File.ReadAllBytes(path);
-        ReadOnlySpan<byte> magic = [137, 80, 78, 71, 13, 10, 26, 10];
-        return bytes.AsSpan().StartsWith(magic) ? bytes : null;
+        return bytes.AsSpan().StartsWith(PngMagic) ? bytes : null;
     }
 
     public byte[]? Image(string root, string path, string? bundledRoot = null)

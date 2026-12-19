@@ -1,10 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { request } from './bridge'
-import { routeColor } from './map/usePatrol'
+import { readRoute, savedPreview } from './map/usePlan'
 import { atlasOverviewUrl } from './map/tileMath'
 import type { Atlas, Point, Summary } from './model'
-import { sketchBox, sketchHeight, sketchPath, sketchPosition, sketchWidth, type Sketch } from './routeSketch'
+import { plannedColor, sketchBox, sketchHeight, sketchPath, sketchPosition, sketchWidth, type Sketch } from './routeSketch'
 import { mapName, metric, t } from './text'
 import { useWorkspace } from './workspace'
 import './routePreview.css'
@@ -19,7 +18,6 @@ function draw(canvas: HTMLCanvasElement, { route, plan, atlas, image }: Sketch) 
     const px = scale * atlas.metersPerPixel
     ctx.drawImage(image, left, top, atlas.width * px, atlas.height * px)
   }
-  const color = routeColor(route.id)
   ctx.lineCap = ctx.lineJoin = 'round'
   for (const { points, gap } of sketchPath(route, plan)) {
     ctx.beginPath()
@@ -28,22 +26,19 @@ function draw(canvas: HTMLCanvasElement, { route, plan, atlas, image }: Sketch) 
       ctx.lineTo(x, y)
     }
     ctx.setLineDash(gap ? [4, 7] : [])
-    ctx.lineWidth = 6.5
-    ctx.strokeStyle = 'rgba(255,255,255,.92)'
-    ctx.stroke()
     ctx.lineWidth = 3.4
-    ctx.strokeStyle = gap ? '#c5561d' : color
+    ctx.strokeStyle = gap ? '#c5561d' : plannedColor
     ctx.stroke()
   }
   ctx.setLineDash([])
   const dot = ({ x, y }: Point, fill: string, label = '') => {
-    const radius = label ? 11 : 3.1
+    const radius = label ? 9.5 : 2.8
     ctx.beginPath()
     ctx.roundRect(x - radius - (label.length > 1 ? 6 : 0), y - radius,
       radius * 2 + (label.length > 1 ? 12 : 0), radius * 2, radius)
     ctx.fillStyle = fill
     ctx.fill()
-    ctx.strokeStyle = label ? '#fff' : color
+    ctx.strokeStyle = label ? '#fff' : plannedColor
     ctx.lineWidth = label ? 2 : 1.7
     ctx.stroke()
     if (label) {
@@ -154,11 +149,10 @@ export function RoutePreview({ root }: { root: RefObject<HTMLElement | null> }) 
         const atlas = atlases.find(item => item.id === row.mapId && item.version === row.mapVersion)
         const image = atlas?.hasImage ? atlasImage(atlas, images) : undefined
         try {
-          const route = await request('route', { id: row.id })
+          const route = await readRoute(row)
           if (version !== token) return
-          if (!route.points.length || route.mapId !== row.mapId || route.mapVersion !== row.mapVersion)
-            throw new Error('route.invalid')
-          const plan = await request('preview', { route }).catch(() => undefined)
+          if (!route.points.length) throw new Error('route.invalid')
+          const plan = await savedPreview(row, atlas?.revision).catch(() => undefined)
           const sketch = { route, plan, atlas, image: await image }
           if (version !== token) return
           if (sketch.image && plan) {

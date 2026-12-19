@@ -1,0 +1,111 @@
+{
+  "id": "sprout-valley-009",
+  "name": "009 怯影之翼",
+  "mapId": "sprout-valley",
+  "mapVersion": "1",
+  "revision": 1,
+  "points": [
+    {
+      "x": 332.51756268,
+      "y": 860.20729318,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "interaction": "Boss · 怯影之翼",
+      "teleport": {
+        "x": 338.9945952,
+        "y": 810.0084104
+      },
+      "bossName": "怯影之翼",
+      "bossLocale": "zh-CN",
+      "altitudeSeconds": 1.713,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 331.73427736,
+      "y": 835.39476695,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 317.72266975,
+      "y": 817.40689232,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 311.2849041,
+      "y": 788.81563897,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 361.32575115,
+      "y": 795.15147024,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": -1.411,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 385.10104428,
+      "y": 792.509771,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 418.5326042,
+      "y": 788.22348348,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 437.93502901,
+      "y": 775.19196489,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": 14.109,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 432.56559102,
+      "y": 666.41195461,
+      "kind": "stop",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "fences": [],
+  "roads": [],
+  "loop": false,
+  "flight": true,
+  "previewOnly": false
+}

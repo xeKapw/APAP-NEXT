@@ -1,9 +1,10 @@
 .shell {
+  --rail-small: 65px;
   height: 100%; display: grid; grid-template-columns: 196px minmax(0, 1fr);
   transition: grid-template-columns 220ms cubic-bezier(.22, 1, .36, 1);
   padding: 10px 10px 10px 0;
 }
-.rail { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.rail { min-width: 0; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .brand { display: flex; align-items: center; gap: 4px; padding: 8px 9px 16px 17px; flex: none; }
 .brand-label { display: flex; text-align: left; align-items: center; gap: 9px; flex: 1; min-width: 0; border-radius: 10px; }
 .brand-icon { position: relative; width: 34px; height: 34px; flex: none; display: grid; place-items: center; }
@@ -21,7 +22,7 @@
 .brand b { display: block; color: var(--sub); font-weight: 600; }
 .brand em { font-weight: 750; color: var(--green-text); font-size: 10px; font-style: normal; }
 .brand .icon-button { color: var(--dim); width: 26px; }
-.rail nav { flex: 1; min-height: 0; overflow-y: auto; padding: 5px 10px 12px; display: flex; flex-direction: column; gap: 21px; }
+.rail nav { overflow-x: hidden; flex: 1; min-height: 0; overflow-y: auto; padding: 5px 10px 12px; display: flex; flex-direction: column; gap: 21px; }
 .rail-group { display: flex; flex-direction: column; gap: 3px; }
 .group-label { color: var(--dim); font-size: 11px; font-weight: 560; padding: 0 13px 5px; }
 .rail-group button {
@@ -40,12 +41,33 @@
 .rail-tools button { display: flex; align-items: center; gap: 3px; justify-content: center; flex: 1; padding: 6px 0; border-radius: 16px; font-size: 12px; color: var(--sub); }
 .rail-tools button:is(:hover,[aria-current]) { color: var(--green-text); background: var(--wash); }
 .rail-tools button i { margin-left: 0; }
-.folded .brand { justify-content: center; padding-inline: 0; }
-.folded .brand-label { flex: none; justify-content: center; }
+.folded .brand { justify-content: flex-start; padding-inline: 0; }
+.folded .brand-label { flex: none; width: var(--rail-small); justify-content: center; }
 .folded .brand-label:is(:hover, :focus-visible) .brand-logo { opacity: 0; transform: scale(.72); }
 .folded .brand-label:is(:hover, :focus-visible) .brand-expand { opacity: 1; transform: scale(1); background: var(--wash); border-color: var(--active); }
-.folded :is(.brand-text,.group-label,.rail-group button span,.rail-tools button span,.rail-footer>span) { display: none; }
-.folded .rail-group button { justify-content: center; }
+.rail-group button { min-width: 0; overflow: hidden; white-space: nowrap; }
+.rail-group button svg { flex: none; }
+.rail :is(.brand-text, .group-label, .rail-group button span) {
+  white-space: nowrap; opacity: 1; transition: opacity .12s .06s, transform .2s ease-out, height .2s, padding .2s;
+}
+.rail .group-label { height: 21px; overflow: hidden; }
+.folded .group-label { height: 0; padding-block: 0; }
+.folded :is(.brand-text,.group-label,.rail-group button span) {
+  opacity: 0; transform: translateX(-7px); transition-delay: 0s;
+}
+.folded .brand-text { width: 0; }
+.folded .brand-label { gap: 0; }
+.folded :is(.rail-tools button span,.rail-footer>span) { display: none; }
+.folded .rail-group button { justify-content: flex-start; padding-inline: 13px 0; }
+.rail-footer { min-width: 0; overflow: hidden; }
+.rail-tools { min-width: 0; white-space: nowrap; }
+.rail-tools button { min-width: 0; overflow: hidden; }
+.rail-tools svg { flex: none; }
+.rail-footer > span { white-space: nowrap; }
+@media (prefers-reduced-motion: no-preference) {
+  .shell:not(.folded) .rail-tools button span, .shell:not(.folded) .brand-collapse { animation: rail-label-in .14s .08s both; }
+  @keyframes rail-label-in { from { opacity: 0; } to { opacity: 1; } }
+}
 .folded .rail-tools { flex-direction: column; padding: 4px; }
 .folded .rail-tools button { width: 32px; padding: 8px 0; }
 .folded .rail-group button :is(small, i) { position: absolute; top: 3px; right: 3px; }
@@ -115,13 +137,13 @@ main { min-width: 0; min-height: 0; overflow: hidden; position: relative; displa
 }
 @media (max-width: 950px) {
   .shell { grid-template-columns: 164px minmax(0, 1fr); }
-  .shell .brand { padding-inline: 8px; }
+  .shell:not(.folded) .brand { padding-inline: 8px; }
   .brand-text { font-size: 11px; }
   .rail-tools button { flex-direction: column; }
   .device-link span { max-width: 138px; }
   .split { grid-template-columns: minmax(0,1fr) 302px; }
 }
-.shell.folded { grid-template-columns: 65px minmax(0, 1fr); }
+.shell.folded { grid-template-columns: var(--rail-small) minmax(0, 1fr); }
 @media (max-width: 720px) {
   .device-link span, .topbar kbd { display: none; }
   .topbar { gap: 6px; padding: 0 8px; }

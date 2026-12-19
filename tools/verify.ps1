@@ -6,18 +6,26 @@ $ErrorActionPreference = 'Stop'
 $item = Get-Item -LiteralPath $Path
 $discoveryProfile = 'content/games/azur-promilia/visual/common/discovery/profile-v1.bin'
 $discoveryHash = '21f060fd9242db062cc5682419952d588a8997738abe559d5de24adca202a658'
-$required = @(
+$flightRoutes = @(
+    1..10 | ForEach-Object { 'content/games/azur-promilia/routes/felis/{0:D3}.json' -f $_ }
+    1..9 | ForEach-Object { 'content/games/azur-promilia/routes/sprout-valley/{0:D3}.json' -f $_ }
+)
+$required = $flightRoutes + @(
     'APAP-NEXT.exe', 'APAP-NEXT.runtimeconfig.json', 'coreclr.dll', 'WebView2Loader.dll',
-    'Apap.Core.dll', 'Apap.Windows.dll', 'Apap.Plugins.Patrol.dll', 'Apap.Plugins.Rewards.dll', 'Apap.Plugins.Home.dll',
+    'Apap.Core.dll', 'Apap.Windows.dll', 'Apap.Plugins.Patrol.dll', 'Apap.Plugins.Farm.dll', 'Apap.Plugins.Rewards.dll', 'Apap.Plugins.Home.dll',
     'Apap.Games.AzurPromilia.dll', 'OpenCvSharpExtern.dll', 'onnxruntime.dll', 'e_sqlite3.dll',
     'content/ui/engine-zh.json', 'content/ui/zh-CN.json', 'content/games/azur-promilia/navigation.json',
     'content/games/azur-promilia/visual/common/screens.json', $discoveryProfile,
     'content/games/azur-promilia/visual/zh-CN/screens.json',
     'content/games/azur-promilia/icons/egg.webp', 'content/games/azur-promilia/icons/special.webp',
+    'content/games/azur-promilia/icons/cursor-500185.png', 'content/games/azur-promilia/icons/cursor-500360.png',
     'content/games/azur-promilia/kibo/v1/felis.json', 'content/games/azur-promilia/kibo/v1/sprout-valley.json',
-    'content/games/azur-promilia/kibo/v1/sources.json',
+    'content/games/azur-promilia/kibo/v1/relief-felis.json', 'content/games/azur-promilia/kibo/v1/relief-sprout-valley.json',
+    'content/games/azur-promilia/kibo/v1/sources.json', 'content/games/azur-promilia/kibo/v1/cursors.json',
     'content/games/azur-promilia/models/zh-CN/det.onnx', 'content/games/azur-promilia/models/zh-CN/rec.onnx',
     'content/games/azur-promilia/models/zh-CN/keys.txt',
+    'content/games/azur-promilia/icons/common/lockon_star_tpl.png',
+    'content/games/azur-promilia/icons/zh-CN/combo_label_1080p.png',
     'content/games/azur-promilia/icons/zh-CN/main_guide_book_1920x1080_0_0.png',
     'content/games/azur-promilia/icons/zh-CN/home_kibo_manage_1920x1080_1776_943.png',
     'content/games/azur-promilia/icons/zh-CN/home_building_manage_1920x1080_23_652.png',
@@ -72,7 +80,8 @@ try {
         if (!$verified.Add($name) -or !$source.ContainsKey($name)) { throw "重复或缺失 $name" }
         $isBundledOcr = $name -cmatch '^content/games/azur-promilia/models/zh-CN/(det\.onnx|rec\.onnx|keys\.txt)$'
         $isBundledPortrait = $name -cmatch '^content/games/azur-promilia/kibo/v1/portraits/\d{6}\.png$'
-        if ($name -match '(^|/)(\.\.?|\.work|\.git|node_modules|routes|maps|records|workshop|WebView2)(/|$)|\.sqlite3?$|\.db$|(^|/)settings\.json$|(^|/)sightings\.json$|\.jpe?g$' -or
+        if ($name -match '(^|/)(\.\.?|\.work|\.git|node_modules|maps|records|workshop|WebView2)(/|$)|\.sqlite3?$|\.db$|(^|/)settings\.json$|(^|/)sightings\.json$|\.jpe?g$' -or
+            ($name -match '(^|/)routes(/|$)' -and $name -cnotin $flightRoutes) -or
             (($name -match '(^|/)models(/|$)|\.onnx$') -and !$isBundledOcr) -or
             ($name -like 'content/*' -and $name -notin $required -and !$isBundledPortrait) -or
             ($name -like '*.bin' -and $name -cne $discoveryProfile) -or

@@ -1,0 +1,168 @@
+import { useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { Check, ChevronRight, FileSymlink, FileUp } from 'lucide-react'
+import { desktop, request } from './bridge'
+import type { ConvertedLine, Route } from './model'
+import { mapName, message, t } from './text'
+import { Dialog, useAction } from './ui'
+import { useWorkspace } from './workspace'
+
+type Line = ConvertedLine & { file: string; checked: boolean; saved?: Route; failure?: string }
+
+export default function RouteConverter({ locked }: { locked: boolean }) {
+  const { home, refreshRoutes, focusRoute, selectMap, go, setSelected, disabledPlugins, edit } = useWorkspace()
+  const { run, busy } = useAction()
+  const input = useRef<HTMLInputElement>(null)
+  const [lines, update] = useState<Line[]>([])
+  const [fallback, setFallback] = useState(home?.atlas.id ?? '')
+  const [kind, filter] = useState('')
+  const [mapId, filterMap] = useState('')
+  const [query, search] = useState('')
+  const [done, finish] = useState(false)
+  const atlases = home?.atlases ?? []
+  const visible = lines.filter(l => (!kind || (l.farm ? 'farm' : 'patrol') === kind) && (!mapId || l.mapId === mapId)
+    && [l.file, l.name, l.folder, l.saved?.name].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+  const available = visible.filter(l => !!l.route && !l.saved)
+  const checked = lines.filter(l => l.checked)
+  const failed = lines.filter(l => l.failure || l.error).length
+  const saved = lines.filter(l => l.saved).length
+  const title = t('task.convert')
+
+  function resetFilters() { search(''); filter(''); filterMap('') }
+  function check(items: Line[], value: boolean) {
+    const rows = new Set(items)
+    update(prev => prev.map(l => rows.has(l) ? { ...l, checked: value } : l))
+  }
+  function preview(files: File[]) {
+    if (!files.length) return
+    void run(async () => {
+      const next: Line[] = []
+      for (const file of files) {
+        try {
+          const result = await request('convertRoutes', { source: await file.text(), mapId: fallback })
+          for (const line of result) {
+            const common = { ...line, file: file.name, checked: false }
+            if (line.approach) {
+              const name = t('convert.approach', { name: line.name.slice(0, 88) })
+              next.push({ ...common, name, farm: false, route: { ...line.approach, name },
+                notes: line.notes.filter(k => ['convert.manual', 'convert.landing', 'convert.fallback', 'convert.sprint', 'convert.name'].includes(k)) })
+            }
+            next.push(common)
+          }
+        } catch (err) {
+          next.push({ name: file.name, folder: '', file: file.name, mapId: '', farm: false,
+            notes: [], checked: false, failure: message(err) })
+        }
+      }
+      if (next.length === 1 && next[0].route) next[0].checked = true
+      resetFilters()
+      finish(false)
+      update(next)
+    })
+  }
+  function save() {
+    void run(async () => {
+      const result: Line[] = []
+      for (const line of lines) {
+        if (!line.checked || !line.route || line.saved) { result.push(line); continue }
+        try {
+          const copy = await request('saveRoute', { route: line.route, asCopy: true })
+          result.push({ ...line, saved: copy, checked: false, failure: undefined })
+        } catch (err) {
+          result.push({ ...line, failure: message(err) })
+        }
+      }
+      update(result)
+      finish(true)
+      await refreshRoutes()
+    })
+  }
+  function open(route: Route, farm: boolean) {
+    void run(async () => {
+      const summary = home?.routes.find(row => row.id === route.id)
+      if (!farm && summary && !disabledPlugins.includes('patrol')) return focusRoute(summary)
+      await selectMap(route.mapId)
+      setSelected(route.id)
+      if (farm && !disabledPlugins.includes('farm')) go('farm')
+      else edit(route.id)
+    })
+  }
+  const picker = <button className="button primary" onClick={() => input.current?.click()}
+    disabled={!desktop || busy || locked}><FileUp size={16}/>{t(busy ? 'common.loading' : 'convert.choose')}</button>
+  return <section className="panel converter" aria-label={title}>
+    <span className="tool-icon"><FileSymlink size={21}/></span>
+    <div className="fill"><h2>{title}</h2><p>{t('wf.hint.convert')}</p></div>
+    <label>{t('convert.defaultMap')}
+      <select value={fallback} disabled={busy || locked} onChange={e => setFallback(e.target.value)}>
+        {atlases.map(a => <option key={a.id} value={a.id}>{mapName(a.id)}</option>)}
+      </select>
+    </label>
+    <input hidden ref={input} type="file" accept=".json,application/json" multiple onChange={e => {
+      preview(Array.from(e.currentTarget.files ?? []))
+      e.currentTarget.value = ''
+    }}/>
+    {picker}
+    {!!lines.length && createPortal(<div className="conversion">
+      <Dialog title={t('convert.preview')} busy={busy} close={() => update([])} footer={<>
+        <span className="fill" role="status">{t(done ? 'convert.saved' : 'convert.summary', {
+          total: lines.length, count: done ? saved : checked.length, failed,
+        })}</span>
+        <button className="button" disabled={busy} onClick={() => update([])}>{t('common.close')}</button>
+        <button className="button primary" disabled={busy || locked || !checked.length} onClick={save}>
+          {t(busy ? 'common.loading' : 'convert.save', { n: checked.length })}</button>
+      </>}>
+        <p>{t('convert.help')}</p>
+        <div className="convert-filter">
+          <input type="search" className="fill" placeholder={t('convert.search')} aria-label={t('convert.search')}
+            value={query} onChange={e => search(e.target.value)} />
+          <select aria-label={t('atlas.title')} value={mapId} onChange={e => filterMap(e.target.value)}>
+            <option value="">{t('convert.maps')}</option>
+            {atlases.map(a => <option key={a.id} value={a.id}>{mapName(a.id)}</option>)}
+          </select>
+          <select aria-label={t('convert.types')} value={kind} onChange={e => filter(e.target.value)}>
+            <option value="">{t('convert.types')}</option>
+            <option value="patrol">{t('task.patrol')}</option><option value="farm">{t('task.farm')}</option>
+          </select>
+        </div>
+        <div className="caption">
+          <label className="check"><input type="checkbox" disabled={busy || !available.length}
+            checked={!!available.length && available.every(l => l.checked)}
+            onChange={e => check(available, e.target.checked)} />{t('convert.select', { n: available.length })}</label>
+          <button className="link" disabled={busy || !checked.length} onClick={() => check(checked, false)}>{t('convert.clear')}</button>
+        </div>
+        <div className="convert-list">
+          {!visible.length && <button className="link" onClick={resetFilters}>{t('convert.reset')}</button>}
+          {visible.map((line, i) => {
+            const { route, saved: copy, error, failure } = line
+            const stations = route?.points.filter(p => p.station).length ?? 0
+            const manual = route && !route.points[0]?.teleport
+            const landing = line.notes.includes('convert.landing')
+            return <div className="convert-line" key={[line.file, line.mapId, line.folder, line.name, i].join()}>
+              <div className="h-stack">
+                <label className="fill h-stack">
+                  {copy ? <Check size={17} /> : <input type="checkbox" aria-label={line.name || line.file}
+                    checked={line.checked} disabled={!route || busy} onChange={e => check([line], e.target.checked)}/>}
+                  <span className="fill">
+                    <b>{copy?.name ?? (line.name || line.file)}</b>
+                    <small>{[mapName(line.mapId), line.folder || line.file, route && t('convert.points', { n: route.points.length }),
+                      !!stations && t('convert.stations', { n: stations, walls: route?.fences.length ?? 0 })].filter(Boolean).join(' · ')}</small>
+                  </span>
+                </label>
+                {route && <span className="tag">{t(line.farm ? 'task.farm' : 'task.patrol')}</span>}
+                {copy && <button className="link h-stack" disabled={busy || locked}
+                  onClick={() => open(copy, line.farm)}>{t('convert.open')}<ChevronRight size={14}/></button>}
+              </div>
+              {(error || failure) && <small className="warn-ink">{failure ?? t(error!)}</small>}
+              {landing && <small className="warn-ink">{t('convert.landing')}</small>}
+              {manual && (!landing || route.flight) && <small className="warn-ink">{t('convert.startHere')}</small>}
+              {line.notes.some(k => k !== 'convert.landing') && <details>
+                <summary>{t('convert.notes')}</summary>
+                {line.notes.filter(k => k !== 'convert.landing').map(k => <small key={k}>{t(k)}</small>)}
+              </details>}
+            </div>
+          })}
+        </div>
+      </Dialog>
+    </div>, document.body)}
+  </section>
+}

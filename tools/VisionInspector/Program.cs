@@ -81,6 +81,19 @@ static async Task<int> Inspect(string[] args)
         {
             using var frame = Photograph(path);
             var start = Stopwatch.GetTimestamp();
+            if (!cropped && args.Contains("--lock-crop"))
+            {
+                Emit(new { file, locked = sensor!.ReadLockCrop(frame) });
+                continue;
+            }
+            if (!cropped && args.Contains("--combat-only"))
+            {
+                var marks = sensor!.ReadCombat(frame);
+                Emit(new { file, frame.Width, frame.Height, locked = marks?.Locked, combo = marks?.Combo,
+                    bar = BossBar.Read(frame), hud = BossBar.SkillHudVisible(frame),
+                    elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds });
+                continue;
+            }
             Scene? scene = null;
             MiniFix? mini = null;
             MapFix? fix = null;
@@ -92,7 +105,9 @@ static async Task<int> Inspect(string[] args)
             }
             else
             {
-                scene = await sensor!.ObserveAsync(frame, null, Option(args, "--target"), CancellationToken.None);
+                scene = await sensor!.ObserveAsync(frame, Option(args, "--previous"), Option(args, "--target"), CancellationToken.None,
+                    args.Contains("--boss-detail") ? TeleportRead.Boss :
+                    args.Contains("--node-options") ? TeleportRead.Options : TeleportRead.None);
                 if (atlas != null)
                 {
                     mini = atlas.LocateMini(frame, scene, anchor, args.Contains("--wide"));
@@ -101,7 +116,15 @@ static async Task<int> Inspect(string[] args)
                 }
             }
             double elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-            Emit(new { file, frame.Width, frame.Height, scene, mini, fix, elapsedMs });
+            if (args.Contains("--inspect-anchor"))
+            {
+                var center = frame.Content.Center;
+                Emit(new { file, scene?.Page, scene?.Overlay, button = scene?.Hits.ContainsKey("teleport"),
+                    title = scene?.Hits.ContainsKey("teleportTitle"), origin = fix?.Unproject(center),
+                    options = scene?.Interactions.Length,
+                    projected = anchor is { } point ? fix?.Project(point) : null, elapsedMs });
+            }
+            else Emit(new { file, frame.Width, frame.Height, scene, mini, fix, elapsedMs });
         }
         catch (Exception e) when (IsDataError(e))
         {

@@ -11,6 +11,7 @@
     <ProjectReference Include="../Windows/Windows.csproj"/>
     <ProjectReference Include="../Games/AzurPromilia/AzurPromilia.csproj"/>
     <ProjectReference Include="../Plugins/Patrol/Patrol.csproj"/>
+    <ProjectReference Include="../Plugins/Farm/Farm.csproj"/>
     <ProjectReference Include="../Plugins/Rewards/Rewards.csproj"/>
     <ProjectReference Include="../Plugins/Home/Home.csproj"/>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />

@@ -1,17 +1,20 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { utilityKinds } from './workflowPlan'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
-  Activity, BookMarked, Boxes, ChevronRight, CircleAlert, CirclePause, Compass, Ellipsis, House, ListOrdered, LocateFixed, MapPin,
-  Monitor, Moon, PanelLeftClose, PanelLeftOpen, Play, Settings2, Square, Sun, Waypoints,
+  Activity, BookMarked, Boxes, ChevronRight, CircleAlert, CirclePause, Compass, Ellipsis, House, ListOrdered, MapPin,
+  LayoutGrid, Monitor, Moon, Package, PanelLeftClose, PanelLeftOpen, Play, Puzzle, Settings2, Square, Sun, Swords, Waypoints,
 } from 'lucide-react'
 import { desktop, receive, request, useActive, useRunningMap, useSnapshot } from './bridge'
 import { mapName, t } from './text'
 import { emergencyStop, useWorkspace, useWorkspaceState, Workspace, type Page } from './workspace'
-import { IconButton, Loading, Notices, report, ViewBoundary, type Icon } from './ui'
+import { IconButton, Loading, Notices, notify, report, ViewBoundary, type Icon } from './ui'
 import Dashboard from './Dashboard'
 
 const MapWorkspace = lazy(() => import('./map/MapWorkspace'))
-const Queue = lazy(() => import('./Queue'))
-const History = lazy(() => import('./History'))
+const DailyChestsWorkspace = lazy(() => import('./map/DailyChestsWorkspace'))
+const Plugins = lazy(() => import('./Plugins'))
+const Tools = lazy(() => import('./Tools'))
+const Workflow = lazy(() => import('./Workflow'))
 const DiscoveryMap = lazy(() => import('./map/DiscoveryMap'))
 const Preferences = lazy(() => import('./Preferences'))
 const Workshop = lazy(() => import('./Workshop'))
@@ -19,14 +22,15 @@ const Diagnostics = lazy(() => import('./Diagnostics'))
 const AtlasDialog = lazy(() => import('./map/AtlasDialog'))
 
 function Rail({ folded, toggle }: { folded: boolean; toggle: () => void }) {
-  const { page, go, queue, draftChanged, settingsEdits, home, historyTab, setHistory, configure } = useWorkspace()
+  const { page, go, draftChanged, settingsEdits, home, historyTab, setHistory, configure } = useWorkspace()
+  const { disabledPlugins: hidden, starting } = useWorkspace()
+  const active = useActive() || starting
   function item(key: Page, label: string, Glyph: Icon, tab?: 'history' | 'discoveries') {
     const name = t('nav.' + label)
     return <button key={label} aria-label={name} title={folded ? name : undefined}
       aria-current={page === key && (!tab || tab === historyTab) ? 'page' : undefined}
       onClick={() => tab ? setHistory(tab) : go(key)}>
       <Glyph size={18} /><span>{name}</span>
-      {key === 'queue' && queue.length > 0 && <small>{queue.length}</small>}
       {key === 'editor' && draftChanged && <i aria-label={t('editor.unsaved')} />}
     </button>
   }
@@ -49,8 +53,12 @@ function Rail({ folded, toggle }: { folded: boolean; toggle: () => void }) {
         {item('home', 'home', House)}
       </div>
       <div className="rail-group"><span className="group-label">{t('nav.jobs')}</span>
-        {item('map', 'patrol', Compass)}
-        {item('queue', 'tasks', ListOrdered)}
+        {!hidden.includes('patrol') && item('map', 'patrol', Compass)}
+        {!hidden.includes('farm') && item('farm', 'farm', Swords)}
+        {!hidden.includes('dailyChests') && item('dailyChests', 'dailyChests', Package)}
+        {(!hidden.includes('overlay') || !hidden.includes('convert') || utilityKinds.some(key => !hidden.includes(key))) && item('tools', 'tools', LayoutGrid)}
+        {item('workflow', 'workflow', ListOrdered)}
+        {item('plugins', 'plugins', Puzzle)}
       </div>
       <div className="rail-group"><span className="group-label">{t('nav.results')}</span>
         {item('history', 'discover', MapPin, 'discoveries')}
@@ -63,8 +71,10 @@ function Rail({ folded, toggle }: { folded: boolean; toggle: () => void }) {
     </nav>
     <div className="rail-footer">
       <div className="rail-tools">
-        <button title={t('settings.device')} onClick={() => configure('device')}>
-          <LocateFixed size={16} /><span>{t('nav.launch')}</span>
+        <button title={t(active ? 'task.stopAll' : 'settings.device')} aria-label={t(active ? 'task.stop' : 'nav.launch')}
+          onClick={active ? emergencyStop : () => configure('device')}>
+          {active ? <Square size={13} fill="currentColor" /> : <Play size={15} fill="currentColor" />}
+          <span>{t(active ? 'task.stop' : 'nav.launch')}</span>
         </button>
         <button title={t('nav.diagnostics')} aria-current={page === 'diagnostics' ? 'page' : undefined} onClick={() => go('diagnostics')}>
           <Activity size={16} /><span>{t('nav.logs')}</span>
@@ -96,6 +106,14 @@ function MapPicker() {
 function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
   const { page, configure, home, starting, historyTab } = useWorkspace()
   const data = useSnapshot()
+  const shot = data?.screenshot
+  const seen = useRef(0)
+  useEffect(() => {
+    if (!shot || shot.sequence <= seen.current) return
+    seen.current = shot.sequence
+    if (shot.error) report(new Error(shot.error))
+    else if (shot.file) notify(t('shot.saved', { file: shot.file }))
+  }, [shot])
   const active = data?.state === 'running' || data?.state === 'paused'
   const paused = data?.state === 'paused'
   const status = !desktop ? 'shell.preview' : data?.device.state || 'shell.connecting'
@@ -108,21 +126,25 @@ function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
       <p>{t('home.sub')}</p>
     </div> : <h1>{t('nav.' + (page === 'map' ? 'patrol' : page === 'history' ? historyTab === 'discoveries' ? 'discover' : 'runs' : page))}</h1>}
     <div className="topbar-spacer" />
+    {data?.hatchVisit && <small className="line" title={t('home.autoVisitHint')}>{t('home.visitAt', {
+      time: new Date(data.hatchVisit).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+    })}</small>}
+    {page === 'home' && <PaletteChoice />}
     {page === 'home' ? <MapPicker /> : <button className="device-link" onClick={() => configure('device')} title={t('settings.device')}>
       <Monitor size={16} /><i className={'dot ' + indicator} />
       <span>{t(status)}</span><ChevronRight size={14} />
     </button>}
     <IconButton icon={dark ? Sun : Moon} label={t(dark ? 'shell.light' : 'shell.dark')} onClick={toggle} />
-    {(page !== 'home' || active || starting) && <>
+    {(page !== 'home' || active || starting || data?.hatchVisit) && <>
     <div className="divider" />
-    {!(active && data?.plugin === 'hatch') && <button className="button compact" disabled={!active} onClick={() => {
+    <button className="button compact" disabled={!active} onClick={() => {
       void request(paused ? 'resume' : 'pause').then(receive, report)
     }}>
       {paused ? <Play size={16} /> : <CirclePause size={16} />}{t(paused ? 'task.goOn' : 'task.pause')}
-    </button>}
-    <button className="button compact stop" disabled={!desktop || (!!data && !active && !starting && !data.device.windowId && !data.device.heldCount)}
+    </button>
+    <button className="button compact stop" disabled={!desktop || (!!data && !active && !starting && !data.hatchVisit && !data.device.windowId && !data.device.heldCount)}
       onClick={emergencyStop} title={t('task.stopAll')}>
-      <Square size={13} strokeWidth={2.5} />{t('task.stop')}
+      <Square size={13} fill="currentColor" />{t('task.stop')}
       {data?.device.hotkeyReady && home && <kbd>{home.settings.device.stopKey}</kbd>}
     </button>
     </>}
@@ -151,7 +173,7 @@ function Shell() {
     rememberAppearance('rail', !folded ? 'small' : 'wide')
     setFolded(!folded)
   }
-  const isMap = page === 'map' || page === 'editor'
+  const isMap = (page === 'history' && historyTab === 'history') || page === 'farm' || page === 'map' || page === 'editor'
   return <div className={'shell' + (folded ? ' folded' : '')}>
     <Rail folded={folded} toggle={fold} />
     <main className={'screen-' + page}>
@@ -165,8 +187,11 @@ function Shell() {
           </div>
           {!isMap && <ViewBoundary key={page}><Suspense fallback={<Loading />}>
             {page === 'home' && <Dashboard />}
-            {page === 'history' && (historyTab === 'discoveries' ? <DiscoveryMap /> : <History />)}
-            {page === 'queue' && <Queue />}
+            {page === 'dailyChests' && <DailyChestsWorkspace />}
+            {page === 'history' && <DiscoveryMap />}
+            {page === 'workflow' && <Workflow />}
+            {page === 'tools' && <Tools />}
+            {page === 'plugins' && <Plugins />}
             {page === 'workshop' && <Workshop />}
             {page === 'settings' && <Preferences />}
             {page === 'diagnostics' && <Diagnostics />}
@@ -185,3 +210,23 @@ export function App() {
   const workspace = useWorkspaceState()
   return <Workspace.Provider value={workspace}><Shell /></Workspace.Provider>
 }
+
+function PaletteChoice() {
+  const [palette, setPalette] = useState(() => document.documentElement.dataset.palette ?? 'classic')
+  return <select className="palette-choice" aria-label={t('palette.title')} value={palette}
+    onChange={event => {
+      const value = event.currentTarget.value
+      setPalette(value)
+      applyPalette(value)
+      try { localStorage.setItem('apap.palette', value) } catch { /* Session only. */ }
+    }}>
+    <option value="classic">{t('palette.classic')}</option>
+    <option value="chick">{t('palette.chick')}</option>
+  </select>
+}
+
+function applyPalette(value: string) {
+  document.documentElement.dataset.palette = value === 'chick' ? 'chick' : 'classic'
+}
+
+try { applyPalette(localStorage.getItem('apap.palette') ?? 'classic') } catch { applyPalette('classic') }

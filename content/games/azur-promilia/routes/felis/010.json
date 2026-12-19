@@ -1,0 +1,59 @@
+{
+  "id": "felis-010",
+  "name": "010 花林幽境山洞补探",
+  "mapId": "felis",
+  "mapVersion": "1",
+  "revision": 1,
+  "points": [
+    {
+      "x": 424.9224448,
+      "y": 1479.1535948,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "interaction": "TP · 花林幽境·简易节点",
+      "teleport": {
+        "x": 424.9224448,
+        "y": 1479.1535948
+      },
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 438.81196849,
+      "y": 1493.4855221,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 433.85302681,
+      "y": 1534.11225818,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 438.52959271,
+      "y": 1561.25571028,
+      "kind": "stop",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "fences": [],
+  "roads": [],
+  "loop": false,
+  "flight": true,
+  "previewOnly": false
+}

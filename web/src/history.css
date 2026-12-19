@@ -1,16 +1,57 @@
 .records { display: flex; flex-direction: column; }
 .records .blank { margin: auto; }
-.records table { width: 100%; border-collapse: separate; border-spacing: 0; color: var(--sub); font-size: 13px; }
-.records th, .records td {
-  border-bottom: 1px solid var(--stroke); padding: 13px var(--space); text-align: left;
+.record-toolbar, .record-samples, .record-title, .record-time, .record-facts {
+  display: flex; align-items: center; gap: 7px; min-width: 0;
 }
-.records th { position: sticky; top: 0; background: var(--rail); font-weight: 500; z-index: 1; color: var(--dim); white-space: nowrap; }
-.records tr > :last-child { text-align: right; }
-.records td { max-width: 270px; overflow-wrap: anywhere; }
-.records td:first-child { min-width: 112px; }
-.records td .tag { white-space: normal; }
-.records tr:hover td { background: var(--wash); }
+.record-toolbar { padding: 14px 12px; border-bottom: 1px solid var(--stroke); }
+.record-toolbar .segments { flex: 1; border-radius: 20px; }
+.record-toolbar .segments > button { padding: 0 6px; border-radius: 17px; }
+.record-list { flex: 1; min-height: 0; padding: 9px 12px; }
+.record-card {
+  display: grid; gap: 6px; width: 100%; text-align: left; padding: 11px 13px; margin-bottom: 7px;
+  border: 1px solid var(--stroke); border-radius: 16px; color: var(--ink); font-size: 13px;
+  transition: background-color .14s, border-color .14s;
+}
+.record-card:hover { background: var(--wash); border-color: var(--edge); }
+.record-card[aria-pressed=true] {
+  background: var(--active); border-color: color-mix(in srgb, var(--accent) 65%, var(--stroke));
+}
+.record-card[aria-pressed=true] b, .record-samples svg { color: var(--green-text); }
+.record-card b { font-size: 14px; font-weight: 600; }
+.record-card .tag { max-width: 48%; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.record-card .tag.good { color: var(--green-text); }
+.record-time, .record-facts, .record-samples { color: var(--sub); font-size: 12px; font-variant-numeric: tabular-nums; }
+.record-facts { flex-wrap: wrap; }
+.record-facts:empty { display: none; }
+.record-facts span + span::before { content: '·'; margin-right: 7px; }
+.record-samples { padding: 11px 16px; border-top: 1px solid var(--stroke); }
 .records footer { font-size: 13px; color: var(--sub); padding-block: 9px; }
-@media (max-width: 1130px) {
-  .records td, .records th { padding: 11px; }
+.review-map .review-notice {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); pointer-events: none;
+  padding: 10px 18px; font-size: 13px; text-align: center;
 }
+.review-map .atlas-controls { max-width: calc(100% - 24px); }
+.review-map .map-symbol .history-point {
+  display: grid; place-items: center; width: 26px; height: 26px; font-size: 12px;
+  color: white; font-weight: 600; box-shadow: 0 2px 8px #11234452;
+}
+.review-map .history-point.origin { background: #158461; }
+.batch-open { border: 1px solid var(--edge); border-radius: 16px; margin-bottom: 9px; overflow: hidden; }
+.batch-open .record-card { border: 0; border-radius: 0; margin: 0; }
+.batch-head, .batch-line { display: flex; align-items: center; gap: 7px; }
+.batch-head { padding: 8px 10px 4px; flex-wrap: wrap; }
+.batch-head button { font-size: 12px; padding: 5px 9px; border-radius: 10px; color: var(--sub); }
+.batch-head button[aria-pressed=true], .batch-line[aria-pressed=true] { color: var(--green-text); background: var(--active); }
+.batch-line { width: 100%; text-align: left; font-size: 13px; padding: 8px; border-radius: 11px; }
+.batch-line:hover { background: var(--wash); }
+.batch-entry { padding: 3px 6px; }
+.batch-entry small { display: block; margin-top: 3px; color: var(--sub); font-size: 12px; }
+.batch-entry details { margin: 0 9px 7px; font-size: 12px; color: var(--sub); }
+.batch-entry summary { cursor: pointer; }
+.batch-line > span:last-child { font-size: 12px; max-width: 36%; }
+.batch-entry .batch-alert, .record-facts .batch-alert { color: var(--danger, #c75245); }
+.batch-meter { display: flex; gap: 3px; height: 4px; margin-top: 4px; }
+.batch-meter i { flex: 1; background: var(--edge); border-radius: 3px; }
+.batch-meter .good { background: var(--accent); }
+.batch-meter .bad { background: #d97868; }
+.record-blue::before { content: ""; display: inline-block; width: 15px; height: 3px; border-radius: 2px; background: #67d5ff; margin: 0 6px 3px; }

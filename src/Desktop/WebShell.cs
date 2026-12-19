@@ -15,12 +15,13 @@ internal sealed partial class Shell
     private bool _ready;
     private bool _visible = true;
     private bool _publisher;
+    private bool _previewPage;
 
     private static bool Trusted(string? uri) => uri is Origin or Origin + "index.html";
 
     private async Task OpenWeb()
     {
-        _ready = false;
+        _ready = _previewPage = false;
         _web?.Dispose();
         try
         {
@@ -82,14 +83,23 @@ internal sealed partial class Shell
         if (uri.Scheme is "blob" or "data") return;
         if (uri.Scheme == "https" && uri.Host == Host && uri.IsDefaultPort && args.Request.Method == "GET") return;
         // The static WebView folder mapping takes precedence over handlers. Keep private image data on its own origin.
-        bool icon = uri.AbsolutePath is "/icons/egg.webp" or "/icons/special.webp";
+        bool webp = uri.AbsolutePath is "/icons/egg.webp" or "/icons/special.webp";
+        bool icon = webp || uri.AbsolutePath is "/icons/cursor-500185.png" or "/icons/cursor-500360.png";
+        bool cursor = uri.AbsolutePath.StartsWith("/cursors/", StringComparison.Ordinal)
+            && uri.AbsolutePath.EndsWith(".png", StringComparison.Ordinal);
         bool kibo = uri.AbsolutePath.StartsWith("/kibo/", StringComparison.Ordinal);
         bool tile = uri.AbsolutePath == "/tile";
         bool overview = uri.AbsolutePath == "/overview.jpg";
         if (uri.Scheme != "https" || uri.Host != "atlas.next.invalid" || !uri.IsDefaultPort ||
-            (!icon && !kibo && !tile && !overview && uri.AbsolutePath != "/current.png") || args.Request.Method != "GET")
+            (!icon && !cursor && !kibo && !tile && !overview && uri.AbsolutePath != "/current.png") || args.Request.Method != "GET")
         {
             args.Response = core.Environment.CreateWebResourceResponse(null, 403, "Forbidden", "");
+            return;
+        }
+        if (cursor)
+        {
+            var cancel = _closing.Token;
+            ServeGenerated(core, args, () => _workspace.CursorImage(uri.AbsolutePath[9..^4], cancel), "private, max-age=3600");
             return;
         }
         if (kibo)
@@ -112,12 +122,12 @@ internal sealed partial class Shell
                 args.Response = core.Environment.CreateWebResourceResponse(null, 400, "Bad Request", "");
                 return;
             }
-            ServeGenerated(core, args, () => _workspace.AtlasTile(map, z, x, y));
+            ServeGenerated(core, args, () => Task.FromResult(_workspace.AtlasTile(map, z, x, y)));
             return;
         }
         if (overview)
         {
-            ServeGenerated(core, args, () => _workspace.AtlasOverview(map));
+            ServeGenerated(core, args, () => Task.FromResult(_workspace.AtlasOverview(map)));
             return;
         }
         string? path = icon ? _workspace.IconPath(Path.GetFileName(uri.AbsolutePath))
@@ -130,7 +140,7 @@ internal sealed partial class Shell
                 string cache = !icon && !string.IsNullOrEmpty(query["v"])
                     ? "private, max-age=31536000, immutable" : "no-store";
                 args.Response = core.Environment.CreateWebResourceResponse(stream, 200, "OK",
-                    $"Content-Type: {(icon ? "image/webp" : "image/png")}\r\nCache-Control: {cache}\r\nX-Content-Type-Options: nosniff");
+                    $"Content-Type: {(webp ? "image/webp" : "image/png")}\r\nCache-Control: {cache}\r\nX-Content-Type-Options: nosniff");
                 return;
             }
             catch (IOException) { }
@@ -139,7 +149,7 @@ internal sealed partial class Shell
     }
 
     private async void ServeGenerated(CoreWebView2 core, CoreWebView2WebResourceRequestedEventArgs args,
-        Func<(byte[] Bytes, string ContentType)?> render)
+        Func<Task<(byte[] Bytes, string ContentType)?>> render, string cache = "private, max-age=31536000, immutable")
     {
         var deferral = args.GetDeferral();
         try
@@ -150,7 +160,7 @@ internal sealed partial class Shell
                 ? core.Environment.CreateWebResourceResponse(null, 404, "Not Found", "")
                 : core.Environment.CreateWebResourceResponse(new MemoryStream(result.Value.Bytes, writable: false),
                     200, "OK",
-                    $"Content-Type: {result.Value.ContentType}\r\nCache-Control: private, max-age=31536000, immutable\r\nX-Content-Type-Options: nosniff");
+                    $"Content-Type: {result.Value.ContentType}\r\nCache-Control: {cache}\r\nX-Content-Type-Options: nosniff");
         }
         catch (Exception error)
         {
@@ -177,9 +187,10 @@ internal sealed partial class Shell
             try
             {
                 bool paint = _visible && _ready;
+                bool preview = paint && _previewPage;
                 string? payload = await Task.Run(() =>
                 {
-                    _workspace.Maintain();
+                    _workspace.Maintain(preview);
                     if (!paint) return null;
                     var snapshot = _workspace.Snapshot(true);
                     return JsonSerializer.Serialize(new { @event = "tick", data = snapshot }, JsonFile.Options);
@@ -203,8 +214,18 @@ internal sealed partial class Shell
         }
     }
 
+    private static string ReadFileName(string? name)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        return new string((name ?? "").Where(c => !invalid.Contains(c)).Take(80).ToArray());
+    }
+
     private string? Dialog(string command, JsonElement body)
     {
+        if (command == "start" && body.TryGetProperty("workflow", out var flow) &&
+            flow.TryGetProperty("shutdown", out var seconds) && seconds.GetInt32() > 0)
+            return MessageBox.Show(this, T("wf.powerPrompt"), T("task.shutdown"), MessageBoxButton.YesNo,
+                MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes ? "confirmed" : null;
         if (command == "importPack" && body.GetProperty("folder").GetBoolean())
         {
             var picker = new OpenFolderDialog { Title = T("dialog.folder"), Multiselect = false };
@@ -214,6 +235,11 @@ internal sealed partial class Shell
         {
             "chooseMap" => new OpenFileDialog { Title = T("dialog.map"), Filter = T("filter.image") },
             "chooseExe" => new OpenFileDialog { Title = T("dialog.client"), Filter = T("filter.exe") },
+            "exportWorkflow" => new SaveFileDialog
+            {
+                Title = T("wf.export"), Filter = T("wf.filter"), DefaultExt = ".json",
+                FileName = "APAP-" + ReadFileName(body.GetProperty("plan").GetProperty("name").GetString()) + ".workflow.json"
+            },
             "importRoute" => new OpenFileDialog { Title = T("dialog.route"), Filter = T("filter.json") },
             "importPack" => new OpenFileDialog { Title = T("dialog.pack"), Filter = T("filter.zip") },
             "exportPack" or "exportRoute" or "exportPlaylist" => new SaveFileDialog
@@ -243,6 +269,7 @@ internal sealed partial class Shell
             if (!Guid.TryParse(id, out _)) return;
             var command = message.GetProperty("command").GetString() ?? "";
             var body = message.GetProperty("body");
+            if (command == "watchPreview") _previewPage = body.GetProperty("visible").GetBoolean();
             int intent = _workspace.ReceiveControl(command);
             // A native file dialog must run after the WebView callback has returned.
             string? file = await Dispatcher.InvokeAsync(() => Dialog(command, body), DispatcherPriority.Normal);

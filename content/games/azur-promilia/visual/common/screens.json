@@ -8,6 +8,7 @@
   "pages": [
     {"id":"ap.home","all":["manage"],"any":["sale","kiboManage"],"exclude":["loading"]},
     {"id":"ap.buildings","all":["buildingList"],"any":["farmTab","buildingCheck"],"exclude":["loading"]},
+    {"id":"ap.smelt","all":["produce"],"any":["furnaceTitle","foundryTitle"],"exclude":["loading"]},
     {"id":"ap.mill","all":["millTitle","produce"],"exclude":["loading"]},
     {"id":"ap.hatch","all":["hatchTitle","hatchInfo"],"exclude":["loading"]},
     {
@@ -73,6 +74,11 @@
       "any": ["teleport","teleportTitle"]
     },
     {
+      "id": "ap.revive",
+      "all": ["defeatTitle","revive"],
+      "exclude": ["danger","purchaseOffer","disconnected","transportCost","teleport","teleportTitle","settlement","loading"]
+    },
+    {
       "id": "ap.blocker",
       "any": ["notice","maintenance","safeBlank"],
       "exclude": ["settlement","disconnected","danger"]
@@ -84,6 +90,7 @@
     }
   ],
   "areas": {
+    "lockField": {"anchor":"stretch","x":0,"y":0,"w":1920,"h":950.4},
     "changeWorld": {"anchor":"right","x":1650,"y":915,"w":254,"h":160},
     "all": {"anchor":"stretch","x":0,"y":0,"w":1920,"h":1080},
     "mailShape": {"anchor":"left","x":232,"y":80,"w":100,"h":78},
@@ -98,6 +105,7 @@
     "centerPanel": {"anchor":"center","x":611,"y":265,"w":698,"h":537}
   },
   "shapes": {
+    "lockStar":{"area":"lockField","minScore":0.62,"file":"lockon_star_tpl.png","alpha":true},
     "envelope": {
       "area": "mailShape",
       "minScore": 0.62,

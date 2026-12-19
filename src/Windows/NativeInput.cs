@@ -3,6 +3,8 @@ using Apap.Core;
 
 namespace Apap.Windows;
 
+internal enum PointerButton : uint { Left = 1, Right = 2, Middle = 16 }
+
 // Only InputLoop invokes this on its own high-priority thread. Delivery counts feed
 // diagnostics; callers never receive a "success" which could stand in for a visible result.
 internal sealed class NativeInput
@@ -91,16 +93,17 @@ internal sealed class NativeInput
         Mouse(target, x, y, 0, 0x8000 | 0x4000 | 1);
     }
 
-    public void Button(Client target, InputChannel channel, Pixel position, bool right, bool up)
+    public void Button(Client target, InputChannel channel, Pixel position, PointerButton button, bool up)
     {
         if (channel == InputChannel.PostMessage)
         {
-            uint msg = (right ? 0x204u : 0x201u) + (up ? 1u : 0);
-            Message(target, msg, up ? 0 : right ? 2u : 1u, Pack(position.X, position.Y));
+            uint down = button switch { PointerButton.Middle => 0x207u, PointerButton.Right => 0x204u, _ => 0x201u };
+            Message(target, down + (up ? 1u : 0), up ? 0 : (uint)button, Pack(position.X, position.Y));
         }
         else
         {
-            Mouse(target, 0, 0, 0, (right ? 8u : 2u) << (up ? 1 : 0), up);
+            uint down = button switch { PointerButton.Middle => 32u, PointerButton.Right => 8u, _ => 2u };
+            Mouse(target, 0, 0, 0, down << (up ? 1 : 0), up);
         }
     }
 

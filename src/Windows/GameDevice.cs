@@ -6,6 +6,16 @@ namespace Apap.Windows;
 /// <summary>One client binding, one replaceable BGRA slot and one independently scheduled input owner.</summary>
 public sealed partial class GameDevice : IDisposable
 {
+    public static bool ShiftDown() => InputLoop.ShiftDown();
+    public static void RequestShutdown()
+    {
+        using var process = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "shutdown.exe"), "/s /t 0")
+        {
+            UseShellExecute = false, CreateNoWindow = true
+        });
+        if (process == null) throw new DataError("wf.powerFailed");
+    }
+
     private static readonly Lock ClientLaunch = new();
     private static readonly CaptureMode[] Automatic =
         [CaptureMode.Wgc, CaptureMode.Dxgi, CaptureMode.Gdi, CaptureMode.PrintWindow];
@@ -17,13 +27,14 @@ public sealed partial class GameDevice : IDisposable
     private volatile DeviceOptions _options = new();
     private volatile DeviceStatus _status = new();
     private volatile bool _shutdown;
+    private volatile bool _previewOnly;
     private Frame? _latest;
     private long _sequence;
 
-    public GameDevice(Action onEmergency)
+    public GameDevice(Action onEmergency, Action? onScreenshot = null)
     {
         ArgumentNullException.ThrowIfNull(onEmergency);
-        _input = new(onEmergency, _options.StopKey);
+        _input = new(onEmergency, _options.StopKey, onScreenshot);
         _worker = new Thread(CaptureLoop) { IsBackground = true, Name = "APAP capture" };
         _worker.SetApartmentState(ApartmentState.MTA);
         AppDomain.CurrentDomain.ProcessExit += Exiting;
@@ -41,11 +52,13 @@ public sealed partial class GameDevice : IDisposable
         if (keys.Contains(stop)) throw new DataError("settings.hotkeyConflict");
     }
 
-    public void Configure(DeviceOptions options)
+    public void Configure(DeviceOptions options, bool previewOnly = false)
     {
         lock (_slot)
         {
-            if (_shutdown || _options == options) return;
+            if (_shutdown) return;
+            _previewOnly = previewOnly;
+            if (ReferenceEquals(_options, options) || _options == options) return;
             _options = options with { };
             _input.Configure(options);
             _latest?.Dispose();
@@ -254,7 +267,7 @@ public sealed partial class GameDevice : IDisposable
                 count = 0;
                 sampleStart = now;
             }
-            int interval = mode is CaptureMode.PrintWindow or CaptureMode.Gdi ? 50 : 33;
+            int interval = _previewOnly ? 120 : mode is CaptureMode.PrintWindow or CaptureMode.Gdi ? 50 : 33;
             _changed.WaitOne((int)Math.Max(1, interval - (now - start)));
         }
         return true;

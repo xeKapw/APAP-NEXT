@@ -1,0 +1,198 @@
+{
+  "id": "felis-004",
+  "name": "004 执言者祭坛",
+  "mapId": "felis",
+  "mapVersion": "1",
+  "revision": 1,
+  "points": [
+    {
+      "x": 1114.2678516,
+      "y": 636.4095448,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "interaction": "TP 起点 · 执言者祭坛",
+      "teleport": {
+        "x": 1114.2678516,
+        "y": 636.4095448
+      },
+      "altitudeSeconds": 2.6,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1003.3973416,
+      "y": 707.0846884,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "interaction": "快扫点 1",
+      "altitudeSeconds": -5.2,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1034.5948932,
+      "y": 796.6526796,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "interaction": "快扫点 2",
+      "altitudeSeconds": -2.8,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1131.20231955,
+      "y": 789.18365003,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1180.45300797,
+      "y": 711.39883262,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1250.78168876,
+      "y": 694.44690798,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "interaction": "快扫点 3",
+      "altitudeSeconds": -5.7,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1277.98559261,
+      "y": 614.32991645,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1274.09932063,
+      "y": 580.84818864,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "interaction": "快扫点 4",
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1249.2863432,
+      "y": 570.2973956,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "interaction": "快扫点 5",
+      "altitudeSeconds": 11.8,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1128.49930521,
+      "y": 564.05792659,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1112.77777224,
+      "y": 494.65311034,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "interaction": "快扫点 6",
+      "altitudeSeconds": -7.2,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1162.20875315,
+      "y": 432.37845434,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1202.58451898,
+      "y": 430.84519741,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "interaction": "快扫点 7",
+      "altitudeSeconds": -3,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1330.8986803,
+      "y": 539.29497288,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1382.018104,
+      "y": 596.99116455,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "interaction": "快扫点 8",
+      "altitudeSeconds": 2,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1380.52338401,
+      "y": 620.30879641,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1334.1118964,
+      "y": 643.5360192,
+      "kind": "stop",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "interaction": "快扫点 9",
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "fences": [],
+  "roads": [],
+  "loop": false,
+  "flight": true,
+  "previewOnly": false
+}

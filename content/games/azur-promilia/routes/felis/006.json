@@ -1,0 +1,187 @@
+{
+  "id": "felis-006",
+  "name": "006 缤纷巡游团",
+  "mapId": "felis",
+  "mapVersion": "1",
+  "revision": 1,
+  "points": [
+    {
+      "x": 517.5409772,
+      "y": 1024.1871644,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "interaction": "TP 起点 · 缤纷巡游团",
+      "teleport": {
+        "x": 517.5409772,
+        "y": 1024.1871644
+      },
+      "altitudeSeconds": 6,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 431.89151535,
+      "y": 1111.08885703,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": 5,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 396.6216256,
+      "y": 1145.0296116,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "interaction": "快扫点 1",
+      "altitudeSeconds": 3.4,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 292.15234936,
+      "y": 1107.51413418,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": 3,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 235.327464,
+      "y": 1088.966304,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": -3,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 209.93372379,
+      "y": 1078.91635137,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "interaction": "快扫点 2",
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 185.1345256,
+      "y": 1122.7529704,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "interaction": "快扫点 3",
+      "altitudeSeconds": 1,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 196.5870178,
+      "y": 1131.01428689,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": 4,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 268.74880368,
+      "y": 1183.06857704,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": -2,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 301.337074,
+      "y": 1174.3814576,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "interaction": "快扫点 4",
+      "altitudeSeconds": -4.5,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 324.07991793,
+      "y": 1098.26471019,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": -2,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 339.917448,
+      "y": 1045.25897,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "interaction": "快扫点 5",
+      "altitudeSeconds": -3,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 425.07429826,
+      "y": 983.99175961,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "altitudeSeconds": -3.5,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 511.798782,
+      "y": 921.5966948,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "interaction": "快扫点 6",
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 605.5965152,
+      "y": 1096.1953176,
+      "kind": "pass",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "interaction": "快扫点 7",
+      "altitudeSeconds": -2.7,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 514.2853576,
+      "y": 1108.6794652,
+      "kind": "stop",
+      "radius": 4,
+      "layer": 0,
+      "travel": "air",
+      "interaction": "快扫点 8",
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "fences": [],
+  "roads": [],
+  "loop": false,
+  "flight": true,
+  "previewOnly": false
+}

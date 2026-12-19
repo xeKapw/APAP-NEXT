@@ -6,7 +6,7 @@ namespace Apap.Games.AzurPromilia;
 public enum DriveResult { Moving, Arrived, Blocked, NoPath, Reanchor }
 
 /// <summary>Closed-loop ground steering. Only measured points advance the path cursor.</summary>
-public sealed class Movement(Settings settings, GroundPlanner planner)
+public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalibration calibration)
 {
     private PathCursor? _path;
     private WorldPoint? _previous;
@@ -15,12 +15,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
     private long _pulseUntil;
     private long _turnUntil;
     private long _lastProgress;
-    private const double MinPpd = 1.5;
-    private const double MaxPpd = 80.0;
     private double _speed = settings.MoveMetersPerSecond;
-    private double _pixelsPerDeg = Math.Clamp(settings.TurnPixelsPerDegree, MinPpd, MaxPpd);
-    private readonly List<double> _calSamples = new(8);
-    private bool _calibrated;
     private double? _beforeTurn;
     private double? _expectedCamera;
     private int _turnsWithoutMotion;
@@ -50,7 +45,6 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
         _beforeTurn = _travelHeading = _expectedCamera = null;
         _turnsWithoutMotion = 0;
         _speed = settings.MoveMetersPerSecond;
-        if (!_calibrated) _pixelsPerDeg = Math.Clamp(settings.TurnPixelsPerDegree, MinPpd, MaxPpd);
         _moving = false;
         _brakeUntil = 0;
         _lastAdvance = 0;
@@ -110,7 +104,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
             _anchor = p;
         }
         else if (!_passed && distance > target.Radius && now - _lastAdvance > 4300)
-            return Recover(p, goal, goal, scene.Flying, run, token);
+            return Recover(p, goal, goal, target.Travel == Travel.Air, run, token);
 
         double maxStep = 2 + elapsed * Math.Max(_speed, settings.MoveMetersPerSecond) * 2;
         bool reached = planner.Reaches(target, p, old, maxStep);
@@ -162,7 +156,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
             }
         }
         if (_moving && now - _lastProgress > 2400)
-            return Recover(p, aim, goal, scene.Flying, run, token);
+            return Recover(p, aim, goal, target.Travel == Travel.Air, run, token);
 
         double near = Math.Max(target.Radius + _speed * 1.2, 6);
         bool precise = distance <= near || aim.DistanceTo(p) < _speed;
@@ -179,10 +173,12 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
             if (afterTurn is { } measuredDeg)
             {
                 double observed = Geometry.Turn(prior, measuredDeg);
-                if (CalibrateYaw(_lastTurn, observed))
+                bool learning = calibration.Estimate.Learned == null;
+                if (calibration.Observe(_lastTurn, observed))
                 {
                     _expectedCamera = measuredDeg;
-                    run.Log.Add("nav.yawCalibrated", $"ppd={_pixelsPerDeg:F2} samples={_calSamples.Count}");
+                    if (learning && calibration.Estimate.Learned != null)
+                        run.Log.Add("nav.yawCalibrated", $"ppd={calibration.PixelsPerDegree:F2}");
                 }
             }
             _beforeTurn = null;
@@ -226,7 +222,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
                 Halt(run, true);
                 return DriveResult.Moving;
             }
-            _lastTurn = (int)Math.CopySign(Math.Clamp(Math.Abs(yaw * _pixelsPerDeg), 1, 460), yaw);
+            _lastTurn = Geometry.TurnPixels(yaw, calibration.PixelsPerDegree);
             if (++_turnsWithoutMotion > 10)
             {
                 Halt(run, true);
@@ -234,7 +230,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
                 return DriveResult.Reanchor;
             }
             _beforeTurn = scene.CameraDeg ?? scene.HeadingDeg;
-            _expectedCamera = (facing.Value + _lastTurn / _pixelsPerDeg + 360) % 360;
+            _expectedCamera = (facing.Value + _lastTurn / calibration.PixelsPerDegree + 360) % 360;
             run.Send(new(InputKind.Turn, Value: _lastTurn));
             _turnUntil = now + 190;
             run.Status("nav.turn");
@@ -288,52 +284,5 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
             if (_path != null) return DriveResult.Moving;
         }
         return _recovery <= 3 ? DriveResult.Reanchor : DriveResult.Blocked;
-    }
-
-    /// <summary>Online robust-median mouse yaw sensitivity self-calibration (pixels per degree).</summary>
-    private bool CalibrateYaw(int mouseDx, double observedDeg)
-    {
-        if (Math.Abs(mouseDx) < 15 || Math.Abs(observedDeg) < 4.0) return false;
-        if (Math.Sign(observedDeg) != Math.Sign(mouseDx)) return false;
-
-        double measured = Math.Abs(mouseDx / observedDeg);
-        if (!double.IsFinite(measured) || measured < MinPpd || measured > MaxPpd) return false;
-        if (_calibrated)
-        {
-            double ratio = measured / _pixelsPerDeg;
-            if (ratio < 0.45 || ratio > 2.2) return false;
-        }
-
-        if (_calSamples.Count >= 8) _calSamples.RemoveAt(0);
-        _calSamples.Add(measured);
-
-        var sorted = new List<double>(_calSamples);
-        sorted.Sort();
-        double rawMedian = sorted[sorted.Count / 2];
-        double target = rawMedian;
-        if (sorted.Count >= 3)
-        {
-            var inliers = new List<double>(sorted.Count);
-            foreach (double v in sorted)
-                if (Math.Abs(v - rawMedian) <= 0.25 * rawMedian) inliers.Add(v);
-            if (inliers.Count > 0) target = inliers[inliers.Count / 2];
-        }
-
-        if (_calSamples.Count == 1)
-            _pixelsPerDeg = Math.Clamp(_pixelsPerDeg + 0.75 * (target - _pixelsPerDeg), MinPpd, MaxPpd);
-        else if (_calSamples.Count == 2)
-        {
-            _pixelsPerDeg = Math.Clamp(_pixelsPerDeg + 0.65 * (target - _pixelsPerDeg), MinPpd, MaxPpd);
-            _calibrated = true;
-        }
-        else
-        {
-            _calibrated = true;
-            double blended = _pixelsPerDeg + 0.30 * (target - _pixelsPerDeg);
-            _pixelsPerDeg = Math.Clamp(blended,
-                Math.Max(MinPpd, _pixelsPerDeg * 0.80),
-                Math.Min(MaxPpd, _pixelsPerDeg * 1.20));
-        }
-        return true;
     }
 }

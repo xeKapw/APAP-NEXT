@@ -3,8 +3,39 @@ namespace Apap.Games.AzurPromilia;
 public sealed record NestPlan(int Number, int[] Seconds, int Scroll, DateTimeOffset Checked,
     DateTimeOffset? Ends, DateTimeOffset Visit);
 
+public sealed record BuildingPosition(string Kind, int Number, int Scroll);
+
 public sealed record HomeIndex(int Mill = 0, DateTimeOffset Scanned = default, NestPlan[]? Nests = null,
-    int MillScroll = 0, DateTimeOffset MillChecked = default);
+    int MillScroll = 0, DateTimeOffset MillChecked = default,
+    BuildingPosition[]? Buildings = null, DateTimeOffset BuildingsChecked = default,
+    string? SmeltCandidates = null, DateTimeOffset SmeltVerified = default);
+
+// Accessed under the workbench control lock. A stopped worker must not re-arm a visit.
+public sealed class HatchAlarm
+{
+    private long _generation;
+    public DateTimeOffset? Due { get; private set; }
+    public long NewRun() => ++_generation;
+    public void Cancel()
+    {
+        _generation++;
+        Due = null;
+    }
+
+    public bool Set(long generation, DateTimeOffset? visit)
+    {
+        if (generation != _generation) return false;
+        Due = visit;
+        return true;
+    }
+
+    public bool Take(DateTimeOffset now, bool busy)
+    {
+        if (busy || Due is not { } due || due > now) return false;
+        Due = null;
+        return true;
+    }
+}
 
 public sealed class HomeSchedule
 {
@@ -80,10 +111,14 @@ public sealed class HomeSchedule
         .Where(p => p.Visit <= now.AddMinutes(10) && p.Checked <= now.AddMinutes(-5))
         .OrderBy(p => p.Scroll).Select(p => p.Number).ToArray();
 
+    public static NestPlan? NextCompletion(NestPlan[] plans) =>
+        plans.Where(p => p.Ends != null).MinBy(p => p.Ends) ?? plans.MinBy(p => p.Visit);
+
     public static NestPlan Plan(int number, int[] seconds, int scroll, DateTimeOffset now, int lead = 30)
     {
         int first = seconds.FirstOrDefault();
         DateTimeOffset? end = first > 0 && seconds.All(s => s > 0) ? now.AddSeconds(seconds.Sum()) : null;
+        if (lead == 0 && end.HasValue) return new(number, seconds, scroll, now, end, end.Value);
         var visit = end?.AddMinutes(-lead) ?? now.AddMinutes(10);
         if (visit <= now) visit = now.AddSeconds(first + 5);
         if (visit < now.AddMinutes(5)) visit = now.AddMinutes(5);

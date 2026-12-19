@@ -1,0 +1,95 @@
+using System.Text.Json;
+
+namespace Apap.Core;
+
+public sealed record JobPlan(string Name, string MapId, Func<string> Snapshot);
+public readonly record struct RunSlot(long Batch, int Index, int Round, int Retry);
+public sealed record PlannedJob(int Index, string RouteId, string Name, string MapId, int Rounds);
+public sealed record Attempt(int Index, int Round, int Retry, HistoryRow Run);
+public sealed record RunBatch(long Id, DateTimeOffset Time, int Closed, bool Legacy, PlannedJob[] Jobs, List<Attempt> Attempts);
+
+public sealed partial class RunJournal
+{
+    private sealed class BatchScope(Action close) : IDisposable
+    {
+        public void Dispose() => close();
+    }
+
+    internal IDisposable BeginBatch(long id, Job[] selection)
+    {
+        long started = DateTimeOffset.Now.ToUnixTimeMilliseconds();
+        Enqueue(db =>
+        {
+            var entries = selection.Select((job, index) => new PlannedJob(index, job.RouteId,
+                job.Plan?.Name ?? job.RouteId, job.Plan?.MapId ?? "", job.Rounds)).ToArray();
+            foreach (var group in entries.GroupBy(entry => selection[entry.Index].Plugin))
+                Execute(db, "INSERT INTO batches(id,plugin,started,selection) VALUES ($0,$1,$2,$3)",
+                    id, group.Key, started, JsonSerializer.Serialize(group.ToArray()));
+        });
+        foreach (var (job, index) in selection.Select((job, i) => (job, i)))
+        {
+            if (job.Plan is not { } plan) continue;
+            Enqueue(db =>
+            {
+                try { Execute(db, "INSERT INTO batch_plans VALUES ($0,$1,$2)", id, index, plan.Snapshot()); }
+                catch (Exception ex) when (ex is JsonException or NotSupportedException or ArgumentException)
+                { _log.Add("storage.writeFailed", ex.GetType().Name); }
+            });
+        }
+        return new BatchScope(() => Enqueue(db => Execute(db, "UPDATE batches SET closed=1 WHERE id=$0", id)));
+    }
+
+    // Include all queued writes from the previous attempt before a map fetches its track.
+    public Task FlushAsync(CancellationToken cancel)
+    {
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!_pending.Writer.TryWrite(_ => ready.TrySetResult())) return Task.CompletedTask;
+        return ready.Task.WaitAsync(TimeSpan.FromSeconds(5), cancel);
+    }
+
+    public string? PlanSnapshot(long batch, int index)
+    {
+        using var db = Open();
+        using var query = Query(db, "SELECT snapshot FROM batch_plans WHERE batch=$0 AND slot=$1", batch, index);
+        return query.ExecuteScalar() as string;
+    }
+
+    // Page the queue starts first. Runs without a persisted selection have no reliable shared identity.
+    public ResultPage<RunBatch> Batches(int page, int size, string plugin)
+    {
+        size = Math.Clamp(size, 1, 50);
+        using var db = Open();
+        const string source = """
+            SELECT id,started,selection,closed FROM batches WHERE plugin=$0
+            UNION ALL
+            SELECT id,started,NULL,1 FROM runs WHERE plugin=$0 AND batch=0
+            """;
+        using var count = Query(db, $"SELECT count(*) FROM ({source})", plugin);
+        long total = (long)count.ExecuteScalar()!;
+        using var list = Query(db, $"SELECT * FROM ({source}) ORDER BY id DESC LIMIT $1 OFFSET $2",
+            plugin, size, (Math.Max(1, page) - 1L) * size);
+        using var rows = list.ExecuteReader();
+        List<RunBatch> result = [];
+        while (rows.Read())
+        {
+            long id = rows.GetInt64(0);
+            bool legacy = rows.IsDBNull(2);
+            string filter = legacy ? "id=$1" : "batch=$1";
+            using var query = Query(db, $"SELECT * FROM {RunsWithCounts} WHERE plugin=$0 AND {filter} ORDER BY id", plugin, id);
+            using var reader = query.ExecuteReader();
+            List<Attempt> attempts = [];
+            while (reader.Read())
+                attempts.Add(new((int)(long)reader["slot"], Math.Max(1, (int)(long)reader["iteration"]),
+                    (int)(long)reader["retry"], HistoryItem(reader)));
+            PlannedJob[] jobs;
+            if (legacy)
+            {
+                var run = attempts[0].Run;
+                jobs = [new(0, run.RouteId, run.RouteName, run.MapId, 1)];
+            }
+            else jobs = JsonSerializer.Deserialize<PlannedJob[]>(rows.GetString(2)) ?? [];
+            result.Add(new(id, Local(rows.GetInt64(1)), rows.GetInt32(3), legacy, jobs, attempts));
+        }
+        return new(total, result);
+    }
+}

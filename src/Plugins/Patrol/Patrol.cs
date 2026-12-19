@@ -7,7 +7,7 @@ namespace Apap.Plugins.Patrol;
 
 public sealed class Patrol : IActivity
 {
-    public static readonly PluginSpec Spec = new("patrol", "task.patrol", "1.0.0", ["routeId", "rounds", "resume"]);
+    public static readonly PluginSpec Spec = new("patrol", "task.patrol", "1.0.0", ["routeId", "rounds", "resume"], OutputField.Skipped);
     public static bool Accepts(Job job) => !string.IsNullOrWhiteSpace(job.RouteId);
     private readonly GameSession _game;
     private readonly Route _route;
@@ -66,30 +66,35 @@ public sealed class Patrol : IActivity
             if (!Route.GroundLeg(previous, point, _route.Points[0].Layer) &&
                 !(_levelFlight && Route.LevelFlightLeg(previous, point, _route.Points[0].Layer)))
             {
+                if (_levelFlight) return run.Unavailable("nav.gap");
                 run.Fail("nav.gap");
                 return Commit(run, false);
             }
-            _travel.Target(point, _hint, _continuous, _route.CanContinueMoving(_next), _next + 1 == Count);
+            _travel.Target(current, _hint, _continuous, _next + 1 == Count);
             _targetSet = true;
         }
         var arrival = await _travel.AdvanceAsync(frame, run, cancel).ConfigureAwait(false);
         cancel.ThrowIfCancellationRequested();
         if (arrival == Arrival.Approaching) return StepResult.Continue;
-        if (arrival == Arrival.Skip && _levelFlight) return StepResult.Unavailable;
+        if (arrival == Arrival.Unavailable) return StepResult.Unavailable;
         return Commit(run, arrival == Arrival.Confirmed);
     }
 
     private StepResult Commit(RunContext run, bool confirmed)
     {
-        if (confirmed) _hint = run.Live.Pose;
-        else _skipped++;
+        // An airborne skip was authorized from the current measured leg, not the previous checkpoint.
+        _continuous = confirmed || _levelFlight;
+        if (_continuous) _hint = run.Live.Pose;
+        if (!confirmed) _skipped++;
         _next++;
         _targetSet = false;
-        _continuous = confirmed;
         run.Log.Add(confirmed ? "patrol.reached" : "patrol.skipped", _next.ToString());
         run.Update(run.Live with { GoalIndex = _next, Target = null, Prediction = null, Rejoin = null });
         run.Journal.SaveProgress(run.Id, _stamp, new(_next, _skipped, _hint));
         if (_next < Count) return StepResult.Continue;
+        run.Submit(Spec, OutputField.Skipped, _skipped);
+        if (_skipped > 0) run.Warn("patrol.skipped");
+        if (_skipped > 0 && run.FailureReason.Length == 0) run.Fail("patrol.priorSkips");
         if (_skipped == Count) return StepResult.Unavailable;
         return _skipped > 0 ? StepResult.Partial : StepResult.Done;
     }

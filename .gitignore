@@ -14,6 +14,8 @@ publish/
 *.sqlite*
 *.binlog
 *.bin
+*.apnav
+*.apgr
 !content/games/azur-promilia/visual/common/discovery/profile-v1.bin
 *.tmp
 *.zip

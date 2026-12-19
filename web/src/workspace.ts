@@ -1,16 +1,17 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { desktop, receive, request } from './bridge'
-import type { Atlas, Discovery, HistoryRow, Home, Job, Settings, Summary, TrackPage } from './model'
+import type { Atlas, Discovery, HistoryGroup, HistoryRow, Home, Job, ReviewState, Settings, Summary, TrackPage, SavedPlan } from './model'
 import { message, t } from './text'
 import { notify, report } from './ui'
 import { usePatrol, useToday } from './map/usePatrol'
-import { readQueue, saveQueue } from './queueMemory'
+import { initialPlans, savePlans } from './workflowMemory'
+import { appendJobs, type Library } from './workflowPlan'
 
-export type Page = 'home' | 'map' | 'editor' | 'queue' | 'history' | 'workshop' | 'settings' | 'diagnostics'
+export type Page = 'farm' | 'dailyChests' | 'tools' | 'plugins' | 'home' | 'map' | 'editor' | 'workflow' | 'history' | 'workshop' | 'settings' | 'diagnostics'
 export type Preferences = 'device' | 'keys' | 'map' | 'general'
 export type HistoryTab = 'history' | 'discoveries'
-export type Highlight = { row: HistoryRow; track: TrackPage[] }
-type DiscoveryTarget = { mapId?: string; mark?: Discovery }
+export type Highlight = { row: Pick<HistoryRow, "mapId" | "routeId"> & { emptyMap?: boolean }; track: TrackPage[]; plans: SavedPlan[]; loaded: boolean }
+type DiscoveryTarget = { group?: 'patrol' | 'farm'; mapId?: string; mark?: Discovery }
 
 function preferred(routes: Home['routes'], mapId: string, ...ids: (string | undefined)[]) {
   const local = routes.filter(row => row.mapId === mapId)
@@ -18,7 +19,7 @@ function preferred(routes: Home['routes'], mapId: string, ...ids: (string | unde
 }
 
 export function useWorkspaceState() {
-  const [page, go] = useState<Page>('home')
+  const [page, setPage] = useState<Page>('home')
   const [home, setHome] = useState<Home>()
   const [failure, setFailure] = useState('')
   const [attempt, retry] = useState(0)
@@ -29,19 +30,18 @@ export function useWorkspaceState() {
   const [discoveryTarget, setDiscoveryTarget] = useState<DiscoveryTarget>({})
   const [allDates, setAllDates] = useState(false)
   const [selected, setSelected] = useState('')
-  const [{ jobs: queue, issue: queueIssue }, showQueue] = useState(readQueue)
-  const pending = useRef(queue)
   const [starting, setStarting] = useState(false)
+  const [historyTarget, setHistoryTarget] = useState<{ group: HistoryGroup; id?: number }>({ group: 'patrol' })
   const [highlight, setHighlight] = useState<Highlight>()
   const [editRequest, setEditRequest] = useState<{ id: string }>()
-  const [mapDialog, showMapDialog] = useState<'import' | 'calibrate'>()
+  const [mapDialog, showMapDialog] = useState<'import' | 'calibrate' | 'download'>()
   const [draftChanged, setDraftChanged] = useState(false)
   const switchBusy = useRef(false)
   const [switchingMap, setSwitchingMap] = useState(false)
   const [markRevision, refreshMarks] = useState(0)
   const previous = useRef(new Map<string, string>())
   const patrol = usePatrol(home)
-  const today = useToday(!!home && (page === 'home' || page === 'map' || page === 'history'), markRevision,
+  const today = useToday(!!home && (page === 'home' || page === 'map' || page === 'farm' || (page === 'history' && historyTab === 'discoveries')), markRevision,
     page === 'history' && historyTab === 'discoveries' && allDates)
 
   useEffect(() => {
@@ -57,29 +57,22 @@ export function useWorkspaceState() {
     return () => { live = false }
   }, [attempt])
 
-  const configure = (view: Preferences) => { setTab(view); go('settings') }
+  const scrollToAtlas = useRef(false)
+  const configure = (view: Preferences | 'atlas') => {
+    scrollToAtlas.current = view === 'atlas'
+    setTab(view === 'atlas' ? 'map' : view)
+    go('settings')
+  }
   function showDiscoveries(mapId?: string, mark?: Discovery) {
-    setDiscoveryTarget({ mapId, mark })
-    setAllDates(false)
+    setDiscoveryTarget({ mapId, mark, group: (mark ? mark.farm : page === 'farm') ? 'farm' : 'patrol' })
+    setAllDates(!!mark && Date.parse(mark.time) < new Date().setHours(0, 0, 0, 0))
     setHistoryTab('discoveries')
     setHighlight(undefined)
     go('history')
   }
-  const inspect = (next: Highlight | { discovery: Discovery }) => {
-    if ('discovery' in next) {
-      refreshMarks(n => n + 1)
-      return showDiscoveries(next.discovery.mapId, next.discovery)
-    }
-    setHighlight(next)
-    go('map')
-  }
-  async function loadEarlier() {
-    if (!highlight || !('track' in highlight)) return
-    const before = highlight.track.at(-1)?.before
-    if (before == null) return
-    const chunk = await request('track', { id: highlight.row.id, before })
-    // 用户可在加载时关闭轨迹或切换到另一条记录。
-    setHighlight(current => current === highlight ? { ...highlight, track: [...highlight.track, chunk] } : current)
+  function inspect({ discovery }: { discovery: Discovery }) {
+    refreshMarks(n => n + 1)
+    showDiscoveries(discovery.mapId, discovery)
   }
   const edit = (id: string) => { setEditRequest({ id }); go('editor') }
   async function refreshRoutes(routeId?: string) {
@@ -92,11 +85,10 @@ export function useWorkspaceState() {
     const { atlas, atlases, routes, preferredRoute } = await request('init')
     setHome(prev => prev && { ...prev, atlas, atlases, routes, preferredRoute })
     setSelected(id => preferred(routes, atlas.id, id, preferredRoute))
-    if (atlas.revision !== home?.atlas.revision || atlas.id !== home.atlas.id) setHighlight(undefined)
   }
   async function selectMap(id: string) {
     if (!home || switchBusy.current) return
-    if (home.atlas.id === id) { setHighlight(undefined); return }
+    if (home.atlas.id === id) return
     if (draftChanged) throw new Error('atlas.unsaved')
     switchBusy.current = true
     setSwitchingMap(true)
@@ -106,23 +98,21 @@ export function useWorkspaceState() {
       setHome(prev => prev && { ...prev, ...next })
       setSelected(preferred(next.routes, next.atlas.id, previous.current.get(id), next.preferredRoute))
       setEditRequest(undefined)
-      setHighlight(undefined)
     } finally {
       setSwitchingMap(false)
       switchBusy.current = false
     }
   }
-  async function focusRoute(row: Summary) {
+  async function focusRoute(row: Summary, reveal = true) {
     if (switchBusy.current || !home) return
     if (home.atlas.id !== row.mapId) await selectMap(row.mapId)
-    setHighlight(undefined)
     setSelected(row.id)
-    if (patrol.hidden.includes(row.id)) patrol.visibility(row.id)
+    patrol.preview(row.id)
+    if (reveal && patrol.hidden.includes(row.id)) patrol.visibility(row.id)
     go('map')
   }
   function setAtlas(atlas: Atlas) {
     setHome(prev => prev && { ...prev, atlas, atlases: [...(prev.atlases ?? []).filter(item => item.id !== atlas.id), atlas] })
-    setHighlight(undefined)
   }
   async function saveSettings(settings: Settings, commitDraft = false) {
     setSavingSettings(true)
@@ -133,31 +123,66 @@ export function useWorkspaceState() {
     } finally { setSavingSettings(false) }
   }
   // Save synchronously on edits only. Async workshop imports append to the latest plan.
-  function setQueue(jobs: Job[]) {
-    pending.current = jobs
-    const result = saveQueue(jobs)
-    showQueue(result)
-    if (result.issue) report(new Error(result.issue))
-    return !result.issue
+  const [pluginFocus, setPluginFocus] = useState('')
+  const [disabledPlugins, setDisabled] = useState<string[]>(() => {
+    try { return (localStorage.getItem('apap.disabledPlugins') || '').split(',').filter(Boolean) }
+    catch { return [] }
+  })
+  function go(next: Page) {
+    if (next !== 'history') setHighlight(undefined)
+    setPage(disabledPlugins.includes(next === 'map' ? 'patrol' : next) ? 'plugins' : next)
+  }
+  function togglePlugin(kind: string) {
+    const next = disabledPlugins.includes(kind) ? disabledPlugins.filter(k => k !== kind) : [...disabledPlugins, kind]
+    setDisabled(next)
+    try { localStorage.setItem('apap.disabledPlugins', next.join(',')) } catch { /* Session only */ }
+  }
+  const [workflowLibrary, saveLibrary] = useState(initialPlans)
+  const latestLibrary = useRef(workflowLibrary)
+  function storePlans(data: Library) {
+    let issue = latestLibrary.current.issue
+    if (issue !== 'queue.readError') {
+      try { savePlans(data); issue = '' }
+      catch { issue = 'queue.writeError' }
+    }
+    latestLibrary.current = { data, issue }
+    saveLibrary(latestLibrary.current)
+    return issue
   }
   function enqueue(jobs: Job[]) {
-    if (jobs.length && setQueue(pending.current.concat(jobs))) notify(t('queue.added', { n: jobs.length }))
+    if (!jobs.length) return false
+    const next = appendJobs(latestLibrary.current.data, jobs)
+    const issue = storePlans(next)
+    if (issue) report(new Error(issue))
+    else notify(t(jobs.some(j => j.loop) ? 'wf.singleOnly' : 'wf.appended', { n: jobs.length }))
+    return true
   }
-  async function start(jobs: Job[]) {
+  async function start(jobs: Job[], workflow?: import('./workflowPlan').Schedule) {
+    if (jobs.some(job => disabledPlugins.includes(job.plugin === 'rewards' ? job.category : job.plugin))) {
+      go('plugins')
+      return
+    }
     if (starting) return
     setStarting(true)
     try {
-      receive(await request('start', { jobs }))
-      setHighlight(undefined)
-      go('map')
+      receive(await request('start', { jobs, workflow }))
+      if (!workflow) go(jobs[0]?.plugin === 'farm' ? 'farm' : 'map')
     } finally {
       setStarting(false)
     }
   }
-  function setHistory(tab: HistoryTab) {
+  function setHistory(tab: HistoryTab, group?: HistoryGroup, id?: number) {
+    if (page === 'history' && historyTab === tab && !group) return
     if (tab === 'discoveries') return showDiscoveries()
+    setHistoryTarget({ group: group ?? (page === 'farm' ? 'farm' : 'patrol'), id })
+    setHighlight(undefined)
     setHistoryTab(tab)
     go('history')
+  }
+  async function reviewDiscovery(item: Discovery, state: ReviewState) {
+    if (!await request('reviewDiscovery', { id: item.id, mapId: item.mapId, state }))
+      throw new Error('find.reviewFailed')
+    refreshMarks(n => n + 1)
   }
   async function deleteMark(id: number): Promise<boolean> {
     const removed = await request('deleteMark', { id })
@@ -165,11 +190,11 @@ export function useWorkspaceState() {
     return removed
   }
   return {
-    page, go, tab, setTab, configure, historyTab, setHistory, home, patrol, today, failure, retry: () => retry(n => n + 1),
+    page, go, tab, setTab, configure, scrollToAtlas, historyTab, setHistory, home, patrol, today, failure, retry: () => retry(n => n + 1),
     settingsEdits, setSettingsEdits, savingSettings, saveSettings,
     discoveryTarget, showDiscoveries, allDates, setAllDates,
-    selected, setSelected, focusRoute, refreshRoutes, refreshLibrary, setAtlas, selectMap, switchingMap, queue, queueIssue, setQueue, enqueue, start, starting, markRevision, deleteMark,
-    highlight, inspect, loadEarlier, clearHighlight: () => setHighlight(undefined), editRequest, edit,
+    selected, setSelected, focusRoute, refreshRoutes, refreshLibrary, setAtlas, selectMap, switchingMap, disabledPlugins, togglePlugin, pluginFocus, setPluginFocus, workflowLibrary, storePlans, enqueue, start, starting, markRevision, deleteMark, reviewDiscovery,
+    historyTarget, highlight, setHighlight, inspect, editRequest, edit,
     clearEdit: () => setEditRequest(undefined), mapDialog, showMapDialog, draftChanged, setDraftChanged,
   }
 }

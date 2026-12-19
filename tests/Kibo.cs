@@ -15,6 +15,19 @@ internal static partial class Program
 
         var a = Sample(1, 100, 208);
         var b = Sample(2, 103);
+        var reset = new DateTimeOffset(2026, 12, 16, 4, 0, 0, TimeSpan.FromHours(8));
+        var beforeReset = reset.AddTicks(-1);
+        Check(Ids(a, b with { Item = b.Item with { Time = beforeReset } }).Length == 1, "midnight keeps the same scan day");
+        var refreshed = KiboResources.Group([a with { Item = a.Item with { Time = beforeReset, Review = "caught" } },
+            b with { Item = b.Item with { Time = reset } }]);
+        Check(refreshed.Rows.Count == 2 && refreshed.OverlayPins(new("felis"), true, true,
+            DiscoverySnapshot.ScanDay(reset)).Single().Id == 2, "04:00 rescan survives previous collection");
+        var farm = b with { Item = b.Item with { Plugin = "farm" } };
+        Check(Ids(a, farm).Length == 2, "farm evidence must survive a nearby patrol fix");
+        var alert = farm with { Item = farm.Item with { Id = 15, Detail = "encounter|3|unknown" } };
+        var snapshot = KiboResources.Group([a, farm, alert]);
+        Check(snapshot.Rows.Count == 3 && !snapshot.Measurements.ContainsKey(15),
+            "a battle alert is independent evidence, never a habitat fix");
         var note = a.Item with { Detail = "discovery.near|12|7|review" };
         Check(DiscoveryCounts.Read(note) is { Key: "discovery.near", Mini: 12, World: 7, Reviewed: true },
             "localized evidence keeps independent counts");
@@ -26,6 +39,10 @@ internal static partial class Program
         Check(Ids(a, b with { Item = b.Item with { Time = noon.AddDays(1) } }).SequenceEqual([2L, 1]), "day scope");
         Check(Ids(a, b with { Item = b.Item with { Source = "manual" } }).Length == 2, "manual entry");
         Check(Ids(a, b with { Item = b.Item with { Source = "patrol:8" } }).SequenceEqual([1L]), "same day across runs");
+        var scanned = note with { Source = KiboResources.Origin(19, exploring: true) };
+        Check(KiboResources.RunId(scanned) == 19 && DiscoveryCounts.Read(scanned)?.World == 7, "exploration evidence");
+        Check(Ids(a, b with { Item = b.Item with { Source = scanned.Source } }).SequenceEqual([1L]), "patrol and exploration deduplicate");
+        Check(KiboResources.RunId(note with { Source = "explore:0" }) == null, "reject invalid exploration origin");
         Check(Ids(a, Sample(3, 106), Sample(4, 103, 102)).Length == 2, "ambiguous bearing between sites");
         var left = Sample(1, 100, 208, Track("l", "r"));
         var right = Sample(2, 101, 207, Track("r"));
@@ -35,9 +52,29 @@ internal static partial class Program
             .SequenceEqual([1L]), "one view cannot substantiate remote coordinates");
         var early = Track("before") with { LastPoint = new(102, 100) };
         var later = Track("after") with { FirstPoint = new(103, 100), FirstMs = 950, LastMs = 1400 };
+        var revisit = later with { FirstPoint = new(107.9, 100), FirstMs = 3506, LastMs = 5100 };
+        Check(Ids(a with { Proof = early }, Sample(2, 104.7, 202, revisit)).Length == 1, "nearby repeat after braking");
+        Check(Ids(a with { Proof = early }, Sample(2, 104.7, 202, revisit with { Peers = ["before"] })).Length == 2,
+            "same-frame neighbors stay independent across reacquisition");
+        Check(Ids(a with { Proof = early }, Sample(2, 107, 202, revisit)).Length == 2, "no broad merge beyond six metres");
         Check(Ids(a with { Proof = early }, Sample(2, 106, 204, later)).Length == 1, "moving near-field handoff");
         Check(Ids(a with { Proof = early }, Sample(2, 106, 204, later with { FirstMs = 5000, LastMs = 5100 }))
             .Length == 2, "no handoff across long gap");
+        var first = Sample(49, 105.59, 202, early);
+        var second = Sample(50, 100, 206, revisit);
+        var best = Sample(55, 100.39, 208, Track("next"));
+        best = best with { Item = best.Item with { Source = "patrol:8" } };
+        var merged = KiboResources.Group([best, second, first]);
+        Check(merged.Rows.Single().Id == 55 && merged.IsFirstSighting(49) && !merged.IsFirstSighting(55),
+            "001 stronger second lap must not split the original handoff or replay the alert");
+        Check(Ids(best, first).Length == 2 &&
+            KiboResources.Group([best, first], _ => "shared").Rows.Count == 1 &&
+            KiboResources.Group([best, first], m => m.Item.Source).Rows.Count == 2,
+            "cross-lap extension needs a unique common habitat");
+        Check(KiboResources.Group([best, first with { Item = first.Item with { Review = "caught" } }],
+            _ => "shared").Rows.Single() is { Id: 49, Review: "caught" }, "preserve reviewed evidence");
+        Check(KiboResources.Group([best, second, first with { Proof = early with { Peers = ["after"] } }],
+            _ => "shared").Rows.Count == 2, "shared habitat never overrides simultaneous sightings");
     }
 
     private static void KiboAssociations(KiboResources service)

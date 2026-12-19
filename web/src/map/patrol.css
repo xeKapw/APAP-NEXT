@@ -57,8 +57,6 @@
 .route-tools .icon-button svg { width: 13px; height: 13px; }
 .route-description { gap: 6px; font-size: 11px; color: var(--sub); min-width: 0; }
 .route-description code { border-radius: 4px; padding: 2px 5px; background: var(--muted); font: 10px/13px Consolas, monospace; max-width: 97px; }
-.route-description code.route-color { background: color-mix(in srgb,currentColor 9%,transparent); font-weight: 650; }
-[data-theme=dark] .route-description code.route-color { filter: brightness(1.6); }
 .route-description b { margin-left: auto; color: var(--green-text); font-size: 10px; }
 .route-description span { flex: none; }
 .patrol-footer { border-top: 1px solid var(--stroke); padding-bottom: var(--card-offset); box-shadow: 0 -4px 8px #20304504; }

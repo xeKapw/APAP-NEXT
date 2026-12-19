@@ -1,0 +1,26 @@
+.map-controls .map-divider { width: 21px; height: 1px; margin-block: 1px; background: var(--stroke); }
+.map-controls .cursor-toggle { --cursor-size: 24px; }
+.map-controls .explore-toggle { position: relative; }
+.map-controls > button[aria-expanded=true] { color: var(--green-text); background: var(--active); }
+.map-controls .explore-toggle b {
+  position: absolute; top: -2px; right: -2px; padding-inline: 3px; min-width: 15px; height: 15px;
+  color: white; background: var(--accent); font-size: 10px; line-height: 15px;
+  font-weight: 600; border-radius: 20px; box-shadow: 0 0 0 1.5px var(--panel);
+}
+.canvas .map-controls > section.float {
+  position: absolute; right: calc(100% + 9px); bottom: 0; max-width: calc(100cqw - 76px);
+  max-height: min(70vh, 456px); overflow: auto; border-radius: 16px; cursor: default;
+}
+.canvas .map-controls .explore-pop {
+  width: 316px; padding: 11px 15px 14px; display: grid; gap: 12px; font-size: 13px;
+}
+.explore-pop .caption { margin-bottom: -3px; }
+.explore-pop .switch-field small { margin-top: 2px; }
+.explore-pop .explore-note { padding-top: 9px; border-top: 1px solid var(--edge); }
+.explore-range { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.explore-range .segments button { font-size: 12px; padding: 5px 9px; }
+.map-info:has(.explore-status) { flex-direction: column; align-items: flex-start; }
+.map-info .explore-status { color: var(--green-text); font-size: 12px; max-width: calc(100cqw - 90px); }
+@container (max-width: 420px) {
+  .map-info:has(.explore-status) .map-coords { display: none; }
+}

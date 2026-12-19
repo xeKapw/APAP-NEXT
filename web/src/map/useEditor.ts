@@ -10,10 +10,19 @@ export const waypointLimits = {
   layer: { min: -128, max: 128, step: 1 },
   altitudeSeconds: { min: -30, max: 30 },
 }
+export const campLimits = {
+  bossCampKills: {min:1, max:20, step:1},
+  bossDailyLimit: {min:0, max:50, step:1},
+  bossRespawnS: {min:5, max:600, step:0.1},
+}
 export function validWaypoint(point: Waypoint) {
+  const s = point.station
   return Number.isFinite(point.x) && Number.isFinite(point.y)
     && validNumber(point.radius, waypointLimits.radius) && validNumber(point.layer, waypointLimits.layer)
     && validNumber(point.altitudeSeconds ?? 0, waypointLimits.altitudeSeconds)
+    && (!s || (validNumber(s.bossCampKills ?? 5, campLimits.bossCampKills)
+      && validNumber(s.bossDailyLimit ?? 5, campLimits.bossDailyLimit)
+      && validNumber(s.bossRespawnS ?? 60, campLimits.bossRespawnS)))
 }
 
 type Snapshot = { route: Route; index: number }
@@ -27,7 +36,7 @@ type Draft = {
 export type Shape = 'fences' | 'roads'
 export type Tool = 'pan' | 'point' | 'insert' | 'teleport' | Shape
 export type Section = 'list' | 'features'
-type Sketch = { type: Shape; index: number; points: Point[] }
+type Sketch = { zone?: 'inner'|'outer'|'sweep'; type: Shape; index: number; points: Point[] }
 
 function blank(atlas: Atlas): Route {
   return {
@@ -135,9 +144,20 @@ export function useEditor(editing: boolean) {
     }
     setTool(next)
   }
+  function drawZone(zone:'inner'|'outer'|'sweep') {
+    if (!current?.station) return
+    const type = zone === 'sweep' ? 'roads' : 'fences'
+    setSketch({zone,type,index:-1,points:current.station[zone] ?? []})
+    setTool(type)
+  }
   function finishSketch() {
     if (!route || !sketch || sketch.points.length < minVertices) return
     const { type, index, points } = sketch
+    if (sketch.zone && current?.station) {
+      patch({station:{...current.station,[sketch.zone]:points}})
+      switchTool('pan')
+      return
+    }
     const shapes = route[type]
     commit({ ...route, [type]: at(shapes, index < 0 ? shapes.length : index, points) })
     switchTool('pan')
@@ -230,7 +250,7 @@ export function useEditor(editing: boolean) {
     filterLayer, visibleLayer: onlyCurrentLayer && invalidPoint < 0 ? current?.layer : undefined,
     selectRoute, switchTo, confirmSwitch, discard: () => switchTo !== undefined && run(() => open(switchTo)),
     askDelete, confirmDelete, deleteRoute, exportRoute, save, section, setSection,
-    switchTool, tool, sketch, minVertices, moveVertex, removeShape, finishSketch,
+    drawZone, switchTool, tool, sketch, minVertices, moveVertex, removeShape, finishSketch,
     undo, redo, canUndo: sketch ? !!sketch.points.length : !!draft?.past.length, canRedo: !sketch && !!draft?.future.length,
     focus, commit, select, patch, shift, place, removePoint,
   }

@@ -1,0 +1,7 @@
+.farm-options { display:grid; gap:10px; width:100%; min-width:0; flex:1 0 100% }
+.farm-options b { color:var(--green-text); margin-top:6px }
+.farm-options button { padding:6px 12px; border-radius:12px; background:var(--panel); border:1px solid var(--edge) }
+.farm-options button:hover { color:var(--green-text); background:var(--wash) }
+.farm-strip { display:flex; flex-wrap:wrap; gap:6px }
+.farm-options b + .farm-strip button { background:var(--active); color:var(--green-text) }
+.farm-options small { line-height:1.6 }

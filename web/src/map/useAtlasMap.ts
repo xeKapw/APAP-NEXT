@@ -1,19 +1,23 @@
+import { useRelief } from './TerrainMap'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import L from 'leaflet'
 import type { Atlas, Point } from '../model'
 import { pointLabel, t } from '../text'
-import { boundsOf, fitAtlas, mapPanes, toPoint } from './Drawing'
-import { atlasTileUrl, TILE_CSS_SIZE, TILE_MAX_ZOOM, TILE_MIN_ZOOM, tileZoomRange } from './tileMath'
+import { boundsOf, coverageOpacity, fitAtlas, mapPanes, toPoint } from './Drawing'
+import { atlasTileUrl, coverZoom, TILE_CSS_SIZE, TILE_MAX_ZOOM, TILE_MIN_ZOOM, tileZoomRange } from './tileMath'
 
 function setupPanes(map: L.Map) {
   const specs: Array<[string, string]> = [
+    [mapPanes.coverage, '405'],
     [mapPanes.features, '410'],
     [mapPanes.route, '420'],
+    [mapPanes.highlight, '425'],
     [mapPanes.track, '450'],
   ]
   for (const [name, zIndex] of specs) {
     const pane = map.createPane(name)
     pane.style.zIndex = zIndex
+    if (name === mapPanes.coverage) pane.style.opacity = String(coverageOpacity)
     pane.style.pointerEvents = 'none'
   }
 }
@@ -26,24 +30,32 @@ export function useAtlasMap(atlas: Atlas | undefined, imageVisible: boolean) {
   const [follow, setFollow] = useState(false)
   const width = atlas?.width, height = atlas?.height, ratio = atlas?.metersPerPixel
   const box = useRef<HTMLDivElement>(null)
+  const relief = useRelief()
+  const terrain = useRef(relief)
+  terrain.current = relief
   const coords = useRef<HTMLSpanElement>(null)
   const click = useRef<(point: Point) => void>(() => {})
   useLayoutEffect(() => {
     if (!box.current || !atlas || !width || !height || !ratio) return
     const bounds = boundsOf(atlas)
-    const m = L.map(box.current, {
-      crs: L.CRS.Simple, minZoom: TILE_MIN_ZOOM, maxZoom: TILE_MAX_ZOOM, zoomSnap: 0, zoomDelta: .5,
+    const node = box.current
+    const minimum = () => coverZoom(atlas, node.clientWidth, node.clientHeight)
+    const m = L.map(node, {
+      crs: L.CRS.Simple, minZoom: minimum(), maxZoom: TILE_MAX_ZOOM, zoomSnap: 0, zoomDelta: .5,
       wheelPxPerZoomLevel: 90, wheelDebounceTime: 25,
-      maxBounds: bounds.pad(.3), maxBoundsViscosity: .7, preferCanvas: true,
-      zoomControl: false, attributionControl: false, doubleClickZoom: false,
+      maxBounds: bounds, maxBoundsViscosity: 1, preferCanvas: true,
+      zoomControl: false, attributionControl: false, doubleClickZoom: false, trackResize: false,
     })
     setupPanes(m)
     fitAtlas(m, atlas)
-    m.on('dragstart', () => setFollow(false))
+    const stopFollowing = () => setFollow(false)
+    m.on('dragstart boxzoomstart', stopFollowing)
+    node.addEventListener('wheel', stopFollowing, { passive: true })
     m.on('click', e => click.current(toPoint(e.latlng)))
+    if (coords.current) coords.current.title = t('map.xyz')
     m.on('mousemove', e => {
       if (coords.current) coords.current.textContent = bounds.contains(e.latlng)
-        ? pointLabel(toPoint(e.latlng)) : t('map.outside')
+        ? pointLabel(toPoint(e.latlng), terrain.current) : t('map.outside')
     })
     // 让网格间距对应一个整刻度，拖动后网格原点仍对齐底图左上角。
     const canvas = m.getContainer().parentElement!
@@ -64,13 +76,46 @@ export function useAtlasMap(atlas: Atlas | undefined, imageVisible: boolean) {
     m.on('move', alignGrid)
     rescale()
     L.rectangle(bounds, { color: '#789888', weight: 1, opacity: .45, fill: false, interactive: false }).addTo(m)
-    const size = new ResizeObserver(() => {
-      if (box.current?.clientWidth) m.invalidateSize({ animate: false })
+    m.on('resize', () => {
+      if (!node.clientWidth || !node.clientHeight) return
+      const atMinimum = m.getZoom() <= m.getMinZoom()
+      const zoom = minimum()
+      // 先更新下限，再一次性恢复视角，避免 setMinZoom 触发额外的缩放动画。
+      m.options.minZoom = zoom
+      m.setView(m.getCenter(), atMinimum ? zoom : Math.max(m.getZoom(), zoom), { animate: false })
     })
-    size.observe(box.current)
+    const size = new ResizeObserver(() => {
+      if (node.clientWidth && node.clientHeight) m.invalidateSize({ animate: false })
+    })
+    // 收放侧栏时暂用较宽的地图尺寸，外层负责裁剪，让 Leaflet 只在端点重排。
+    const shell = node.closest<HTMLElement>('.shell')
+    function railTransition(event: TransitionEvent) {
+      if (!shell || event.target !== shell || event.propertyName !== 'grid-template-columns') return
+      if (event.type !== 'transitionrun') {
+        node.style.removeProperty('width')
+        node.style.removeProperty('left')
+        node.style.removeProperty('translate')
+        return
+      }
+      if (!canvas.clientWidth) return
+      const style = getComputedStyle(shell)
+      const extra = parseFloat(style.gridTemplateColumns) - parseFloat(style.getPropertyValue('--rail-small'))
+      node.style.width = Math.ceil(canvas.clientWidth + extra) + 'px'
+      node.style.left = '50%'
+      node.style.translate = '-50% 0'
+    }
+    const transitions = ['transitionrun', 'transitionend', 'transitioncancel'] as const
+    for (const event of transitions) shell?.addEventListener(event, railTransition)
+    size.observe(node)
     setMap(m)
-    return () => { size.disconnect(); m.remove(); setMap(undefined) }
-  }, [width, height, ratio])
+    return () => {
+      for (const event of transitions) shell?.removeEventListener(event, railTransition)
+      node.removeEventListener('wheel', stopFollowing)
+      size.disconnect()
+      m.remove()
+      setMap(undefined)
+    }
+  }, [atlas?.id, width, height, ratio])
 
   const atlasId = atlas?.id, atlasRev = atlas?.revision, atlasHasImage = atlas?.hasImage
   useEffect(() => {
@@ -90,6 +135,12 @@ export function useAtlasMap(atlas: Atlas | undefined, imageVisible: boolean) {
       updateWhenIdle: false,
       zIndex: 0,
     })
+    // 每侧多取一个源像素，分数缩放时覆盖相邻瓦片间的舍入缝。
+    const overlap = ({ tile }: L.TileEvent) => {
+      tile.style.width = tile.style.height = (TILE_CSS_SIZE + 1) + 'px'
+      tile.style.margin = '-0.5px'
+    }
+    tiles.on('tileloadstart', overlap)
     let ok = 0, bad = 0
     const onLoading = () => { ok = 0; bad = 0 }
     const onTileLoad = () => { ok++ }
@@ -101,6 +152,7 @@ export function useAtlasMap(atlas: Atlas | undefined, imageVisible: boolean) {
     tiles.on('loading', onLoading).on('tileload', onTileLoad).on('tileerror', onTileError).on('load', onLoad).addTo(map)
     return () => {
       tiles.off('loading', onLoading).off('tileload', onTileLoad).off('tileerror', onTileError).off('load', onLoad)
+      tiles.off('tileloadstart', overlap)
       tiles.remove()
     }
   }, [map, atlasId, atlasRev, atlasHasImage, width, height, ratio, imageVisible, attempt])

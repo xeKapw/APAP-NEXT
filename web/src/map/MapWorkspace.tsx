@@ -1,50 +1,65 @@
+import { TerrainMap } from './TerrainMap'
+import History from '../History'
+import { FarmPanel } from './FarmPanel'
 import { useEffect, useState } from 'react'
-import { request, useRunningMap, useRunningRoute } from '../bridge'
-import type { Route } from '../model'
+import { useRunningMap, useRunningRoute } from '../bridge'
+import type { Atlas, Route, Summary } from '../model'
 import { PatrolPanel } from './PatrolPanel'
 import { report, ViewBoundary } from '../ui'
 import { useWorkspace } from '../workspace'
 import { EditorDialog, EditorPanel } from './EditorPanel'
 import { MapCanvas } from './MapCanvas'
 import { useEditor } from './useEditor'
-import { usePlan } from './usePlan'
+import { readRoute, usePlan } from './usePlan'
 import './workspace.css'
 
 export default function MapWorkspace({ visible }: { visible: boolean }) {
-  const { home, page, selected, highlight, patrol } = useWorkspace()
+  const { home, page, historyTab, historyTarget, selected, highlight, patrol } = useWorkspace()
   const running = useRunningRoute()
   const liveMap = useRunningMap()
-  const [view, setView] = useState<Route>()
+  const [view, setView] = useState<{ row: Summary; route: Route }>()
+  const [hovered, hover] = useState('')
   const [panelOpen, setPanelOpen] = useState(true)
   const editing = page === 'editor'
   const ed = useEditor(editing)
-  const focus = !editing ? highlight?.row : undefined
-  const requested = focus?.mapId || (!editing ? liveMap || home?.routes.find(row => row.id === running)?.mapId : undefined)
-  const atlas = home?.atlases?.find(a => a.id === requested) ?? home?.atlas
-  const routeId = focus ? focus.routeId || '' : running || selected
+  const reviewing = page === 'history' && historyTab === 'history'
+  const [review, setReview] = useState<{ map?: string; slot?: number }>({})
+  const focus = reviewing ? highlight?.row : undefined
+  const requested = reviewing
+    ? review.map || focus?.mapId || home?.routes.find(row => row.id === focus?.routeId)?.mapId
+    : !editing ? liveMap || home?.routes.find(row => row.id === running)?.mapId : undefined
+  const [retained, retain] = useState<Atlas>()
+  const target = home?.atlases?.find(a => a.id === requested) ?? home?.atlas
+  // 隐藏工作区或等待记录列表时，不抢先换回当前任务的底图。
+  const atlas = !visible || (reviewing && !focus && !review.map) ? retained ?? target : target
+  useEffect(() => { if (visible && atlas) retain(atlas) }, [visible, atlas])
+  const routeId = reviewing ? '' : running || selected
   const summary = home?.routes.find(row => row.id === routeId && row.mapId === atlas?.id)
-  const route = editing ? ed.route : summary && view?.id === summary.id && view.revision === summary.revision ? view : undefined
-  const preview = usePlan(editing && ed.invalidPoint >= 0 ? undefined : route, atlas?.revision)
-  const hidden = !editing && patrol.hidden.includes(routeId)
+  const route = editing ? ed.route : summary && view?.row === summary ? view.route : undefined
+  const preview = usePlan(editing && ed.invalidPoint >= 0 ? undefined : route, atlas?.revision, editing ? undefined : summary)
+  const hidden = page === 'map' && (patrol.hidden.includes(routeId) ||
+    (!running && patrol.previewId !== routeId && !patrol.checked.some(row => row.id === routeId)))
 
   useEffect(() => {
     if (!summary || editing || !visible) return
     let live = true
-    request('route', { id: summary.id }).then(data => {
-      if (live) setView(data)
+    readRoute(summary).then(data => {
+      if (live) setView({ row: summary, route: data })
     }, err => { if (live) { setView(undefined); report(err) } })
     return () => { live = false }
   }, [summary, editing, visible])
 
-  return <div className={'map-workspace' + (editing ? '' : ' patrol-view') + (panelOpen ? '' : ' panel-collapsed')}>
+  return <TerrainMap atlas={atlas}><div className={'map-workspace' + (editing ? '' : ' patrol-view') + (reviewing || panelOpen ? '' : ' panel-collapsed')}>
     <ViewBoundary>
-      <MapCanvas key={atlas?.id + '/' + atlas?.revision} atlas={atlas} visible={visible} ed={editing ? ed : undefined}
+      <MapCanvas key={atlas?.id + '/' + atlas?.revision} atlas={atlas} visible={visible} reviewing={reviewing}
+        reviewMap={id => setReview({ map: id })} ed={editing ? ed : undefined}
         route={hidden ? undefined : route} preview={preview}
+        hovered={page === 'map' && panelOpen ? hovered : ''}
         panelOpen={panelOpen} onTogglePanel={() => setPanelOpen(open => !open)} />
     </ViewBoundary>
-    {editing ? <>
+    {reviewing ? <History key={historyTarget.group} review={review} setReview={setReview} /> : editing ? <>
       <EditorPanel ed={ed} preview={preview} />
       <EditorDialog ed={ed} />
-    </> : <PatrolPanel atlas={atlas} preview={preview} routeId={summary?.id ?? ''} />}
-  </div>
+    </> : page === 'farm' ? <FarmPanel route={route}/> : <PatrolPanel hover={hover} atlas={atlas} preview={preview} routeId={summary?.id ?? ''} />}
+  </div></TerrainMap>
 }

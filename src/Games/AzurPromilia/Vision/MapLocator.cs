@@ -14,16 +14,21 @@ public sealed class MapLocator : IDisposable
     private readonly double referenceMeters;
     private KeyPoint[]? features;
 
-    public MapLocator(string mapPath, double metersPerPixel, double? miniMetersPerPixel1080 = null)
+    public MapLocator(string mapPath, double metersPerPixel, double? miniMetersPerPixel1080 = null,
+        string? cacheDirectory = null)
     {
-        using var original = Cv2.ImDecode(File.ReadAllBytes(mapPath), ImreadModes.Grayscale);
+        var bytes = File.ReadAllBytes(mapPath);
+        using var original = Cv2.ImDecode(bytes, ImreadModes.Grayscale);
         if (original.Empty()) throw new InvalidDataException("vision.mapImage");
         double ratio = Math.Min(1, 2560.0 / Math.Max(original.Width, original.Height));
         Cv2.Resize(original, reference, default, ratio, ratio, InterpolationFlags.Area);
         referenceMeters = metersPerPixel / ratio;
         mini = new MiniSearch(original, metersPerPixel,
-            miniMetersPerPixel1080 is > 0 ? miniMetersPerPixel1080.Value : MiniSearch.DefaultScale);
+            miniMetersPerPixel1080 is > 0 ? miniMetersPerPixel1080.Value : MiniSearch.DefaultScale,
+            cacheDirectory, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)));
     }
+
+    public byte TerrainScore(WorldPoint point) => mini.TerrainScore(point);
 
     public MiniFix? LocateMini(Frame frame, Scene scene, WorldPoint? nearby,
         bool wide = false, CancellationToken token = default)

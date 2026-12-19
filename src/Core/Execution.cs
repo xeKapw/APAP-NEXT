@@ -1,11 +1,23 @@
 namespace Apap.Core;
 
+public sealed record ProductionOrder(int Recipe, int Quantity);
+
 public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, bool Resume = false, string Category = "",
     int Recipe = 0, int Quantity = 1, int[]? Recipes = null, bool PreferHighQuality = false, bool Loop = false, int IntervalSec = 0,
-    bool Rescan = false);
-public sealed record PluginSpec(string Id, string NameKey, string Version, string[] Fields);
+    bool Rescan = false, int FightSeconds = 90, string[]? Axis = null, int Delay = 300,
+    int Cooldown = 5, int Dwell = 0,
+    bool Smart = false, int Soft = 0, int Hard = 0, bool Collect = true, int DeathRetryCount = 0,
+    ProductionOrder[]? Orders = null, bool AutoVisit = false)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public JobPlan? Plan { get; init; }
+}
+public sealed record PluginSpec(string Id, string NameKey, string Version, string[] Fields, params OutputField[] Extra)
+{
+    public OutputField[] Outputs => [.. OutputField.Common, .. Extra];
+}
 public enum RunState { Idle, Running, Paused, Stopped, Done, Failed }
-public enum StepResult { Continue, Done, Partial, Unavailable }
+public enum StepResult { Continue, Done, Partial, Unavailable, Review }
 
 /// <summary>A new instance owns one round and one goal. All volatile navigation state is reset on resume.</summary>
 public interface IActivity : IDisposable
@@ -22,16 +34,19 @@ public sealed record ProgressView(
     string Status = "task.idle", string Page = "", string Overlay = "",
     int GoalIndex = 0, WorldPoint? Target = null, WorldPoint? Pose = null,
     double? HeadingDeg = null, double? CameraDeg = null, double Confidence = 0,
-    WorldPoint[]? Prediction = null, WorldPoint[]? Rejoin = null, int CompletedActions = 0);
+    WorldPoint[]? Prediction = null, WorldPoint[]? Rejoin = null, int CompletedActions = 0, long WaitUntilMs = 0,
+    long PoseMs = 0, bool Mounted = false, bool Flying = false);
 
 public sealed record RunView(
     long RunId, RunState State, string Plugin, string RouteId, string RouteName, int GoalCount,
-    int Round, int Rounds, Job[] Queue, ProgressView Live, WorldPoint[] Measured);
+    int Round, int Rounds, Job[] Queue, ProgressView Live, TrackPoint[] Measured, long MeasuredCount, FlowProgress? Workflow);
 
 public sealed class RunContext
 {
     private readonly Lock _gate = new();
-    private readonly Queue<WorldPoint> _track = new(1024);
+    private readonly Queue<TrackPoint> _track = new(256);
+    private long _measuredCount;
+    private long _lastFixFrame = -1;
     private readonly Action<long, InputAction> _dispatch;
     private WorldPoint? _saved;
     private long _lease;
@@ -52,8 +67,21 @@ public sealed class RunContext
     public ProgressView Live => Volatile.Read(ref _current);
     public long NowMs => Environment.TickCount64;
 
+    internal string Plugin { get; init; } = "";
+    internal string Summary { get; private set; } = "";
+    internal readonly HashSet<string> Warnings = [];
+    public void Describe(string key) => Summary = key;
+    public void Warn(string key) => Warnings.Add(key);
+    internal readonly Dictionary<string, object> Submitted = new();
+    public void Submit(PluginSpec spec, OutputField field, object value)
+    {
+        if (spec.Id != Plugin || OutputField.Common.Any(f => f.Key == field.Key) || !spec.Extra.Contains(field) || !field.Accepts(value)) throw new DataError("wf.invalidVariable");
+        Submitted[field.Key] = value;
+    }
+
     internal void Bind(long lease) => _lease = lease;
     internal long CaptureId { get; set; }
+    internal long CapturedMs { get; set; }
     internal long FrameSequence { get; set; }
     // Record a specific failure, independent of transient UI statuses or the next route's logs.
     public string FailureReason { get; private set; } = "";
@@ -61,6 +89,12 @@ public sealed class RunContext
     {
         FailureReason = key;
         Log.Add(key, detail);
+    }
+
+    public StepResult Unavailable(string key, string detail = "")
+    {
+        Fail(key, detail);
+        return StepResult.Unavailable;
     }
 
     public long LastCommandFrame { get; private set; } = -1;
@@ -87,28 +121,54 @@ public sealed class RunContext
         if (_current.Status != key) Update(_current with { Status = key });
     }
 
-    public void Measure(WorldPoint position, double score)
+    public void Measure(WorldPoint position, double score, ProgressView? observation = null)
     {
-        Update(Live with { Pose = position, Confidence = score });
+        Update((observation ?? Live) with { Pose = position, PoseMs = CapturedMs, Confidence = score });
+        _lastFixFrame = FrameSequence;
+        AddSample(position, false);
+    }
+
+    // A pulse marks a requested refresh at a measured position, never an input acknowledgement.
+    public void MarkPulse()
+    {
+        if (_lastFixFrame == FrameSequence && Live.Pose is { } position) AddSample(position, true);
+    }
+
+    private void AddSample(WorldPoint position, bool pulse)
+    {
+        var point = new TrackPoint(position.X, position.Y, pulse);
         lock (_gate)
         {
-            if (_track.Count > 0 && _last is { } p && p.DistanceTo(position) < .75) return;
-            if (_track.Count == 1024) _track.Dequeue();
-            _track.Enqueue(position);
+            if (!pulse && _track.Count > 0 && _last is { } p && p.DistanceTo(position) < .75) return;
+            if (_track.Count == 256) _track.Dequeue();
+            _measuredCount++;
+            _track.Enqueue(point);
             _last = position;
         }
-        if (_saved == null || _saved.Value.DistanceTo(position) >= 12)
+        if (pulse || _saved == null || _saved.Value.DistanceTo(position) >= 4)
         {
-            Journal.Sample(Id, position);
+            Journal.Sample(Id, point, _measuredCount);
             _saved = position;
         }
     }
 
+    internal void FlushEndpoint()
+    {
+        if (_last is { } end && end != _saved) Journal.Sample(Id, new(end.X, end.Y), _measuredCount);
+    }
+
     private WorldPoint? _last;
-    internal WorldPoint[] Track() { lock (_gate) return _track.ToArray(); }
+    internal TrackPoint[] Track(out long count, long knownCount)
+    {
+        lock (_gate)
+        {
+            count = _measuredCount;
+            return count == knownCount ? [] : _track.ToArray();
+        }
+    }
 }
 
-public sealed class Engine : IAsyncDisposable
+public sealed partial class Engine : IAsyncDisposable
 {
     private readonly Lock _gate = new();
     private readonly Func<Frame?> _acquire;
@@ -146,15 +206,22 @@ public sealed class Engine : IAsyncDisposable
 
     public bool UsesRoute(string id)
     {
-        lock (_gate) return !string.IsNullOrEmpty(id) && Active && _jobs.Skip(_index).Any(j => j.RouteId == id);
+        lock (_gate) return !string.IsNullOrEmpty(id) && Active && _jobs.Skip(_flow == null ? _index : 0).Any(j => j.RouteId == id);
     }
 
-    public RunView View()
+    private Job? CurrentJob => _flow is { Phase.Length: > 0 } or { Step.Length: 0 } ? null : _jobs.ElementAtOrDefault(_index);
+    public string? ActivePlugin { get { lock (_gate) return Active ? CurrentJob?.Plugin : null; } }
+
+    public RunView View() => View(true, true);
+
+    // Polling consumers can skip the pending queue and unchanged measurement history.
+    public RunView View(bool includeQueue, bool includeTrack, long knownCount = -1, long knownRun = -1)
     {
         lock (_gate)
         {
-            var job = _jobs.ElementAtOrDefault(_index);
-            var live = _run?.Live ?? new();
+            var job = CurrentJob;
+            var live = job == null && _flow != null ? new ProgressView(_flow.Phase == "" ? "task.starting" : _flow.Phase) :
+                _run?.Live ?? new();
             if (_state != RunState.Running)
             {
                 string key = _state switch
@@ -162,21 +229,26 @@ public sealed class Engine : IAsyncDisposable
                     RunState.Paused => "task.paused",
                     RunState.Stopped => "task.stopped",
                     RunState.Failed => "task.failed",
+                    RunState.Done when _flow?.Skipped > 0 => "task.partial",
                     RunState.Done when live.Status != "task.partial" => "task.done",
                     _ => live.Status
                 };
                 live = live with { Status = key };
             }
-            return new(_run?.Id ?? 0, _state, job?.Plugin ?? "", job?.RouteId ?? "", _label, _count,
-                _round, job?.Rounds ?? 0, Active ? _jobs[(_index + 1)..] : [],
-                live, _run?.Track() ?? []);
+            long count = 0;
+            return new(_run?.Id ?? 0, _state, job?.Plugin ?? (_flow == null ? "" : "wait"), job?.RouteId ?? "",
+                job == null ? "" : _label, job == null ? 0 : _count,
+                _round, job?.Rounds ?? 0, includeQueue && Active && _flow == null ? _jobs[(_index + 1)..] : [],
+                live, job == null || !includeTrack ? [] : _run?.Track(out count, _run.Id == knownRun ? knownCount : -1) ?? [], count, _flow);
         }
     }
 
     // Build and release activities off the UI thread. The next queue cannot overtake a retiring decision.
-    public void Start(Job[] jobs, Func<Job, IActivity> create)
+    public void Start(Job[] jobs, Func<Job, IActivity> create, Workflow? workflow = null, Action? shutdown = null)
     {
-        if (jobs.Length is 0 or > 256) throw new DataError("error.queue");
+        if (jobs.Length > 256 || jobs.Length == 0 && workflow == null) throw new DataError("error.queue");
+        FlowProgress? progress = workflow == null ? null :
+            new(Guid.NewGuid(), workflow.Plan, workflow.Name, DateTimeOffset.Now, workflow.Validate(jobs.Length));
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_closed, this);
@@ -184,6 +256,7 @@ public sealed class Engine : IAsyncDisposable
             var previous = _worker;
             _jobs = jobs.Select(j => j with { Rounds = Math.Clamp(j.Rounds, 1, 999) }).ToArray();
             _index = 0;
+            _flow = progress;
             _round = 1;
             _label = "";
             _count = 0;
@@ -196,7 +269,11 @@ public sealed class Engine : IAsyncDisposable
             _worker = Task.Run(async () =>
             {
                 await previous.ConfigureAwait(false);
-                try { await ExecuteQueue(queue, life.Token, create).ConfigureAwait(false); }
+                try
+                {
+                    if (workflow == null) await ExecuteQueue(queue, life.Token, create);
+                    else await ExecuteWorkflow(workflow, queue, create, shutdown, progress!, life.Token);
+                }
                 catch (OperationCanceledException) when (life.IsCancellationRequested) { }
                 catch (Exception ex)
                 {
@@ -204,6 +281,7 @@ public sealed class Engine : IAsyncDisposable
                     {
                         if (_lifetime != life) return;
                         ReleaseLocked();
+                        if (_flow != null) _flow = _flow with { Finished = DateTimeOffset.Now };
                         _state = RunState.Failed;
                         ReportError(ex);
                     }
@@ -249,6 +327,17 @@ public sealed class Engine : IAsyncDisposable
 
     public void Stop() { lock (_gate) StopLocked(); }
 
+    // Changing the active controls cancels the in-flight observation and all of its queued input.
+    public void RefreshControls()
+    {
+        lock (_gate)
+        {
+            if (_state != RunState.Running) return;
+            ReleaseLocked();
+            _pulse = new();
+        }
+    }
+
     private void ReleaseLocked()
     {
         if (_lease != 0) _revoke(_lease);
@@ -263,6 +352,7 @@ public sealed class Engine : IAsyncDisposable
     private void StopLocked()
     {
         if (!Active) return;
+        if (_flow != null) _flow = _flow with { Finished = DateTimeOffset.Now };
         _state = RunState.Stopped;
         ReleaseLocked();
         if (_lifetime != null) _ = _lifetime.CancelAsync();
@@ -275,10 +365,15 @@ public sealed class Engine : IAsyncDisposable
         _log.Add(error is DataError e ? e.Key : "task.exception", error.GetType().Name);
     }
 
-    private async Task ExecuteQueue(Job[] jobs, CancellationToken lifetime, Func<Job, IActivity> create)
+    private async Task<bool> ExecuteQueue(Job[] jobs, CancellationToken lifetime, Func<Job, IActivity> create,
+        int first = 0, int? count = null, FlowProgress? flow = null, Action<ModuleLog, bool>? report = null)
     {
+        lifetime.ThrowIfCancellationRequested();
+        long batch = Interlocked.Increment(ref _id);
+        var selection = jobs.AsSpan(first, count ?? jobs.Length).ToArray();
+        using var scope = _journal.BeginBatch(batch, selection);
         bool partial = false, completed = false;
-        for (int index = 0; index < jobs.Length; index++)
+        for (int index = first; index < first + (count ?? jobs.Length); index++)
         {
             var job = jobs[index];
             int retry = 0;
@@ -286,7 +381,7 @@ public sealed class Engine : IAsyncDisposable
             {
                 lifetime.ThrowIfCancellationRequested();
                 while (Paused(lifetime)) await Task.Delay(70, lifetime).ConfigureAwait(false);
-                var run = new RunContext(Interlocked.Increment(ref _id), _journal, _log, _send);
+                var run = new RunContext(Interlocked.Increment(ref _id), _journal, _log, _send) { Plugin = job.Plugin };
                 lock (_gate)
                 {
                     lifetime.ThrowIfCancellationRequested();
@@ -296,10 +391,12 @@ public sealed class Engine : IAsyncDisposable
                     _label = "";
                     _count = 0;
                 }
+                var startedAt = DateTimeOffset.UtcNow;
+                var slot = new RunSlot(batch, index - first, round, retry);
                 long start = run.NowMs;
                 string result = "task.stopped";
                 bool began = false;
-                int limit = 0;
+                int limit = 0, goalCount = 0;
                 try
                 {
                     using var activity = create(job with { Resume = round == 1 && retry == 0 && job.Resume });
@@ -308,9 +405,9 @@ public sealed class Engine : IAsyncDisposable
                     {
                         lifetime.ThrowIfCancellationRequested();
                         _label = activity.Label;
-                        _count = activity.Count;
+                        _count = goalCount = activity.Count;
                     }
-                    _journal.Begin(run.Id, job.Plugin, activity.Label, activity.Count, job.RouteId, activity.MapId);
+                    _journal.Begin(run.Id, job.Plugin, activity.Label, activity.Count, job.RouteId, activity.MapId, slot);
                     began = true;
                     StepResult outcome;
                     try { outcome = await ExecuteRound(activity, run, lifetime).ConfigureAwait(false); }
@@ -336,13 +433,29 @@ public sealed class Engine : IAsyncDisposable
                 catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { throw; }
                 catch (Exception ex)
                 {
-                    if (!began) _journal.Begin(run.Id, job.Plugin, job.RouteId, 0, job.RouteId);
+                    if (!began) _journal.Begin(run.Id, job.Plugin, job.RouteId, 0, job.RouteId, job.Plan?.MapId ?? "", slot);
                     run.Fail(ex is DataError problem ? problem.Key : "task.exception");
                     result = "task.failed";
                 }
                 finally
                 {
-                    _journal.Finish(run.Id, result, run.Live.GoalIndex, run.NowMs - start,
+                    run.FlushEndpoint();
+                    long elapsed = run.NowMs - start;
+                    bool ok = result == "task.done";
+                    var values = ok || result == "task.partial" ? run.Submitted : new Dictionary<string, object>();
+                    values["completed"] = ok;
+                    values["status"] = result;
+                    values["duration"] = (int)Math.Ceiling(elapsed / 1000d);
+                    values["count"] = run.Live.GoalIndex;
+                    if (began) values["total"] = goalCount;
+                    if (!ok && run.FailureReason.Length > 0) values["error"] = run.FailureReason;
+                    var entry = new ModuleLog(run.Id, flow?.Id, flow?.Step ?? "", flow?.Round ?? 1,
+                        flow?.Repeat ?? 1, job.Plugin, job.Category, job.RouteId, round, retry, startedAt,
+                        DateTimeOffset.UtcNow, elapsed, result, ok ? "" : run.FailureReason, values,
+                        run.Summary.Length == 0 ? result : run.Summary, [.. run.Warnings]);
+                    _journal.RecordModule(entry);
+                    report?.Invoke(entry, retry < limit && result is "task.failed" or "task.unavailable");
+                    _journal.Finish(run.Id, result, run.Live.GoalIndex, elapsed,
                         result is "task.unavailable" or "task.failed" or "task.partial" ? run.FailureReason : "");
                     _log.Add(result);
                 }
@@ -351,6 +464,7 @@ public sealed class Engine : IAsyncDisposable
                     if (retry >= limit)
                     {
                         partial = true;
+                        if (count != null) return false;
                         if (limit > 0) _log.Add("task.exhausted", _label);
                         break;
                     }
@@ -360,16 +474,19 @@ public sealed class Engine : IAsyncDisposable
                     continue;
                 }
                 completed = true;
+                if (count != null && result == "task.partial") return false;
                 partial |= result == "task.partial";
                 retry = 0;
                 round++;
             }
         }
+        if (count != null) return true;
         lock (_gate)
         {
             lifetime.ThrowIfCancellationRequested();
             _state = completed ? RunState.Done : RunState.Failed;
             if (partial) _run?.Status("task.partial");
+            return completed;
         }
     }
 
@@ -416,10 +533,12 @@ public sealed class Engine : IAsyncDisposable
                 {
                     run.CaptureId = frame?.CaptureId ?? 0;
                     run.FrameSequence = frame?.Sequence ?? -1;
+                    run.CapturedMs = frame?.CapturedMs ?? 0;
                     var result = await activity.AdvanceAsync(frame, run, pulse).ConfigureAwait(false);
                     pulse.ThrowIfCancellationRequested();
                     consecutiveErrors = 0;
-                    if (result != StepResult.Continue) return result;
+                    if (result == StepResult.Review) Pause();
+                    else if (result != StepResult.Continue) return result;
                     wait = frame == null ? 150 : 38;
                 }
                 await Task.Delay(wait, pulse).ConfigureAwait(false);

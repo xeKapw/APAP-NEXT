@@ -11,6 +11,8 @@ namespace Apap.Windows;
 internal sealed class InputLoop : IDisposable
 {
     private const int HotkeyId = 0x4150;
+    private const int ShotKeyId = HotkeyId + 1;
+    private const uint ShotKey = 0x77; // F8
     private const uint HotkeyMessage = 0x312;
     private const int MaxHoldMs = 2000;
     private readonly Lock _gate = new();
@@ -18,6 +20,9 @@ internal sealed class InputLoop : IDisposable
     private readonly Queue<InputAction> _queue = new();
     private readonly Thread _thread;
     private readonly Action _emergency;
+    private readonly Action? _screenshot;
+    private volatile bool _shotRegistered;
+    public bool ScreenshotKeyReady => _shotRegistered;
     private readonly NativeInput _native = new();
     private bool _closing;
     private long _owner, _revision, _captureId;
@@ -42,10 +47,12 @@ internal sealed class InputLoop : IDisposable
     public bool HotkeyReady => _registered;
     public long Errors => _native.Errors;
     public long LastActionMs => Interlocked.Read(ref _lastActionMs);
+    internal static bool ShiftDown() => GetAsyncKeyState(0x10) < 0;
 
-    public InputLoop(Action onEmergency, string stopKey)
+    public InputLoop(Action onEmergency, string stopKey, Action? screenshot)
     {
         _emergency = onEmergency;
+        _screenshot = screenshot;
         _configuredStop = NativeInput.Key(stopKey);
         _thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "APAP input" };
         _thread.Start();
@@ -207,7 +214,8 @@ internal sealed class InputLoop : IDisposable
         {
             ReleaseAll();
             if (_registered) UnregisterHotKey(0, HotkeyId);
-            _registered = false;
+            if (_shotRegistered) UnregisterHotKey(0, ShotKeyId);
+            _shotRegistered = _registered = false;
             _signal.Dispose();
         }
     }
@@ -227,27 +235,31 @@ internal sealed class InputLoop : IDisposable
     private void SetHotkey(int key)
     {
         if (_registered) UnregisterHotKey(0, HotkeyId);
+        if (_shotRegistered) UnregisterHotKey(0, ShotKeyId);
         _stopKey = key;
         _down = false;
         // VK_F12 is reserved by Windows for the debugger.
         _registered = key is not (0 or 0x7B) && RegisterHotKey(0, HotkeyId, 0x4000 /* no repeat */, (uint)key);
+        _shotRegistered = _screenshot != null && key != ShotKey &&
+            RegisterHotKey(0, ShotKeyId, 0x4000 | 0x0002 | 0x0004, ShotKey); // Ctrl+Shift+F8
     }
 
     private bool StopPressed()
     {
-        if (_stopKey == 0) return false;
-        if (!_registered)
+        bool stop = false;
+        if (_stopKey != 0 && !_registered)
         {
             // If another application registered the shortcut, sample only the selected stop key.
             bool previous = _down;
             _down = GetAsyncKeyState(_stopKey) < 0;
-            return _down && !previous;
+            stop = _down && !previous;
         }
         while (PeekMessageW(out var message, -1, HotkeyMessage, HotkeyMessage, 1))
         {
-            if (message.WParam == HotkeyId && ((long)message.LParam >> 16) == _stopKey) return true;
+            if (message.WParam == HotkeyId && ((long)message.LParam >> 16) == _stopKey) stop = true;
+            if (message.WParam == ShotKeyId && _shotRegistered && !stop) _screenshot?.Invoke();
         }
-        return false;
+        return stop;
     }
 
     private void Dispatch(InputAction action)
@@ -260,7 +272,7 @@ internal sealed class InputLoop : IDisposable
             InputKind.Turn => _channels.Turn,
             _ => _channels.Keyboard
         };
-        if (channel != InputChannel.PostMessage && !_foreground && action.Kind != InputKind.Release) return;
+        if ((action.ForegroundOnly || channel != InputChannel.PostMessage) && !_foreground && action.Kind != InputKind.Release) return;
         var start = _client.Clamp(action.From);
         Interlocked.Exchange(ref _lastActionMs, Environment.TickCount64);
         switch (action.Kind)
@@ -284,14 +296,19 @@ internal sealed class InputLoop : IDisposable
             case InputKind.Drag:
                 ReleasePointer();
                 var end = action.Kind == InputKind.Drag ? _client.Clamp(action.To) : start;
-                bool right = string.Equals(action.Key, "right", StringComparison.OrdinalIgnoreCase) ||
-                             string.Equals(action.Key, "rbutton", StringComparison.OrdinalIgnoreCase);
+                var button = action.Key?.ToLowerInvariant() switch
+                {
+                    "middle" or "mbutton" => PointerButton.Middle,
+                    "right" or "rbutton" => PointerButton.Right,
+                    _ => PointerButton.Left
+                };
                 var ms = Duration(action, action.Kind == InputKind.Click ? 80 : 280);
                 // Move cursor first and let game UI process hover before pressing mouse down,
                 // preventing clicks from firing at the previous/stale cursor coordinate or mid-hover.
                 int hoverMs = action.Kind == InputKind.Click ? 90 : 45;
-                _native.Move(_client, channel, start);
-                _mouse = new MouseHold(channel, right, start, end, Now + hoverMs, ms);
+                if (button == PointerButton.Middle) hoverMs = 0;
+                else _native.Move(_client, channel, start);
+                _mouse = new MouseHold(channel, button, start, end, Now + hoverMs, ms);
                 break;
             case InputKind.Scroll:
                 _native.Scroll(_client, channel, start, action.Value);
@@ -316,8 +333,8 @@ internal sealed class InputLoop : IDisposable
         {
             if (now < button.PressAt) return;
             button.Pressed = true;
-            _native.Move(_client, button.Channel, button.Start);
-            _native.Button(_client, button.Channel, button.Start, button.Right, false);
+            if (button.Button != PointerButton.Middle) _native.Move(_client, button.Channel, button.Start);
+            _native.Button(_client, button.Channel, button.Start, button.Button, false);
             return;
         }
         double t = Math.Clamp((double)(now - button.PressAt) / button.Duration, 0, 1);
@@ -326,7 +343,7 @@ internal sealed class InputLoop : IDisposable
             button.Start.Y + (int)Math.Round((button.End.Y - button.Start.Y) * t));
         if (button.Position != position)
         {
-            _native.Move(_client, button.Channel, position, button.Right ? 2u : 1u);
+            _native.Move(_client, button.Channel, position, (uint)button.Button);
             button.Position = position;
         }
         if (t >= 1) ReleasePointer();
@@ -344,7 +361,7 @@ internal sealed class InputLoop : IDisposable
         if (_mouse is not { } button) return;
         _mouse = null;
         if (!button.Pressed) return;
-        try { _native.Button(_client, button.Channel, button.Position, button.Right, true); }
+        try { _native.Button(_client, button.Channel, button.Position, button.Button, true); }
         catch (Exception) { _native.Fault(); }
     }
 
@@ -367,10 +384,10 @@ internal sealed class InputLoop : IDisposable
         if (Thread.CurrentThread != _thread) _thread.Join();
     }
 
-    private sealed class MouseHold(InputChannel channel, bool right, Pixel start, Pixel end, long pressAt, int duration)
+    private sealed class MouseHold(InputChannel channel, PointerButton button, Pixel start, Pixel end, long pressAt, int duration)
     {
         public readonly InputChannel Channel = channel;
-        public readonly bool Right = right;
+        public readonly PointerButton Button = button;
         public readonly Pixel Start = start;
         public readonly Pixel End = end;
         public readonly long PressAt = pressAt;

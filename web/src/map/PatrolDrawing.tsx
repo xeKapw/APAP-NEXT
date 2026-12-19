@@ -1,20 +1,20 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo } from 'react'
 import L from 'leaflet'
 import { DiscoveryIcon, markerType } from './DiscoveryIcon'
 import { DiscoveryPins } from './DiscoveryPins'
-import { request } from '../bridge'
-import type { Atlas, Discovery, Route } from '../model'
+import { readRoute, savedPreview } from './usePlan'
+import type { PointEvents } from './pointEvents'
+import type { Atlas, Route } from '../model'
 import { t } from '../text'
 import { useWorkspace } from '../workspace'
 import { report } from '../ui'
-import { latLng, mapPanes, useGroup, type Layers } from './Drawing'
-import { routeColor } from './usePatrol'
+import { drawPlan, useGroup, type Layers } from './Drawing'
 
 export function DiscoveryFilters({ mapId, layers, setLayers }: {
   mapId: string; layers: Layers; setLayers: (next: Layers) => void
 }) {
-  const { today, showDiscoveries } = useWorkspace()
-  const marks = today.marks.filter(mark => mark.mapId === mapId)
+  const { today, showDiscoveries, page } = useWorkspace()
+  const marks = today.marks.filter(mark => mark.mapId === mapId && !!mark.farm === (page === 'farm'))
   return <div className="discovery-filters float">
     <button type="button" onClick={() => showDiscoveries(mapId)} title={t('history.discoveries')}>{t('map.today')}</button>
     {(['special', 'egg'] as const).map(kind => {
@@ -27,39 +27,48 @@ export function DiscoveryFilters({ mapId, layers, setLayers }: {
   </div>
 }
 
-export function PatrolDrawing({ map, atlas, layers, route, selected, choose }: {
-  map: L.Map; atlas: Atlas; layers: Layers; route?: Route; selected?: number; choose: (item: Discovery) => void
+export function PatrolDrawing({ map, atlas, layers, route, selected, events, hovered }: {
+  hovered: string
+  map: L.Map; atlas: Atlas; layers: Layers; route?: Route; selected?: number; events: PointEvents
 }) {
-  const { patrol, today } = useWorkspace()
-  const ghosts = useGroup(map)
-  const items = useMemo(() => today.marks.filter(mark => mark.mapId === atlas.id && layers[markerType(mark)]),
-    [today.marks, atlas.id, layers])
+  const { patrol, today, page } = useWorkspace()
+  const checked = useGroup(map)
+  const highlight = useGroup(map)
+  const items = useMemo(() => today.marks.filter(mark => mark.mapId === atlas.id && !mark.unlocated &&
+    !!mark.farm === (page === 'farm') && layers[markerType(mark)]),
+    [today.marks, atlas.id, layers, page])
 
-  // 其他已选路线只描绘航点间的虚线。当前路线的实线预览始终来自执行端规划器。
-  const cache = useRef(new Map<string, Route>())
+  const current = route?.id
   useEffect(() => {
-    if (!layers.otherRoutes || !layers.path) return
+    if (page !== 'map' || !layers.otherRoutes || !layers.path) return
     let live = true
     async function render() {
+      // 顺序规划，避免全选时同时发起几十次寻路。
       for (const row of patrol.checked) {
         if (!live) return
-        if (row.id === route?.id || row.mapId !== atlas.id || row.mapVersion !== atlas.version ||
+        if (row.id === current || row.mapId !== atlas.id || row.mapVersion !== atlas.version ||
             patrol.hidden.includes(row.id)) continue
-        let path = cache.current.get(row.id)
-        if (!path || path.revision !== row.revision) {
-          path = await request('route', { id: row.id })
-          if (!live) return
-          cache.current.set(row.id, path)
-        }
-        const positions = path.points.map(latLng)
-        if (path.loop && positions.length) positions.push(positions[0])
-        L.polyline(positions, {
-          pane: mapPanes.features, color: routeColor(row.id), opacity: .76, weight: 2.75, dashArray: '6 6', interactive: false,
-        }).addTo(ghosts)
+        try {
+          const [data, plan] = await Promise.all([readRoute(row), savedPreview(row, atlas.revision)])
+          if (live) drawPlan(checked, data, plan)
+        } catch (error) { if (live) report(error) }
       }
     }
-    void render().catch(error => { if (live) report(error) })
-    return () => { live = false; ghosts.clearLayers() }
-  }, [patrol.checked, patrol.hidden, atlas.id, atlas.version, route?.id, layers.otherRoutes, layers.path, ghosts])
-  return <DiscoveryPins map={map} items={items} choose={choose} selected={selected} />
+    void render()
+    return () => { live = false; checked.clearLayers() }
+  }, [page, patrol.checked, patrol.hidden, atlas, current, layers.otherRoutes, layers.path, checked])
+
+  const row = patrol.routes.find(item => item.id === hovered && item.mapId === atlas.id && item.mapVersion === atlas.version)
+  useEffect(() => {
+    if (!row || !layers.path || patrol.hidden.includes(row.id)) return
+    let live = true
+    const timer = window.setTimeout(async () => {
+      try {
+        const [data, plan] = await Promise.all([readRoute(row), savedPreview(row, atlas.revision)])
+        if (live) drawPlan(highlight, data, plan, true)
+      } catch (error) { if (live) report(error) }
+    }, 55)
+    return () => { live = false; window.clearTimeout(timer); highlight.clearLayers() }
+  }, [highlight, row, layers.path, patrol.hidden, atlas.revision])
+  return <DiscoveryPins map={map} items={items} events={events} selected={selected} />
 }

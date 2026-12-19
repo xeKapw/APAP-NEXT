@@ -18,11 +18,19 @@ function parseJob(value: unknown): Job | undefined {
     return { plugin, routeId: '', rounds, resume, category }
   }
   if (routeId || resume) return
+  if (plugin === 'smelt' && !loop) {
+    const { orders } = value as Job
+    if (Array.isArray(orders) && orders.length === 12 && orders.every((o, i) => o && Number.isInteger(o.recipe) &&
+        o.recipe >= -1 && o.recipe < (i < 8 ? 4 : 7) && Number.isInteger(o.quantity) && o.quantity >= 0 && o.quantity <= 500))
+      return { plugin, routeId: '', rounds, resume, category: 'daily', orders }
+  }
+  if (plugin === 'harvest' && !loop) return { plugin, routeId: '', rounds, resume, category: 'daily' }
   if (plugin === 'hatch') {
-    const { rescan } = value as Record<string, unknown>
+    const { rescan, autoVisit } = value as Record<string, unknown>
+    if (autoVisit !== undefined && (typeof autoVisit !== 'boolean' || (autoVisit && loop))) return
     if ((loop != null && typeof loop !== 'boolean') || (loop && rounds !== 1) ||
         (rescan != null && typeof rescan !== 'boolean')) return
-    return { plugin, routeId: '', rounds, resume, category: 'daily', ...(loop ? { loop } : {}), ...(rescan ? { rescan } : {}) }
+    return { plugin, routeId: '', rounds, resume, category: 'daily', ...(loop ? { loop } : {}), ...(rescan ? { rescan } : {}), ...(autoVisit ? { autoVisit: true } : {}) }
   }
   if (plugin === 'mill' && typeof recipe === 'number' && Number.isInteger(recipe) && recipe >= 0 && recipe < 7 &&
     typeof quantity === 'number' && Number.isInteger(quantity) && quantity >= 0 && quantity <= 99) {
@@ -34,19 +42,6 @@ function parseJob(value: unknown): Job | undefined {
         !Number.isInteger(intervalSec) || intervalSec < 0 || intervalSec > 86400) return
     return { ...base, recipes, preferHighQuality, loop, intervalSec }
   }
-}
-
-export function lastMill(): Job | undefined {
-  try {
-    const job = parseJob(JSON.parse(localStorage.getItem('task.mill.v1') ?? 'null'))
-    if (job?.plugin === 'mill' && job.recipes) return job
-  } catch { return }
-}
-
-export function rememberMill(job: Job) {
-  try { localStorage.setItem('task.mill.v1', JSON.stringify(job)) }
-  catch { return false }
-  return true
 }
 
 export function readQueue(): QueueMemory {
@@ -64,16 +59,6 @@ export function parseQueue(raw: string | null): QueueMemory {
     }
   } catch { /* A failed read must not replace the saved plan with an empty list. */ }
   return { jobs: [], issue: 'queue.damaged' }
-}
-
-export function saveQueue(jobs: Job[]): QueueMemory {
-  try {
-    if (jobs.length) localStorage.setItem(key, JSON.stringify(jobs))
-    else localStorage.removeItem(key)
-    return { jobs, issue: '' }
-  } catch {
-    return { jobs, issue: 'queue.writeError' }
-  }
 }
 
 // Do not mutate the plan when a map pack is offline, a route goes missing or a run starts.

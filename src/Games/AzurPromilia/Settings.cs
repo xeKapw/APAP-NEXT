@@ -9,8 +9,11 @@ public sealed record Settings(
     double MoveMetersPerSecond = 6.5, bool ShowPreview = true,
     bool SwitchParty = true, double SwitchSeconds = 3, string PartyKeys = "1,2,3",
     bool AutoElevate = true, int RouteRetries = 2, int ReviewMeters = 50,
-    string OcrEngine = "windows")
+    string OcrEngine = "windows", bool ExcludeFirstCore = false, string GamePriority = "original")
 {
+    public TurnProfile TurnProfile() => new(Device.ProcessName.Trim().ToUpperInvariant(),
+        Device.Input?.Turn ?? InputChannel.SendInput, TurnPixelsPerDegree);
+
     public static Settings Defaults() => new(
         new(ProcessName: "AzurPromilia", Input: new()),
         new()
@@ -52,10 +55,19 @@ public sealed record Settings(
             SwitchParty = SwitchParty && !conflict, PartyKeys = partyKeys,
             SwitchSeconds = PatrolRotation.NormalizeSeconds(SwitchSeconds),
             RouteRetries = Math.Clamp(RouteRetries, 0, 5), ReviewMeters = Math.Clamp(ReviewMeters, 10, 1000),
-            OcrEngine = OcrEngine is "windows" or "hybrid" or "onnx" ? OcrEngine : "windows"
+            OcrEngine = OcrEngine is "windows" or "hybrid" or "onnx" ? OcrEngine : "windows",
+            GamePriority = ProcessTuning.Priority(GamePriority) != 0 ? GamePriority : "original"
         };
     }
 }
 
 public sealed record GameAssets(string VisualRoot, string? ModelRoot, PageGraph Pages,
-    AtlasInfo Atlas, string? MapPath);
+    AtlasInfo Atlas, string? MapPath, NavMeshPack? NavMesh = null)
+{
+    internal KiboSite[] Teleports { get; init; } = [];
+    internal string? TerrainCache { get; init; }
+
+    public Vision.MapLocator OpenLocator(Settings settings) =>
+        new(MapPath ?? throw new DataError("atlas.required"), Atlas.MetersPerPixel,
+            1 / settings.MiniPixelsPerMeter, TerrainCache);
+}

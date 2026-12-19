@@ -1,85 +1,131 @@
 import { useEffect, useState } from 'react'
-import { BookMarked, ChevronLeft, ChevronRight, Compass, RefreshCw, Route } from 'lucide-react'
+import { BookMarked, ChevronLeft, ChevronRight, RefreshCw, Route } from 'lucide-react'
 import { desktop, request } from './bridge'
-import type { HistoryRow, PageResult } from './model'
-import { t, elapsed, time, message, mapName } from './text'
-import { Blank, IconButton, Loading, notify, useAction } from './ui'
+import type { Batch, PageResult, SavedPlan } from './model'
+import { t, message } from './text'
+import { readRoute, savedPreview } from './map/usePlan'
+import { readTrack } from './batchTracks'
+import { BatchCard } from './BatchCard'
+import { Blank, IconButton, Loading, Segments } from './ui'
 import { useWorkspace } from './workspace'
 import './history.css'
 
 const size = 20
+const groups = [
+  { key: 'patrol', title: t('history.patrol') },
+  { key: 'farm', title: t('history.farm') },
+  { key: 'other', title: t('history.other') },
+] as const
 
-export default function History() {
-  const { go, inspect } = useWorkspace()
+type Selection = { map?: string; slot?: number }
+export default function History({ review, setReview }: { review: Selection; setReview: (next: Selection) => void }) {
+  const { historyTarget, setHistory, highlight, setHighlight, home } = useWorkspace()
+  const { group, id } = historyTarget
   const [page, setPage] = useState(1)
   const [version, reload] = useState(0)
   const [error, setError] = useState('')
-  const [data, setData] = useState<PageResult<HistoryRow>>()
-  const { busy, run } = useAction()
+  const [data, setData] = useState<PageResult<Batch>>()
+  const [selected, select] = useState(id)
+  const { slot, map } = review
   const pages = Math.max(1, Math.ceil((data?.total ?? 0) / size))
   const refresh = () => reload(value => value + 1)
+  function choose(batch: Batch, index?: number, mapId?: string) {
+    select(batch.id)
+    setReview({ slot: index, map: mapId })
+  }
   useEffect(() => {
     if (!desktop) return
     let live = true
     setData(undefined)
+    setHighlight(undefined)
     setError('')
-    request('history', { page, size }).then(result => {
-      if (live) setData(result)
+    const query = group === 'other' ? request('history', { page, size, plugin: group }).then(result => ({
+      total: result.total, items: result.items.map(run => ({
+        id: run.id, time: run.time, closed: 1, legacy: true,
+        jobs: [{ index: 0, name: t(run.routeName, undefined, 'task.' + run.plugin), routeId: '', mapId: '', rounds: 1 }],
+        attempts: [{ index: 0, round: 1, retry: 0, run }],
+      })),
+    })) : request('batches', { page, size, plugin: group })
+    query.then(result => {
+      if (!live) return
+      setData(result)
+      select(prev => result.items.find(row => row.id === prev || row.attempts.some(a => a.run.id === prev))?.id ?? result.items[0]?.id)
+      setReview({})
     }, err => { if (live) setError(message(err)) })
     return () => { live = false }
-  }, [page, version])
-  function view(item: HistoryRow) {
-    void run(async () => {
-      const chunk = await request('track', { id: item.id })
-      if (chunk.points.length) inspect({ row: item, track: [chunk] })
-      else notify(t('history.noTrack'))
+  }, [page, group, version, setHighlight, setReview])
+
+  const batch = data?.items.find(item => item.id === selected)
+  const mapId = map || batch?.jobs.find(j => j.index === slot)?.mapId || batch?.jobs.find(j => j.mapId)?.mapId || ''
+  useEffect(() => {
+    if (!batch) return
+    const controller = new AbortController()
+    const { signal } = controller
+    const jobs = batch.jobs.filter(j => {
+      const region = j.mapId || batch.attempts.find(a => a.index === j.index && a.run.mapId)?.run.mapId ||
+        home?.routes.find(r => r.id === j.routeId)?.mapId || home?.atlas.id
+      return (slot == null || j.index === slot) && (!mapId || region === mapId)
     })
-  }
-  return <div className="page">
-    <div className="toolbar">
-      <h2>{t('history.history')}</h2>
-      <div className="fill" />
-      <button className="button compact" disabled={!desktop} onClick={refresh}>
-        <RefreshCw size={14} />{t('common.refresh')}
-      </button>
+    const row = { mapId, routeId: jobs[0]?.routeId, emptyMap: !jobs.length }
+    setError('')
+    setHighlight({ row, track: [], plans: [], loaded: false })
+    async function load() {
+      const plans: SavedPlan[] = []
+      const track = []
+      let issue = ''
+      for (const job of jobs) {
+        if (signal.aborted) return
+        if (!job.routeId) continue
+        try {
+          if (batch!.legacy) {
+            const ref = home?.routes.find(r => r.id === job.routeId && (!mapId || r.mapId === mapId))
+            if (ref) plans.push({ route: await readRoute(ref), plan: await savedPreview(ref) })
+          } else {
+            const plan = await request('batchPlan', { id: batch!.id, slot: job.index })
+            if (plan && plan.route.mapId === mapId) plans.push(plan)
+            else issue = t('history.planMissing')
+          }
+        } catch { issue = t('history.planMissing') }
+      }
+      for (const { run, index } of batch!.attempts) {
+        if (signal.aborted) return
+        if (!jobs.some(j => j.index === index) || (run.mapId && mapId && run.mapId !== mapId)) continue
+        try {
+          const segment = await readTrack(run.id, signal)
+          if (segment.points.length) track.push(segment)
+        } catch (err) { issue = message(err) }
+      }
+      if (signal.aborted) return
+      setHighlight({ row, track, plans, loaded: true })
+      setError(issue)
+    }
+    void load()
+    return () => controller.abort()
+  }, [batch, slot, mapId, home?.atlas.id, home?.routes, setHighlight])
+
+  const track = highlight?.track
+  return <aside className="inspector records">
+    <div className="record-toolbar">
+      <Segments items={groups} label={t('history.sections')} value={group}
+        onChange={next => { if (next !== group) setHistory('history', next) }}/>
+      <IconButton icon={RefreshCw} disabled={!desktop} label={t('common.refresh')} onClick={refresh}/>
     </div>
-    <section className="panel records fill">
-      {error ? <div className="problem">{error}<button className="button" onClick={refresh}>{t('common.retry')}</button></div>
-        : desktop && !data ? <Loading />
-          : !data?.items.length ? <Blank icon={BookMarked}
-            title={t('history.emptyHistory')}
-            text={t('history.emptyHistoryInfo')}
-            action={<button className="button" onClick={() => go('map')}><Compass size={15} />{t('history.goMap')}</button>} />
-            : <div className="panel-scroll">
-              <table>
-                <thead><tr>{['start', 'job', 'state', 'progress', 'duration', 'actions'].map(key => <th key={key}>{t('history.' + key)}</th>)}</tr></thead>
-                <tbody>
-                  {data.items.map(row => <tr key={row.id}>
-                    <td className="copy">{time(row.time, true)}
-                      {row.mapId && <div><small>{mapName(row.mapId)}</small></div>}
-                    </td>
-                    <td className="copy">{row.plugin !== 'patrol' ? t(row.routeName, undefined, 'task.rewards')
-                      : row.routeName || t('task.' + row.plugin)}</td>
-                    <td><span className="tag">{t(row.status)}</span>
-                      {row.reason && <div><small>{t(row.reason)}</small></div>}
-                    </td>
-                    <td>{row.goalCount > 0 ? t('unit.range', {
-                      current: Math.min(row.goalIndex, row.goalCount), total: row.goalCount,
-                    }) : t('common.empty')}</td>
-                    <td>{elapsed(row.durationMs)}</td>
-                    <td><button className="link" onClick={() => view(row)} disabled={busy}>
-                      <Route size={15} />{t('history.showTrack')}
-                    </button></td>
-                  </tr>)}
-                </tbody>
-              </table>
-            </div>}
-      {data && data.total > 0 && <footer className="panel-footer h-stack">
-        <small className="fill">{t('history.total', { n: data.total })}</small>
-        <IconButton icon={ChevronLeft} label={t('history.last')} disabled={page <= 1} onClick={() => setPage(page - 1)} />
-        <span>{t('history.page', { page, end: pages })}</span>
-        <IconButton icon={ChevronRight} label={t('history.next')} disabled={page >= pages} onClick={() => setPage(page + 1)} />
-      </footer>}
-    </section>
-  </div>
+    {error && <div className="problem">{error}<button className="link" onClick={refresh}>{t('common.retry')}</button></div>}
+    {!data && desktop && !error ? <Loading/> : !data?.items.length
+      ? !error && <Blank icon={BookMarked} title={t('history.emptyHistory')} text={t('history.emptyHistoryInfo')}/>
+      : <div className="panel-scroll record-list" key={page}>
+        {data.items.map(item => <BatchCard key={item.id} batch={item} group={group} selected={batch === item}
+          slot={slot} mapId={mapId} choose={(index, atlas) => choose(item, index, atlas)}/>)}
+      </div>}
+    {(!!track?.length || !!highlight?.plans.length) && <div className="record-samples">
+      <Route size={15}/><span className="fill">{track?.length ? t('history.samples', { n: track.reduce((n, part) => n + part.points.length, 0) }) : t('history.noTrack')}</span>
+      {!!highlight?.plans.length && <span className="record-blue">{t(batch?.legacy ? 'history.reference' : 'layer.path')}</span>}
+    </div>}
+    {data && data.total > 0 && <footer className="panel-footer h-stack">
+      <small className="fill">{t('history.total', { n: data.total })}</small>
+      <IconButton icon={ChevronLeft} label={t('history.last')} disabled={page <= 1} onClick={() => setPage(page - 1)} />
+      <span>{t('history.page', { page, end: pages })}</span>
+      <IconButton icon={ChevronRight} label={t('history.next')} disabled={page >= pages} onClick={() => setPage(page + 1)} />
+    </footer>}
+  </aside>
 }

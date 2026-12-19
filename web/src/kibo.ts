@@ -11,7 +11,7 @@ export type KiboSpecies = {
   portrait: string | null; probability: number | null; time: string
 }
 export type KiboSite = Point & {
-  id: string; kind: 'special' | 'egg' | 'boss'; label: string; category: string
+  id: string; kind: 'special' | 'egg' | 'boss' | 'tp'; tier?: 'minor' | 'elite' | 'world'; label: string; category: string
   altitude: number | null; capacity: number; teleportable: boolean; species: KiboSpecies[]
 }
 export type KiboCatalog = { mapId: string; version: string; sites: KiboSite[] }

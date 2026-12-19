@@ -1,18 +1,33 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup>
+    <Compile Include="../src/Games/AzurPromilia/Vision/BossOutcome.cs" Link="BossOutcome.cs" />
+    <Compile Include="../src/Plugins/Farm/BossCamp.cs" Link="BossCamp.cs" />
     <ProjectReference Include="../src/Core/Core.csproj"/>
     <Compile Include="../src/Games/AzurPromilia/MillView.cs" Link="MillView.cs"/>
+    <Compile Include="../src/Plugins/Home/HomeBuildings.cs" Link="HomeBuildings.cs"/>
+    <Compile Include="../src/Plugins/Home/SmeltPlan.cs" Link="SmeltPlan.cs"/>
     <Compile Include="../src/Plugins/Home/MillOrder.cs" Link="MillOrder.cs"/>
     <Compile Include="../src/Games/AzurPromilia/HomeSchedule.cs" Link="HomeSchedule.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/HomeHarvest.cs" Link="HomeHarvest.cs"/>
     <Compile Include="../src/Games/AzurPromilia/KiboAssociations.cs" Link="KiboAssociations.cs"/>
     <Compile Include="../src/Games/AzurPromilia/DiscoveryIndex.cs" Link="DiscoveryIndex.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/WikiMap.cs" Link="WikiMap.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/PatrolTrail.cs" Link="PatrolTrail.cs"/>
     <Compile Include="../src/Games/AzurPromilia/BossDepartures.cs" Link="BossDepartures.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Vision/InteractionRows.cs" Link="InteractionRows.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/Scene.cs" Link="Scene.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Vision/OverlayRegion.cs" Link="OverlayRegion.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/OverlayEdge.cs" Link="OverlayEdge.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/TurnCalibration.cs" Link="TurnCalibration.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Geometry.cs" Link="Geometry.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/NavMeshPack.cs" Link="NavMeshPack.cs"/>
     <Compile Include="../src/Games/AzurPromilia/GroundPlanner.cs" Link="GroundPlanner.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/BattleSequence.cs" Link="BattleSequence.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/RouteConversion.cs" Link="RouteConversion.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Routes.cs" Link="Routes.cs"/>
     <Compile Include="../src/Games/AzurPromilia/PatrolRotation.cs" Link="PatrolRotation.cs"/>
     <Compile Include="../src/Games/AzurPromilia/VerticalMotion.cs" Link="VerticalMotion.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/FlightSpeed.cs" Link="FlightSpeed.cs"/>
   </ItemGroup>
 </Project>

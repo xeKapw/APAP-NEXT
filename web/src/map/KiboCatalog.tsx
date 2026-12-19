@@ -1,3 +1,5 @@
+import { useRelief } from './TerrainMap'
+import { heightAt } from './relief'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Map as LeafletMap } from 'leaflet'
 import { Crosshair, Search } from 'lucide-react'
@@ -6,6 +8,7 @@ import { localImage, type KiboCatalog, type KiboSite, type KiboSpecies } from '.
 import { message, pointLabel, t } from '../text'
 import { IconButton } from '../ui'
 import { pin, useGroup } from './Drawing'
+import { bindPoint, type PointEvents } from './pointEvents'
 import './kibo.css'
 
 export function Portrait({ item }: { item: KiboSpecies }) {
@@ -16,14 +19,15 @@ export function Portrait({ item }: { item: KiboSpecies }) {
     : item.name?.slice(0, 1) || '?'}</span>
 }
 
-const kinds = ['special', 'egg', 'boss'] as const
+const kinds = ['special', 'egg', 'boss', 'tp'] as const
 const none: KiboSite[] = []
 
 export function useKibo(mapId?: string) {
+  const relief = useRelief()
   const [catalog, setCatalog] = useState<KiboCatalog>()
   const [failure, setFailure] = useState('')
   const [version, setVersion] = useState(0)
-  const [layers, setLayers] = useState({ special: true, egg: true, boss: true })
+  const [layers, setLayers] = useState({ special: true, egg: true, boss: true, tp: true })
   const [selected, setSelected] = useState<string[]>([])
   const [only, isolate] = useState(false)
   useEffect(() => {
@@ -36,7 +40,11 @@ export function useKibo(mapId?: string) {
     return () => { live = false }
   }, [mapId, version])
 
-  const sites = catalog?.mapId === mapId ? catalog?.sites ?? none : none
+  const sites = useMemo(() => {
+    const base = catalog?.mapId === mapId ? catalog?.sites ?? none : none
+    if (!relief || !mapId) return base
+    return [...base.map(site => ({ ...site, z: heightAt(site, relief), tier: relief.tiers[site.id] })), ...relief.teleports]
+  }, [catalog, mapId, relief])
   const species = useMemo(() => {
     const byId = new Map<string, KiboSpecies>()
     for (const site of sites) for (const item of site.species) byId.set(item.id, item)
@@ -79,6 +87,8 @@ export function KiboLayers({ data, locate }: { data: CatalogState; locate: (site
           <i className={'site-symbol ' + kind}/><span className="fill">{t('kibo.' + kind)}</span>
           <small>{sites.filter(s => s.kind === kind).length}</small>
         </label>)}
+        {layers.boss && <div className="boss-key">{(['world', 'elite', 'minor'] as const).map(tier =>
+          <span key={tier}><i className={'site-symbol boss ' + tier}/>{t(tier === 'world' ? 'kibo.worldBoss' : 'kibo.' + tier)}</span>)}</div>}
         <details>
           <summary>{t('kibo.filter')}<small>{t('kibo.activeSearch', { n: chosen.size })}</small></summary>
           <small>{t('kibo.showIcons')}</small>
@@ -107,10 +117,14 @@ export function KiboLayers({ data, locate }: { data: CatalogState; locate: (site
   </div>
 }
 
+export function siteClass(site: KiboSite) {
+  return 'site-symbol ' + site.kind + (site.tier ? ' ' + site.tier : '')
+}
+
 function siteGlyph(site: KiboSite, chosen: Set<string>) {
   const species = site.species.find(item => chosen.has(item.id))
   const node = document.createElement('i')
-  node.className = 'site-symbol ' + site.kind
+  node.className = siteClass(site)
   if (species) {
     node.classList.add('with-portrait')
     node.textContent = species.name.slice(0, 1)
@@ -125,27 +139,23 @@ function siteGlyph(site: KiboSite, chosen: Set<string>) {
   return node
 }
 
-export function KiboSites({ map, data, choose, selected }: {
-  map: LeafletMap; data: CatalogState; choose: (site: KiboSite) => void; selected?: string
+export function KiboSites({ map, data, events, selected }: {
+  map: LeafletMap; data: CatalogState; events: PointEvents; selected?: string
 }) {
   const group = useGroup(map)
-  const action = useRef(choose)
-  action.current = choose
+  const action = useRef(events)
+  action.current = events
   const nodes = useRef(new Map<string, HTMLElement>())
   useEffect(() => {
     for (const site of data.visible) {
       const node = siteGlyph(site, data.chosen)
       const names = [...new Set(site.species.map(s => s.name))]
       const label = [site.category, names.length ? names.join('、') : site.label, pointLabel(site)].filter(Boolean).join(' · ')
-      const marker = pin(group, site, node, label, {
-        zIndexOffset: -1200, interactive: true, keyboard: false, bubblingMouseEvents: false, riseOnHover: true,
-      }, node.classList.contains('with-portrait') ? 26 : site.kind === 'boss' ? 15 : 10)
+      const marker = pin(group, site, node, '', {
+        zIndexOffset: site.kind === 'tp' ? -800 : site.kind === 'boss' ? -950 : -1200, interactive: true, keyboard: false, bubblingMouseEvents: false, riseOnHover: true,
+      }, node.classList.contains('with-portrait') ? 26 : site.kind === 'tp' ? 16 : site.kind === 'boss' ? site.tier === 'minor' ? 12 : 15 : 10)
       nodes.current.set(site.id, node)
-      const tip = document.createElement('div')
-      tip.className = 'kibo-tooltip'
-      tip.textContent = label
-      marker.bindTooltip(tip, { direction: 'top', offset: [0, -12] })
-      marker.on('click', () => action.current(site))
+      bindPoint(marker, site, label, action)
     }
     return () => { nodes.current.clear(); group.clearLayers() }
   }, [group, data.visible, data.chosen])

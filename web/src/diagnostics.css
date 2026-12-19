@@ -1,3 +1,8 @@
+.shot-panel { display: flex; flex-direction: column; min-width: 0; gap: 7px; }
+.shot-panel .frame { width: 100%; }
+.shot-actions { display: flex; align-items: center; gap: 4px; }
+.shot-actions .primary { flex: 1; min-width: 0; }
+.shot-panel small { font-size: 11px; color: var(--sub); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .diag-overview { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 24px; }
 .diag-overview.stats { border-top: 1px solid var(--stroke); padding-top: var(--space); }
 .diag-overview.stats h3 { margin-bottom: 4px; }

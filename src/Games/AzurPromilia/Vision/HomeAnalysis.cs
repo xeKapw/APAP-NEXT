@@ -15,18 +15,21 @@ internal sealed partial class ScreenAnalysis
     }
 
     private readonly List<(int Slot, int Recipe)> _recipeLabels = [];
+    private readonly List<(string Kind, PixelRect Box)> _buildingNames = [];
+    private bool scanSmelt;
+    private bool Smelting => hits.ContainsKey("furnaceTitle") || hits.ContainsKey("foundryTitle");
 
     private void HomeLine(string text, PixelRect box, string scope)
     {
-        if (scope is "recipes" or "product" || scope == "all" && hits.ContainsKey("millTitle"))
+        if (scope is "recipes" or "smeltRecipes" or "product" || scope == "all" && hits.ContainsKey("millTitle"))
         {
-            var grid = Area("recipes");
+            var grid = Area(Smelting ? "smeltRecipes" : "recipes");
             bool card = grid.Contains(box.Center) && (box.Center.X - grid.X) % Px(345) < Px(170);
             if (card || Area("product").Contains(box.Center))
             {
                 for (int i = 0; i < 7; i++)
                 {
-                    string key = "product" + i;
+                    string key = (Smelting ? "metal" : "product") + i;
                     if (!rules.Words.TryGetValue(key, out var rule)) continue;
                     if (!card && rule.Positive.Any(name => text.EndsWith(name, StringComparison.Ordinal))) hits[key] = box;
                     if (!card || !rule.Positive.Contains(text)) continue;
@@ -57,7 +60,12 @@ internal sealed partial class ScreenAnalysis
         }
         if (Area("amount").Contains(box.Center) && int.TryParse(text, out int count) && count > 0)
             hits["amount." + count] = box;
-        if (!Area("buildingList").Contains(box.Center) || !text.StartsWith('N')) return;
+        if (!Area("buildingList").Contains(box.Center)) return;
+        if (scanSmelt && scope == "all")
+            foreach (var kind in new[] { "furnace", "foundry" })
+                if (rules.Words.TryGetValue(kind + "Title", out var title) && title.Positive.Contains(text))
+                    _buildingNames.Add((kind, box));
+        if (!text.StartsWith('N')) return;
         string number = text[1..].TrimStart('O', '0', '.', '．');
         if (int.TryParse(number, out int id) && id > 0) hits["buildingNo." + id] = box;
     }
@@ -106,7 +114,9 @@ internal sealed partial class ScreenAnalysis
             hits["manage"] = manage;
         }
         if (Shape("buildingCheck") is { } check) hits["buildingCheck"] = check;
-        if (hits.ContainsKey("millTitle") && !hits.ContainsKey("produce"))
+        if (scanSmelt && hits.ContainsKey("produce") && !Smelting)
+            await RecognizeText("facility", token).ConfigureAwait(false);
+        if ((hits.ContainsKey("millTitle") || Smelting) && !hits.ContainsKey("produce"))
             await RecognizeText("startAction", token).ConfigureAwait(false);
         if (hits.ContainsKey("produce") && Shape("millInside") is { } stone) hits["millTitle"] = stone;
         if (hits.ContainsKey("sale") != hits.ContainsKey("manage"))
@@ -161,7 +171,7 @@ internal sealed partial class ScreenAnalysis
             if (Shape("millIcon") is { } mill) hits["mill.template"] = mill;
             Buildings();
         }
-        if (hits.ContainsKey("hatchTitle") || hits.ContainsKey("millTitle"))
+        if (hits.ContainsKey("hatchTitle") || hits.ContainsKey("millTitle") || Smelting)
             await RecognizeText("queue", token).ConfigureAwait(false);
         if (hits.ContainsKey("hatchTitle"))
         {
@@ -173,26 +183,23 @@ internal sealed partial class ScreenAnalysis
                 await RecognizeText("startAction", token).ConfigureAwait(false);
             Eggs();
         }
-        if (hits.ContainsKey("millTitle") && hits.ContainsKey("produce"))
+        if ((hits.ContainsKey("millTitle") || Smelting) && hits.ContainsKey("produce"))
         {
             MillQueue();
-            if (!hits.ContainsKey("qualityHigh") && !hits.ContainsKey("qualityLow"))
+            if (!Smelting && !hits.ContainsKey("qualityHigh") && !hits.ContainsKey("qualityLow"))
                 await RecognizeText("qualityToggle", token).ConfigureAwait(false);
-            if (!Enumerable.Range(0, 7).Any(i => hits.ContainsKey("product" + i)))
+            if (!Enumerable.Range(0, 7).Any(i => hits.ContainsKey((Smelting ? "metal" : "product") + i)))
                 await RecognizeText("product", token).ConfigureAwait(false);
-            var stock = Area("millMaterial");
-            int red = 0;
-            for (int y = stock.Y; y < stock.Bottom; y++)
-            for (int x = stock.X; x < stock.Right; x++)
+            CheckMaterial(Area("millMaterial"));
+            if (Smelting)
             {
-                var (r, g, b) = ColorAt(x, y);
-                int delta = r - Math.Min(g, b);
-                if (r >= 120 && delta * 255 >= 100 * r && Math.Abs(g - b) * 3 <= delta) red++;
+                CheckMaterial(Area("secondMaterial"));
+                hits["minus"] = Area("minus");
             }
-            if (red > 0 && red >= stock.Width * stock.Height * 0.004) hits["shortage"] = stock;
-            var grid = Area("recipes");
-            await RecognizeText("recipes", token).ConfigureAwait(false);
-            for (int i = 0; i < 7; i++)
+            string region = Smelting ? "smeltRecipes" : "recipes";
+            var grid = Area(region);
+            await RecognizeText(region, token).ConfigureAwait(false);
+            for (int i = 0; i < (hits.ContainsKey("furnaceTitle") ? 4 : 7); i++)
             {
                 if (_recipeLabels.Any(label => label.Slot == i)) continue;
                 var label = new PixelRect(grid.X + Px(18 + 345 * (i % 2)), grid.Y + Px(54 + 142 * (i / 2)),
@@ -200,7 +207,7 @@ internal sealed partial class ScreenAnalysis
                 if (label.Width < 4 || label.Height < 4) continue;
                 string name = await ReadCard(label, 1, token).ConfigureAwait(false);
                 HomeLine(name, label, "recipes");
-                if (_recipeLabels.Any(entry => entry.Slot == i)) continue;
+                if (Smelting || _recipeLabels.Any(entry => entry.Slot == i)) continue;
                 // Repeat an isolated glyph to give the recognizer enough context for one line.
                 var glyph = new PixelRect(label.X + Px(6), label.Y, Px(24), label.Height).Intersect(label);
                 if (glyph.Width < 4) continue;
@@ -250,6 +257,19 @@ internal sealed partial class ScreenAnalysis
         }
     }
 
+    private void CheckMaterial(PixelRect stock)
+    {
+        int red = 0;
+        for (int y = stock.Y; y < stock.Bottom; y++)
+        for (int x = stock.X; x < stock.Right; x++)
+        {
+            var (r, g, b) = ColorAt(x, y);
+            int delta = r - Math.Min(g, b);
+            if (r >= 120 && delta * 255 >= 100 * r && Math.Abs(g - b) * 3 <= delta) red++;
+        }
+        if (red > 0 && red >= stock.Width * stock.Height * 0.004) hits["shortage"] = stock;
+    }
+
     private async ValueTask<string> ReadCard(PixelRect label, int copies, CancellationToken token)
     {
         int width = label.Width * copies * 2, height = label.Height * 2;
@@ -284,7 +304,7 @@ internal sealed partial class ScreenAnalysis
             Raster.Template(pixels, Area(basket.Rule.Area), basket.Pattern, basket.Rule, scale * 0.75) is { } ready)
         {
             hits["readySlot"] = hits["readySlot0"] = ready;
-            hits["basket0"] = Area("millClaim");
+            hits["basket0"] = Smelting ? ready : Area("millClaim");
         }
     }
 
@@ -320,10 +340,35 @@ internal sealed partial class ScreenAnalysis
                 var top = ColorAt(x, y - Px(23));
                 string? kind = nest >= 38 && red > blue && green < 140 ? "hatch" :
                     stone >= 36 && top.R - top.B > 65 && top.R > 185 ? "mill" : null;
-                if (kind == null) continue;
-                hits[$"{kind}.{first + col}"] = PointAt(x, y);
+                if (scanSmelt)
+                {
+                    var name = _buildingNames.FirstOrDefault(n => Math.Abs(n.Box.Center.X - x + Px(60)) < Px(56) &&
+                        Math.Abs(n.Box.Center.Y - y + Px(90)) < Px(24)).Kind;
+                    if ((name ?? SmeltIcon(x, y)) is { } unit) hits[$"{unit}.{first + col}"] = PointAt(x, y);
+                    hits[$"cell.{first + col}"] = PointAt(x, y);
+                }
+                if (kind != null) hits[$"{kind}.{first + col}"] = PointAt(x, y);
             }
         }
+    }
+
+    private string? SmeltIcon(int x, int y)
+    {
+        // The furnace has a clay body below a dark opening; the foundry has a molten pool and a grey chimney.
+        int clay = 0, opening = 0, pool = 0, chimney = 0;
+        for (int dx = -12; dx <= 12; dx += 2)
+        for (int dy = -6; dy <= 6; dy += 2)
+        {
+            var (r, g, b) = ColorAt(x + Px(dx), y + Px(dy));
+            if (r > 180 && r > g && g - b > 32) clay++;
+            if (r > 210 && g is > 80 and < 213 && b < 85) pool++;
+            (r, g, b) = ColorAt(x + Px(dx), y + Px(dy - 22));
+            if (r > g + 28 && g < 110) opening++;
+            (r, g, b) = ColorAt(x + Px(dx - 21), y + Px(dy - 36));
+            if (r < 165 && Math.Abs(r - g) < 20 && Math.Abs(g - b) < 20) chimney++;
+        }
+        if (pool >= 15 && chimney >= 25) return "foundry";
+        return clay >= 45 && opening >= 12 ? "furnace" : null;
     }
 
     private void Eggs()

@@ -13,6 +13,9 @@ public static class Geometry
 
     public static double Turn(double from, double to) => Math.IEEERemainder(to - from, 360);
 
+    public static int TurnPixels(double yaw, double pixelsPerDegree) =>
+        (int)Math.CopySign(Math.Clamp(Math.Abs(yaw * pixelsPerDegree), 1, 460), yaw);
+
     // Half of the arrival radius is reserved for position quantization and motion after key-up.
     public static bool InCorridor(double distance, double yawDeg, double radius) =>
         Math.Abs(yawDeg) < 25 && Math.Abs(Math.Sin(yawDeg * Math.PI / 180)) * distance <= radius * .5;
@@ -21,6 +24,31 @@ public static class Geometry
     {
         double angle = headingDeg * Math.PI / 180;
         return new(a.X + distance * Math.Sin(angle), a.Y - distance * Math.Cos(angle));
+    }
+
+    public static bool Settled(Pixel before, Pixel current, int height)
+    {
+        double tolerance = Math.Max(2, height / 270d);
+        return Math.Abs((long)current.X - before.X) <= tolerance && Math.Abs((long)current.Y - before.Y) <= tolerance;
+    }
+
+    // Retry around the latest projection. A pan or zoom never consumes a click attempt.
+    public static Pixel? MapSelection(Pixel target, PixelRect safe, int height, int attempt)
+    {
+        if (!safe.Contains(target)) return null;
+        if (attempt == 0) return target;
+        int step = Math.Max(1, (int)Math.Round(14 * height / 1080d));
+        int direction = target.X < safe.Center.X ? 1 : -1;
+        var first = target with { X = target.X + direction * step };
+        var second = target with { X = target.X - direction * step };
+        if (!safe.Contains(second))
+            second = target with { Y = target.Y + (target.Y < safe.Center.Y ? step : -step) };
+        return attempt switch
+        {
+            1 when safe.Contains(first) => first,
+            2 when safe.Contains(second) => second,
+            _ => null
+        };
     }
 
     public static (Pixel Start, Pixel End) MapPan(PixelRect safe, Pixel target, int retry = 0)

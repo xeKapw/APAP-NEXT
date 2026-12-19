@@ -1,0 +1,10 @@
+.plugin-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(350px,100%),1fr)); gap:var(--space); align-items:start }
+.plugin-grid h2 svg { color:var(--green-text) }
+.plugin-grid .switch-field { gap:8px }
+.plugin-options { margin:0; border:0; padding:14px; border-radius:var(--control); background:var(--muted); display:grid; gap:10px; min-width:0 }
+.plugin-options label { display:flex; align-items:center; gap:8px; font-size:13px }
+.plugin-options .wf-recipes { display:grid; grid-template-columns:1fr 1fr; gap:9px }
+.plugins .plugin-grid { padding-bottom:16px }
+.plugin-options details { padding:12px; background:var(--panel); border-radius:12px }
+.plugin-options summary { cursor:pointer; color:var(--green-text) }
+.plugin-options details label { margin-block:8px }

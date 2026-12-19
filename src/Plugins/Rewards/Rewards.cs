@@ -5,7 +5,7 @@ namespace Apap.Plugins.Rewards;
 
 public sealed class Rewards(GameSession game, string category) : IActivity
 {
-    public static readonly PluginSpec Spec = new("rewards", "task.rewards", "1.0.0", ["category", "rounds"]);
+    public static readonly PluginSpec Spec = new("rewards", "task.rewards", "1.0.0", ["category", "rounds"], OutputField.Result);
     public static bool Accepts(Job job) => string.IsNullOrEmpty(job.RouteId) && job.Category is "daily" or "mail";
     private readonly string _page = category == "mail" ? "ap.mail" : "ap.daily";
     private long _claimedAt;
@@ -30,11 +30,20 @@ public sealed class Rewards(GameSession game, string category) : IActivity
             _continuity = game.Discontinuity;
             _claimedAt = _openedAt = 0;
         }
+        if (game.BlockedReason is { } blocked)
+        {
+            run.Fail(blocked);
+            return _result == null ? StepResult.Unavailable : StepResult.Partial;
+        }
         if (scene == null) return StepResult.Continue;
         if (_result != null)
         {
             var back = game.Navigation.Go(game, scene, "ap.world", run);
-            if (back == NavigationState.Unavailable) run.Log.Add("nav.unavailable");
+            if (back == NavigationState.Unavailable)
+            {
+                run.Fail("nav.unavailable");
+                return StepResult.Partial;
+            }
             return back == NavigationState.Waiting ? StepResult.Continue : StepResult.Done;
         }
 
@@ -52,7 +61,7 @@ public sealed class Rewards(GameSession game, string category) : IActivity
             }
         }
         var state = game.Navigation.Go(game, scene, _page, run);
-        if (state == NavigationState.Unavailable) return StepResult.Unavailable;
+        if (state == NavigationState.Unavailable) return run.Unavailable("nav.unavailable");
         if (state != NavigationState.Ready) return StepResult.Continue;
         // A list may include both claimable and completed rows. A validated button takes priority.
         bool canClaim = scene.Hits.ContainsKey("claim");
@@ -62,10 +71,7 @@ public sealed class Rewards(GameSession game, string category) : IActivity
             return StepResult.Continue;
         }
         if (!canClaim && scene.Hits.ContainsKey("unavailable"))
-        {
-            run.Log.Add("reward.unavailable");
-            return StepResult.Unavailable;
-        }
+            return run.Unavailable("reward.unavailable");
         if (_openedAt == 0) _openedAt = run.NowMs;
         if (_claimedAt != 0 && run.NowMs - _claimedAt < 1700) return StepResult.Continue;
         if (_clicks < 4 && game.Click(run, scene, "claim", 350))
@@ -76,12 +82,13 @@ public sealed class Rewards(GameSession game, string category) : IActivity
             return StepResult.Continue;
         }
         if (run.NowMs - _openedAt < 8000) return StepResult.Continue;
-        run.Log.Add("reward.noResult");
-        return StepResult.Unavailable;
+        return run.Unavailable("reward.noResult");
     }
 
     private void Confirm(RunContext run, string result)
     {
+        run.Describe(result);
+        run.Submit(Spec, OutputField.Result, result);
         _result = result;
         _claimedAt = 0;
         run.Journal.RecordCycle(_page, DateOnly.FromDateTime(DateTime.Now.AddHours(-4)), result, replaceExisting: result == "reward.received");

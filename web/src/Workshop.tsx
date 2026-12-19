@@ -39,9 +39,9 @@ function WorkDetails({ work, busy, change, exportVersion }: {
         {work.description && <p className="copy">{work.description}</p>}
         {work.type === 'strategy' && <small>{t('workshop.strategyNote')}</small>}
         {active && work.type === 'route' && <small>{t('workshop.copyToLocal')}</small>}
-        {active && work.type === 'playlist' && <button className="button primary" disabled={playlist.busy || busy}
-          onClick={() => playlist.run(async () => enqueue(await request('playlist', { id })))}>
-          <SquareStack size={16} />{t('task.queue')}
+        {active && work.type === 'playlist' && <button className="button primary" disabled={readonly || playlist.busy || busy}
+          onClick={() => playlist.run(async () => { enqueue(await request('playlist', { id })) })}>
+          <SquareStack size={16} />{t('wf.append')}
         </button>}
         {work.available && <button className="button primary" disabled={busy || readonly}
           onClick={() => change(() => request('install', { id }))}>

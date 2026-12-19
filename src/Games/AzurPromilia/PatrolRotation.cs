@@ -3,8 +3,8 @@ using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Games.AzurPromilia;
 
-/// <summary>One rotation per patrol, independent of waypoint changes and movement key leases.</summary>
-internal sealed class PatrolRotation(bool enabled, double interval, string partyKeys)
+/// <summary>One rotation per session, independent of waypoint changes and movement key leases.</summary>
+public sealed class PatrolRotation(bool enabled, double interval, string partyKeys)
 {
     private readonly int _intervalMs = (int)Math.Round(NormalizeSeconds(interval) * 1000);
     private readonly string[] _keys = NormalizeKeys(partyKeys).Split(',');
@@ -36,6 +36,7 @@ internal sealed class PatrolRotation(bool enabled, double interval, string party
     {
         if (Plan(run.NowMs, scene, target, remaining, speed, cruising, verticalActive) is not { } tap) return;
         run.Send(tap);
+        run.MarkPulse();
         run.Log.Add("nav.switchParty", tap.Key);
     }
 
@@ -43,8 +44,8 @@ internal sealed class PatrolRotation(bool enabled, double interval, string party
         bool cruising, bool verticalActive)
     {
         _ = cruising;
-        if (!enabled || verticalActive || scene.Page != "ap.world" || scene.Overlay != null
-            || !scene.Flying || scene.InCombat || scene.FrameId == _lastFrame
+        if (verticalActive || scene.Page != "ap.world" || scene.Overlay != null
+            || !scene.Flying || scene.InCombat
             || target.Travel != Travel.Air || target.Kind is not (WaypointKind.Stop or WaypointKind.Pass)
             || !double.IsFinite(remaining) || !double.IsFinite(speed) || remaining <= target.Radius)
             return null;
@@ -53,12 +54,27 @@ internal sealed class PatrolRotation(bool enabled, double interval, string party
         if (Math.Abs(target.AltitudeSeconds) >= .25 && remaining <= target.Radius + 1.2 * Math.Max(1, speed))
             return null;
 
-        // Only a real switch starts the timer. After a long climb, send just one overdue tap.
+        return Next(now, scene.FrameId);
+    }
+
+    public void Refresh(RunContext run, long frameId)
+    {
+        if (Next(run.NowMs, frameId) is { } tap)
+        {
+            run.Send(tap with { ForegroundOnly = true });
+            run.MarkPulse();
+        }
+    }
+
+    internal InputAction? Next(long now, long frameId)
+    {
+        // After a long interruption, send just one overdue tap.
+        if (!enabled || frameId == _lastFrame) return null;
         if (_lastSwitch is long last && now - last < _intervalMs) return null;
         string key = _keys[_next];
         _next = (_next + 1) % _keys.Length;
         _lastSwitch = now;
-        _lastFrame = scene.FrameId;
+        _lastFrame = frameId;
         return new(InputKind.Tap, key, 35);
     }
 }

@@ -21,7 +21,7 @@ function Metric({ glyph: Glyph, title, value, info, click, tone }: {
 }
 
 export default function Dashboard() {
-  const { home, selected, edit, go, start, starting, configure, setHistory, today, patrol, inspect, switchingMap, focusRoute } = useWorkspace()
+  const { disabledPlugins, home, selected, edit, go, start, starting, configure, setHistory, today, patrol, inspect, switchingMap, focusRoute } = useWorkspace()
   const { busy, run } = useAction()
   const snapshot = useSnapshot()
   const active = useActive()
@@ -35,7 +35,7 @@ export default function Dashboard() {
   const finished = [...today.results.values()].filter(s => s === 'success').length
   const pending = checked.filter(row => today.results.get(row.id) !== 'success')
   const ready = !!home && !busy && !starting && !switchingMap
-  const canStart = !!first && checked.length <= 256 && validNumber(patrol.rounds, { min: 1, max: 999, step: 1 })
+  const canStart = !disabledPlugins.includes('patrol') && !!first && checked.length <= 256 && validNumber(patrol.rounds, { min: 1, max: 999, step: 1 })
   return <div className="dashboard page-scroll">
     <div className="dashboard-inner">
       <section className="overview-hero">
@@ -60,7 +60,7 @@ export default function Dashboard() {
           <button className="button primary" disabled={!ready}
             onClick={() => active || !canStart ? go('map') : run(() => start(patrol.jobs()))}>
             {active || !canStart ? <Compass size={17}/> : <Play fill="currentColor" size={15}/>}
-            {t(active ? 'home.monitor' : canStart ? 'home.start' : 'home.choose')}
+            {t(disabledPlugins.includes('patrol') ? 'nav.plugins' : active ? 'home.monitor' : canStart ? 'home.start' : 'home.choose')}
           </button>
           <button className="button" onClick={() => edit(selected)}>
             {selected ? <Waypoints size={16} /> : <Plus size={16} />}{t(selected ? 'editor.open' : 'editor.create')}
@@ -91,9 +91,9 @@ export default function Dashboard() {
             <span className="line fill">{row.name}</span><small>{mapName(row.mapId)}</small>
             {today.results.get(row.id) === 'success' ? <CircleCheck size={15} /> : <ChevronRight size={14} />}
           </button>) : <button className="overview-empty" onClick={() => go('map')}>
-            <Rocket size={23} />{t('home.selectHelp')}</button>}
-          <button className="overview-row feature" onClick={() => go('queue')}>
-            <Layers size={16}/><span className="fill">{t('nav.tasks')}</span><SquareArrowOutUpRight size={14}/>
+            <Rocket size={23} />{t('home.emptyQueue')}</button>}
+          <button className="overview-row feature" onClick={() => go('workflow')}>
+            <Layers size={16}/><span className="fill">{t('nav.workflow')}</span><SquareArrowOutUpRight size={14}/>
           </button>
         </section>
         <section className="overview-box">

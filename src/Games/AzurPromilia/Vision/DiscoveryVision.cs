@@ -83,7 +83,8 @@ public sealed class DiscoveryVision : IDisposable
             Cv2.MinMaxLoc(scores, out _, out double peak, out _, out Point p);
             if (peak < (special ? .57 : .69)) break;
             Cv2.Circle(scores, p, 12, Scalar.All(-1), -1);
-            int dx = p.X + pattern.Width / 2 - 92, dy = p.Y + pattern.Height / 2 - 92;
+            double dx = p.X + (pattern.Width - 1) * .5 - (92 + Compass.OffsetX);
+            double dy = p.Y + (pattern.Height - 1) * .5 - (92 + Compass.OffsetY);
             if (dx * dx + dy * dy > 74 * 74 || !Accept(map, pattern, p, special, false)) continue;
             hits.Add(new(special ? Special : Egg, dx, dy, peak, false));
         }
@@ -91,16 +92,21 @@ public sealed class DiscoveryVision : IDisposable
 
     // Require a distinct world icon for every same-kind minimap candidate. A single world icon
     // cannot identify which of two candidates is real. Focused icons are drawn 22% larger.
-    private static bool WorldMatch(Mat field, Mat coarse, Mat pattern, Mat probe, bool special, Rect exclude, int needed)
+    private static bool WorldMatch(Mat field, Mat coarse, Mat pattern, Mat probe, bool special, Rect exclude,
+        int needed, out Point? unique)
     {
+        unique = null;
         if (needed == 0) return false;
         var matches = new List<Point>();
-        if (MatchSize(field, coarse, pattern, probe, special, exclude, needed, matches)) return true;
+        int limit = Math.Max(2, needed);
+        if (MatchSize(field, coarse, pattern, probe, special, exclude, limit, matches)) return true;
         using var enlarged = new Mat();
         using var enlargedProbe = new Mat();
         Cv2.Resize(pattern, enlarged, default, 1.22, 1.22);
         Cv2.Resize(enlarged, enlargedProbe, default, .25, .25, InterpolationFlags.Area);
-        return MatchSize(field, coarse, enlarged, enlargedProbe, special, exclude, needed, matches);
+        MatchSize(field, coarse, enlarged, enlargedProbe, special, exclude, limit, matches);
+        if (matches.Count == 1 && needed == 1) unique = matches[0];
+        return matches.Count >= needed;
     }
 
     private static bool MatchSize(Mat field, Mat coarse, Mat pattern, Mat probe, bool special, Rect exclude,
@@ -132,6 +138,7 @@ public sealed class DiscoveryVision : IDisposable
     /// <summary>Offsets are in the same 184-pixel reference diameter as terrain matching.</summary>
     public IconHit[] Observe(Frame frame, PixelRect region, bool miniOnly = false)
     {
+        RangeBox = null;
         if (region.Width <= 1 || region.Height <= 1 || region.Intersect(frame.Content) != region) return [];
         using var pixels = frame.View();
         using var crop = pixels.Crop(region);
@@ -165,10 +172,20 @@ public sealed class DiscoveryVision : IDisposable
         Cv2.CvtColor(scaled, world, ColorConversionCodes.BGRA2BGR);
         Cv2.Resize(world, coarse, new Size(width / 4, 270), interpolation: InterpolationFlags.Area);
         int eggs = hits.Count(h => h.Kind == Egg);
-        bool egg = WorldMatch(world, coarse, _worldEgg, _eggProbe, false, exclude, eggs);
-        bool sp = WorldMatch(world, coarse, _worldSpecial, _specialProbe, true, exclude, hits.Count - eggs);
+        bool egg = WorldMatch(world, coarse, _worldEgg, _eggProbe, false, exclude, eggs, out var eggCenter);
+        bool sp = WorldMatch(world, coarse, _worldSpecial, _specialProbe, true, exclude, hits.Count - eggs, out var specialCenter);
+        if (hits.Count == 1 && double.Hypot(hits[0].Dx, hits[0].Dy) >= 64 &&
+            (eggCenter ?? specialCenter) is { } center)
+        {
+            int Scale(int v) => (int)Math.Round(v / ratio);
+            var box = new PixelRect(frame.Content.X + Scale(center.X - 42), frame.Content.Y + Scale(center.Y + 11),
+                Scale(84), Scale(42));
+            if (box.Intersect(frame.Content) == box) RangeBox = box;
+        }
         return hits.Select(h => h with { InWorld = h.Kind == Special ? sp : egg }).ToArray();
     }
+
+    internal PixelRect? RangeBox { get; private set; }
 
     public void Dispose()
     {

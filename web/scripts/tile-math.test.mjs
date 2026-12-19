@@ -2,8 +2,18 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  atlasOverviewUrl, atlasTileUrl, TILE_CSS_SIZE, TILE_MAX_ZOOM, TILE_MIN_ZOOM, tileZoomRange,
+  atlasOverviewUrl, atlasTileUrl, coverZoom, TILE_CSS_SIZE, TILE_MAX_ZOOM, TILE_MIN_ZOOM, tileZoomRange,
 } from '../src/map/tileMath.ts'
+
+test('cover leaves no gap and crops only the longer dimension after resize', () => {
+  const atlas = { width: 8192, height: 4096, metersPerPixel: .256348 }
+  for (const [w, h] of [[1337, 500], [450, 881], [1210, 605]]) {
+    const px = atlas.metersPerPixel * 2 ** coverZoom(atlas, w, h)
+    const margins = [atlas.width * px - w, atlas.height * px - h]
+    assert.ok(Math.min(...margins) >= 1 && Math.min(...margins) < 3)
+  }
+  assert.equal(coverZoom(atlas, 0, 0), TILE_MIN_ZOOM)
+})
 
 test('native zoom range spans full-map overview to supersampled native detail', () => {
   const atlas = { width: 8192, height: 8192, metersPerPixel: 0.256348 }
@@ -28,7 +38,7 @@ test('tile and overview URLs encode map id, revision, and calibration scale', ()
   const tile = atlasTileUrl({ id: 'sprout-valley', revision: 'abc123', metersPerPixel: 0.25 })
   assert.equal(
     tile,
-    'https://atlas.next.invalid/tile?map=sprout-valley&v=abc123-0.25&z={z}&x={x}&y={y}',
+    'https://atlas.next.invalid/tile?map=sprout-valley&v=abc123-0.25-bleed1&z={z}&x={x}&y={y}',
   )
   const overview = atlasOverviewUrl({ id: 'felis', revision: 'rev9' })
   assert.equal(overview, 'https://atlas.next.invalid/overview.jpg?map=felis&v=rev9')

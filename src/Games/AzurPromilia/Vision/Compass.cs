@@ -5,6 +5,8 @@ namespace Apap.Games.AzurPromilia.Vision;
 
 internal static class Compass
 {
+    // Pixel centres, relative to the integer centre of the 184 px reference crop.
+    internal const double OffsetX = .47, OffsetY = -.41;
     private const int Radius = 11;
     private const int Side = 2 * Radius + 1;
     private static readonly float[][] Directions = Enumerable.Range(0, 120).Select(i => Weights(i * 3)).ToArray();
@@ -54,6 +56,7 @@ internal static class Compass
             gold[n] = Math.Clamp((r - 212f) / 29, 0, 1) * Math.Clamp((g - 136f) / 35, 0, 1)
                 * Math.Clamp((r - b - 22f) / 51, 0, 1);
         }
+        Span<float> scores = stackalloc float[120];
         float best = 0;
         int index = 0;
         for (int k = 0; k < Directions.Length; k++)
@@ -61,16 +64,27 @@ internal static class Compass
             var w = Directions[k];
             float score = 0;
             for (int i = 0; i < w.Length; i++) score += w[i] * gold[i];
+            scores[k] = score;
             if (score > best) (best, index) = (score, k);
         }
-        return (index * 3, best);
+        if (best <= .56) return (index * 3, best);
+        // Average the local lobe across north without letting an unrelated second peak pull it.
+        double moment = 0, mass = 0;
+        for (int j = -5; j <= 5; j++)
+        {
+            double weight = Math.Pow(Math.Max(0, scores[(index + j + scores.Length) % scores.Length]) / best, 12);
+            moment += j * weight;
+            mass += weight;
+        }
+        return ((360 + (index + moment / mass) * 3) % 360, best);
     }
 
     // The translucent camera cone adds two radial brightness edges. Neither edge is the character marker.
     public static double? Camera(Frame frame, PixelRect mini, HudProfile profile)
     {
         double scale = mini.Width / (2 * profile.Radius);
-        double x = mini.Center.X + .35 * scale, y = mini.Center.Y - .2 * scale;
+        double x = mini.Center.X + (OffsetX + .5) * scale - .5;
+        double y = mini.Center.Y + (OffsetY + .5) * scale - .5;
         Span<double> edges = stackalloc double[360], scores = stackalloc double[360];
         for (int i = 0; i < 360; i++)
         {

@@ -20,11 +20,15 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
     private double? heading, camera;
     private readonly HashSet<string> panelLabels = [];
     private bool isHomeTarget;
+    private InteractionRow[] interactions = [];
 
-    public async ValueTask<Scene> RecognizeAsync(string? previous, string? target, CancellationToken token, bool bossDetail)
+    public async ValueTask<Scene> RecognizeAsync(string? previous, string? target, CancellationToken token, TeleportRead detail,
+        bool probeRevive)
     {
         if (content.Width < 2 || content.Height < 2) return Scene("ap.unknown");
-        isHomeTarget = target is "ap.buildings" or "ap.mill" or "ap.hatch";
+        scanSmelt = target is "ap.smelt" or "ap.buildings";
+        isHomeTarget = scanSmelt || target is "ap.home" or "ap.buildings" or "ap.mill" or "ap.hatch";
+        bool bossDetail = detail == TeleportRead.Boss;
 
         var mini = DetectCompass();
         if (mini is { } area)
@@ -59,7 +63,8 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
                 previous is "ap.map" or "ap.region" && !HasPanel(allowCard: true))
             {
                 await RecognizeText("header", token, HeaderExtras).ConfigureAwait(false);
-                if (bossDetail)
+                // The details crop already covers the teleport button and the region switch.
+                if (detail != TeleportRead.None)
                 {
                     await RecognizeText("details", token, DetailsExtras).ConfigureAwait(false);
                     scannedDetails = true;
@@ -87,6 +92,8 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
                 await RecognizeText("interactArea", token).ConfigureAwait(false);
         }
 
+        if (probeRevive && (!hits.ContainsKey("revive") || !hits.ContainsKey("defeatTitle")) && !hits.ContainsKey("danger"))
+            await RecognizeText("revivePanel", token, ["reviveAction", "dialog", "dialogButton"]).ConfigureAwait(false);
         if (mini is null)
         {
             if (hits.ContainsKey("subscriptionDays") != hits.ContainsKey("subscriptionDelivery"))
@@ -123,7 +130,14 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             target == "ap.map" || hits.ContainsKey("atlasTitle") || hits.ContainsKey("mapSwitch") ||
             hits.ContainsKey("mapTools")))
         {
-            if (!hits.ContainsKey("teleport") && (!scannedTeleportArea || (ocrEngine == "hybrid" && !hits.ContainsKey("mapSwitch"))))
+            if (mapFastPath && !scannedDetails && !hits.ContainsKey("teleport") &&
+                target == "ap.map" && !hits.ContainsKey("mapSwitch"))
+            {
+                await RecognizeText("details", token, DetailsExtras).ConfigureAwait(false);
+                scannedDetails = true;
+            }
+            if (!hits.ContainsKey("teleport") && (hits.ContainsKey("teleportTitle") ||
+                !scannedDetails && (!scannedTeleportArea || !hits.ContainsKey("mapSwitch"))))
                 await RecognizeText("teleportButton", token).ConfigureAwait(false);
             if (hits.ContainsKey("teleport"))
             {
@@ -132,13 +146,18 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
                 if (!hits.ContainsKey("teleportTitle"))
                     await RecognizeText("panelHeader", token, PanelHeaderExtras).ConfigureAwait(false);
             }
-            if (!hits.ContainsKey("teleportTitle") && !hits.ContainsKey("teleport"))
+            if (detail != TeleportRead.Options && !hits.ContainsKey("teleportTitle") && !hits.ContainsKey("teleport"))
                 hits.Remove("transportCost");
         }
         else if (!hits.ContainsKey("teleportTitle") && !hits.ContainsKey("teleport"))
             hits.Remove("transportCost");
 
-        if (mini is null && target is "ap.buildings" or "ap.hatch" or "ap.mill")
+        // A node option and the actual detail header may have identical text.
+        if (mini is null && detail == TeleportRead.Options && !hits.ContainsKey("teleport") && !hits.ContainsKey("transportCost") &&
+            !hits.ContainsKey("teleportTitle") && !hits.ContainsKey("customMarker") && !hits.ContainsKey("danger"))
+            await RecognizeText("mapOptions", token).ConfigureAwait(false);
+
+        if (mini is null && isHomeTarget)
             await HomeControls(token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         string page = ScreenSignature.Select(rules.Pages, hits, graph, previous, target) ?? "ap.unknown";
@@ -182,7 +201,10 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
     }
 
     private Scene Scene(string page, params string[] layers) =>
-        new(frame.Sequence, page, layers.FirstOrDefault(), hits, heading, camera) { Layers = layers, PanelLabels = [.. panelLabels] };
+        new(frame.Sequence, page, layers.FirstOrDefault(), hits, heading, camera) {
+            Layers = layers, PanelLabels = [.. panelLabels],
+            Interactions = layers.Length == 0 ? interactions : []
+        };
 
     private PixelRect Area(string name) =>
         rules.Areas.TryGetValue(name, out var area) ? area.Bounds(content) : default;
@@ -190,9 +212,22 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
     private PixelRect? Shape(string id)
     {
         if (shapes.TryGetValue(id, out var found)) return found;
-        if (rules.Templates.TryGetValue(id, out var item))
+        if (rules.Templates.TryGetValue(id, out var item) && !item.Rule.Alpha)
             found = Raster.Template(pixels, Area(item.Rule.Area), item.Pattern, item.Rule, scale);
         return shapes[id] = found;
+    }
+
+    private InteractionRow[] MapRows(IReadOnlyList<TextHit> words)
+    {
+        int Rank(string key, string text) => rules.Words.TryGetValue(key, out var rule)
+            ? TextMatch.Rank(text, rule.Positive, rule.Negative, rule.Exact) : 0;
+        // Keep the full text for OCR, but only menu-row centres can become click or scroll targets.
+        var centers = Area("mapOptionCenters");
+        return words.Where(line => centers.Contains(line.Bounds.Center)).Select(line =>
+        {
+            int node = Rank("nodeOption", line.Text);
+            return new InteractionRow(line.Text, line.Bounds, node > 0, Rank("otherOption", line.Text) > 0, node == 2);
+        }).ToArray();
     }
 
     private async ValueTask RecognizeText(string scope, CancellationToken token, string[]? extraAreas = null)
@@ -217,6 +252,16 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
                 words = model?.Invoke()?.Read(pixels, area, token) ?? words;
         }
 
+        if (scope is "interactArea" or "mapOptions")
+        {
+            words = InteractionRows.Lines(words, area);
+            if (scope == "mapOptions")
+            {
+                interactions = MapRows(words);
+                return;
+            }
+            interactions = words.Select(line => new InteractionRow(line.Text, line.Bounds)).ToArray();
+        }
         Dictionary<string, double> quality = [];
         if (scope is "duration" or "firstClock")
         {
@@ -232,14 +277,18 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         foreach (var line in words)
         {
             string text = TextMatch.Compact(line.Text);
-            if (scope is "all" or "amount" or "queue" or "recipes" or "product") HomeLine(text, line.Bounds, scope);
+            if (scope is "all" or "amount" or "queue" or "recipes" or "smeltRecipes" or "product") HomeLine(text, line.Bounds, scope);
             if (text.Length == 0) continue;
-            if (Area("panelHeader").Contains(line.Bounds.Center)) panelLabels.Add(text);
+            if (Area("panelHeader").Contains(line.Bounds.Center) && Area("details").Contains(line.Bounds.Center))
+                panelLabels.Add(text);
             foreach (var (name, condition) in rules.Words)
             {
+                if (condition.Area == "mapOptions" || condition.Area == "interactArea" && scope != "interactArea") continue;
                 if (scope != "all" && condition.Area != scope && name != "danger" &&
+                    !(scope == "revivePanel" && name == "purchaseOffer") &&
                     (extraAreas is null || !extraAreas.Contains(condition.Area))) continue;
                 if (!Area(condition.Area).Contains(line.Bounds.Center)) continue;
+                if (name == "teleportTitle" && Area("mapOptions").Contains(line.Bounds.Center)) continue;
                 int rank = TextMatch.Rank(text, condition.Positive, condition.Negative, condition.Exact);
                 if (rank == 0) continue;
                 if (name is "idleSlot" or "readySlot") Slot(name, line.Bounds);
@@ -262,22 +311,32 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         int cy = content.Y + (int)Math.Round(settings.CenterY * scale);
         int radius = (int)Math.Round(settings.Radius * scale);
 
-        PixelRect? Verify(int x, int y, int r)
+        PixelRect? Verify(int x, int y, int r, bool fixedHud = false)
         {
             if (r <= 2) return null;
             double ring = Compass.Ring(frame, x, y, r);
-            if (ring < 2.7) return null;
             var candidate = Compass.Arrow(frame, x, y, r / settings.Radius);
+            // Against bright scenery the translucent rim peaks inside its actual radius.
+            // Verify the rim near a clear player arrow without rescaling the terrain crop.
+            if (ring < 2.7 && fixedHud && candidate.Score > .56)
+            {
+                for (int inset = 1; inset <= Math.Ceiling(4 * scale); inset++)
+                {
+                    ring = Compass.Ring(frame, x, y, r - inset);
+                    if (ring >= 2.7) break;
+                }
+            }
+            if (ring < 2.7) return null;
             if (candidate.Score < .38 && ring < 8.2) return null;
             if (candidate.Score > .56) heading = candidate.Angle;
             return new(x - r, y - r, 2 * r, 2 * r);
         }
 
-        if (Verify(cx, cy, radius) is { } normal) return normal;
+        if (Verify(cx, cy, radius, fixedHud: true) is { } normal) return normal;
 
         // Some clients pin the HUD to a centred safe area on wide displays.
         int extra = Math.Max(0, (content.Width - (int)Math.Round(1920 * scale)) / 2);
-        if (extra > 0 && Verify(cx + extra, cy, radius) is { } centered) return centered;
+        if (extra > 0 && Verify(cx + extra, cy, radius, fixedHud: true) is { } centered) return centered;
 
         var search = new PixelRect(cx - radius, cy - radius, 2 * radius + extra, 2 * radius).Intersect(content);
         foreach (var box in Compass.Candidates(pixels, search, scale).OrderBy(b => Math.Abs(b.X - cx) + Math.Abs(b.Y - cy)).Take(8))

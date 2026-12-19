@@ -64,7 +64,8 @@ public readonly record struct InputAction(
     Pixel From = default,
     Pixel To = default,
     int Value = 0,
-    long CaptureId = 0);
+    long CaptureId = 0,
+    bool ForegroundOnly = false);
 
 /// <summary>BGRA8, top down, in physical client pixels. One reference per capture slot or reader.</summary>
 public sealed class Frame(

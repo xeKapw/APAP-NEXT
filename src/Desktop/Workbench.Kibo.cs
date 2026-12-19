@@ -19,12 +19,24 @@ internal sealed partial class Workbench
         }
     }
 
+    private DiscoverySnapshot Discoveries() => _kiboResources.Snapshot(_journal, KiboCatalog);
+    private bool IsNewDiscovery(long id)
+    {
+        // The observation is committed. A display/catalog failure must not stop the journal writer.
+        try { return Discoveries().IsFirstSighting(id); }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            NoteFault(error);
+            return false;
+        }
+    }
+
     private ResultPage<MappedDiscovery> MappedDiscoveries(int page, int size) =>
-        _kiboResources.MapPage(_kiboResources.Snapshot(_journal), page, size, KiboCatalog);
+        _kiboResources.MapPage(Discoveries(), page, size, KiboCatalog);
 
     private KiboInfo KiboDetail(string mapId, long id)
     {
-        var snapshot = _kiboResources.Snapshot(_journal);
+        var snapshot = Discoveries();
         var context = KiboResources.Lookup(_journal, snapshot, id, mapId);
         var catalog = KiboCatalog(mapId);
         var info = _kiboResources.Detail(_root, catalog, context);
@@ -34,4 +46,10 @@ internal sealed partial class Workbench
     }
 
     public byte[]? KiboImage(string urlPath) => _kiboResources.Image(_root, urlPath, BundledGameContent);
+
+    public async Task<(byte[] Bytes, string ContentType)?> CursorImage(string id, CancellationToken cancel)
+    {
+        var bytes = await _kiboResources.CursorSprite(_root, BundledGameContent, id, cancel);
+        return bytes == null ? null : (bytes, "image/png");
+    }
 }

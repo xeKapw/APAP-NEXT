@@ -64,6 +64,7 @@ internal sealed partial class Shell : Window
     public Shell(Workbench workspace)
     {
         _workspace = workspace;
+        Loaded += (_, _) => new MapOverlay(workspace).Attach(this);
         Title = T("app.title");
         var logo = new DrawingGroup();
         using (var draw = logo.Open())

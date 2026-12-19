@@ -9,7 +9,7 @@ export function sortedRoutes(rows: Summary[], order: string[] = []) {
 }
 
 // 只替换指定路线所占的位置。另一张地图、折叠组和搜索未命中的路线仍留在原处。
-function replaceSlots(order: string[], reordered: string[]) {
+export function replaceSlots<T extends string>(order: T[], reordered: T[]) {
   const slots = new Set(reordered)
   let index = 0
   return order.map(id => slots.has(id) ? reordered[index++] : id)

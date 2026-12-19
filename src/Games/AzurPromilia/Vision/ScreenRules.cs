@@ -25,7 +25,7 @@ internal sealed record TextRule(string[] Positive, string[]? Negative = null, st
     bool Exact = false);
 
 internal sealed record Shape(string Area, double MinScore, int Width = 0, int Height = 0,
-    int[][]? Strokes = null, string? File = null, int HighlightFloor = 0);
+    int[][]? Strokes = null, string? File = null, int HighlightFloor = 0, bool Alpha = false);
 internal sealed record HudProfile(double CenterX, double CenterY, double Radius, double ArcDeg);
 internal sealed record OcrFiles(string? Recognition = null, string? Detection = null, string? Alphabet = null,
     int Height = 48, int Width = 384, int DetectionSide = 960, bool Space = true);
@@ -149,10 +149,12 @@ internal sealed class ScreenRules : IDisposable
                 || rule.MinScore is <= 0 or > 1 || rule.HighlightFloor is < 0 or > 254)
                 throw new InvalidDataException("vision.shape");
             using var pattern = CreatePattern(rule, dir);
+            if (rule.Alpha && (pattern.Empty() || pattern.Channels() != 4)) continue;
             if (pattern.Empty() || pattern.Width > Math.Min(512, area.W) || pattern.Height > Math.Min(512, area.H))
                 throw new InvalidDataException("vision.shapeSize");
             // CCOEFF_NORMED reports a perfect match everywhere for a constant pattern.
-            Cv2.MinMaxLoc(pattern, out double min, out double max);
+            using var channels = pattern.Reshape(1);
+            Cv2.MinMaxLoc(channels, out double min, out double max);
             if (min == max) throw new InvalidDataException("vision.shapeContrast");
             if (Templates.Remove(name, out var previous)) previous.Pattern.Dispose();
             Templates[name] = (rule, pattern.Clone());
@@ -169,8 +171,9 @@ internal sealed class ScreenRules : IDisposable
             string path = Path.Combine(dir, file);
             if (!File.Exists(path))
                 path = Path.Combine(dir, "..", "..", "icons", Path.GetFileName(dir), file);
+            if (!File.Exists(path) && rule.Alpha) return new Mat();
             if (!File.Exists(path)) throw new InvalidDataException("vision.shapeFile");
-            try { return Cv2.ImDecode(File.ReadAllBytes(path), ImreadModes.Grayscale); }
+            try { return Cv2.ImDecode(File.ReadAllBytes(path), rule.Alpha ? ImreadModes.Unchanged : ImreadModes.Grayscale); }
             catch (OpenCVException e) { throw new InvalidDataException("vision.shapeFile", e); }
         }
 

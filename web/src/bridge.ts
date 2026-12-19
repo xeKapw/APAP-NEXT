@@ -1,5 +1,7 @@
+import { extendTrack } from './map/track'
+import { recordEnd } from './workflowMemory'
 import { useSyncExternalStore } from 'react'
-import type { Commands, Snapshot } from './model'
+import type { Commands, Snapshot, TrackPoint } from './model'
 
 type Transport = {
   postMessage: (data: unknown) => void
@@ -22,15 +24,46 @@ function subscribe(listener: () => void) {
 // 页面切换只改变订阅者。画面缩略图在后端省略时沿用本轮上一次推送。
 export function receive(snapshot: Snapshot) {
   if (!snapshot || (last && snapshot.runId > 0 && snapshot.runId < last.runId)) return
+  if (snapshot.runId > 0 && snapshot.measuredCount) {
+    const prior = last?.runId === snapshot.runId ? last : undefined
+    if (prior && snapshot.measuredCount < prior.measuredCount) return
+    const through = snapshot.measuredCount - snapshot.measured.length
+    if (through > (prior?.measuredCount ?? 0)) {
+      // WebView receives no ticks while minimized. Recover the missed section from the journal once.
+      void restoreTrack(snapshot.runId, snapshot.measured[0], through)
+    } else if (prior?.measuredCount) {
+      snapshot = { ...snapshot, measured: extendTrack(prior.measured, prior.measuredCount, snapshot.measured, snapshot.measuredCount) }
+    }
+  }
+  recordEnd(snapshot)
   last = snapshot.preview === undefined && last?.runId === snapshot.runId
     ? { ...snapshot, preview: last.preview }
     : snapshot
   for (const notify of listeners) notify()
 }
+async function restoreTrack(id: number, first: TrackPoint, through: number) {
+  try {
+    const chunks: TrackPoint[][] = []
+    let before: number | undefined
+    do {
+      const page = await request('track', { id, before, through })
+      if (last?.runId !== id || last.measured[0] !== first) return
+      chunks.push(page.points)
+      before = page.before ?? undefined
+    } while (before != null)
+    // Journal rows are sparse. Use the live sample sequence so revisits stay distinct.
+    last = { ...last, measured: chunks.reverse().flat().concat(last.measured) }
+    for (const notify of listeners) notify()
+  } catch { /* Keep the live tail when the archive is unavailable. */ }
+}
+
 export function useSnapshot() {
   return useSyncExternalStore(subscribe, () => last)
 }
 const active = () => last?.state === 'paused' || last?.state === 'running'
+export function useRunningPlugin() {
+  return useSyncExternalStore(subscribe, () => active() ? last?.plugin ?? '' : '')
+}
 export function useRunningRoute() {
   return useSyncExternalStore(subscribe, () => active() ? last?.routeId ?? '' : '')
 }
@@ -48,6 +81,10 @@ export function useRouteInUse(id?: string) {
 export function useActive() {
   return useSyncExternalStore(subscribe, active)
 }
+// A route or workflow can take over from free exploration. Map edits still require an idle device.
+export function useTaskActive() {
+  return useSyncExternalStore(subscribe, () => active() && last?.plugin !== 'explore')
+}
 function handleMessage({ data }: MessageEvent) {
   if (!data || typeof data !== 'object') return
   if (data.event === 'tick') receive(data.data)
@@ -64,7 +101,7 @@ window.addEventListener('pagehide', event => {
 
 // 原生文件选择、控制及写入命令等待宿主回执，避免界面超时后操作仍被执行。
 const timedReads = new Set<keyof Commands>([
-  'init', 'kiboCatalog', 'kiboDetail', 'windows', 'route', 'preview', 'ping', 'lastPatrol', 'history', 'discoveries', 'track', 'playlist', 'cycles',
+  'init', 'convertRoutes', 'relief', 'kiboCatalog', 'kiboDetail', 'cursorCatalog', 'windows', 'route', 'preview', 'ping', 'lastPatrol', 'batches', 'batchPlan', 'history', 'discoveries', 'track', 'playlist', 'cycles',
 ])
 export function request<K extends keyof Commands>(
   command: K,

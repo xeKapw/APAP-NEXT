@@ -20,32 +20,6 @@
           "SQLitePCLRaw.core": "2.1.14"
         }
       },
-      "Microsoft.ML.OnnxRuntime": {
-        "type": "Transitive",
-        "resolved": "1.32.0",
-        "contentHash": "3O3isLjl6ChjMvzZMt3in+uUymFxQK5+vd1UuSShmbUjHezHXgcze6KF5NquC/uPuL/++0CpI7qUBRrf+g1ezg==",
-        "dependencies": {
-          "Microsoft.ML.OnnxRuntime.Managed": "1.32.0"
-        }
-      },
-      "Microsoft.ML.OnnxRuntime.Managed": {
-        "type": "Transitive",
-        "resolved": "1.32.0",
-        "contentHash": "ApCfJdeUnrO4v+9KWtxnm/Uk3UlzdbNqGb64uBXh85RToxYbW1COJM/avDj3INNTwfEE6LUIWaJIxov0YWNa1g==",
-        "dependencies": {
-          "System.Numerics.Tensors": "9.0.0"
-        }
-      },
-      "OpenCvSharp4": {
-        "type": "Transitive",
-        "resolved": "4.14.0.20261127",
-        "contentHash": "3hryJS8kw169RQHyyr3RWgyFzgvz5G9w+VdLxzqv9NwsiZ/UeMTtL6kQEWjwNVsheaQDN4yeFtv9g9SD+ENS3Q=="
-      },
-      "OpenCvSharp4.runtime.win.slim": {
-        "type": "Transitive",
-        "resolved": "4.14.0.20261127",
-        "contentHash": "GG0qdQHaLEqGXnhRou4ofKYR4jdp1GWLfitDIycA4ACR79MqF1XFdw6J97jC5qB6c4hf3+iH6t2/ZnUWIFRnTg=="
-      },
       "SQLitePCLRaw.bundle_e_sqlite3": {
         "type": "Transitive",
         "resolved": "2.1.14",
@@ -73,41 +47,14 @@
           "SQLitePCLRaw.core": "2.1.14"
         }
       },
-      "System.Numerics.Tensors": {
-        "type": "Transitive",
-        "resolved": "9.0.0",
-        "contentHash": "hyJB4UlpAi19Xr9AXzu2NuagKC4lPfHObNMEAA0HmqFz2rX7wKgzeYzO/jM/eBHDhnUGFFEjk5cOoJaxqg5J4A=="
-      },
       "Apap.Core": {
         "type": "Project",
         "dependencies": {
           "Microsoft.Data.Sqlite": "[10.0.16, )"
         }
-      },
-      "Apap.Games.AzurPromilia": {
-        "type": "Project",
-        "dependencies": {
-          "Apap.Core": "[0.1.0, )",
-          "Microsoft.ML.OnnxRuntime": "[1.32.0, )",
-          "OpenCvSharp4": "[4.14.0.20261127, )",
-          "OpenCvSharp4.runtime.win.slim": "[4.14.0.20261127, )"
-        }
       }
     },
     "net10.0-windows10.0.19041/win-x64": {
-      "Microsoft.ML.OnnxRuntime": {
-        "type": "Transitive",
-        "resolved": "1.32.0",
-        "contentHash": "3O3isLjl6ChjMvzZMt3in+uUymFxQK5+vd1UuSShmbUjHezHXgcze6KF5NquC/uPuL/++0CpI7qUBRrf+g1ezg==",
-        "dependencies": {
-          "Microsoft.ML.OnnxRuntime.Managed": "1.32.0"
-        }
-      },
-      "OpenCvSharp4.runtime.win.slim": {
-        "type": "Transitive",
-        "resolved": "4.14.0.20261127",
-        "contentHash": "GG0qdQHaLEqGXnhRou4ofKYR4jdp1GWLfitDIycA4ACR79MqF1XFdw6J97jC5qB6c4hf3+iH6t2/ZnUWIFRnTg=="
-      },
       "SQLitePCLRaw.lib.e_sqlite3": {
         "type": "Transitive",
         "resolved": "2.1.14",

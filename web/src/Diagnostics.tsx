@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Archive, FileText, FolderOpen, RefreshCw } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Archive, Camera, Copy, FileText, FolderOpen, LoaderCircle, RefreshCw } from 'lucide-react'
 import { desktop, receive, request, useActive, useSnapshot } from './bridge'
 import { Frame, Logs, Progress, StateTag } from './Jobs'
 import { elapsed, pointLabel, t } from './text'
@@ -73,6 +73,32 @@ function Versions() {
   </section>
 }
 
+function CapturePanel() {
+  const data = useSnapshot()
+  const { busy, run } = useAction()
+  const shot = data?.screenshot
+  useEffect(() => {
+    if (!desktop) return
+    void request('watchPreview', { visible: true }).catch(() => {})
+    return () => { void request('watchPreview', { visible: false }).catch(() => {}) }
+  }, [])
+  return <div className="shot-panel">
+    <Frame snapshot={data} />
+    <div className="shot-actions">
+      <button className="button compact primary" disabled={!desktop || busy}
+        onClick={() => run(() => request('screenshot'))} title={t('shot.help')}>
+        {busy ? <LoaderCircle className="spin" size={15} /> : <Camera size={15} />}{t('shot.save')}
+      </button>
+      <IconButton icon={Copy} label={t('shot.copy')} disabled={!desktop || busy || !shot?.file}
+        onClick={() => run(async () => { await request('copyScreenshot'); notify(t('shot.copied')) })} />
+      <IconButton icon={FolderOpen} label={t('shot.folder')} disabled={!desktop || busy}
+        onClick={() => run(() => request('openScreenshots'))} />
+    </div>
+    <small>{data?.screenshotKeyReady ? t('shot.shortcut') : t('shot.noKey')}</small>
+    {shot?.file && <small className="copy" title={shot.file}>{shot.file}</small>}
+  </div>
+}
+
 function Overview() {
   const data = useSnapshot()
   const { home } = useWorkspace()
@@ -88,7 +114,7 @@ function Overview() {
     </div>}>{t('diagnostics.overview')}</Caption>
     {data && data.plugin && <Progress data={data} />}
     <div className="diag-overview">
-      <Frame snapshot={data} />
+      <CapturePanel />
       <div className="stat-grid">
         <Fact label={t('diagnostics.run')}>{data?.runId || null}</Fact>
         <Fact label={t('task.screen')}>{data && t(data.page)}</Fact>

@@ -100,7 +100,7 @@ public sealed class PageNavigation(PageGraph pages, Settings settings)
         }
         _last = path[0];
         _ineffective++;
-        int settleMs = scene.Page is "ap.map" or "ap.region" or "ap.home" or "ap.buildings" or "ap.mill" or "ap.hatch"
+        int settleMs = scene.Page is "ap.map" or "ap.region" or "ap.home" or "ap.buildings" or "ap.mill" or "ap.smelt" or "ap.hatch"
             || _last.To == "ap.home" ? 850 : 250;
         settleMs = Math.Max(game.MinimumSettleMs, settleMs);
         _tryUntil = run.NowMs + (target == "ap.buildings" && _last.Id == "ap.openMenu" ? 4300 : settleMs + 1050);

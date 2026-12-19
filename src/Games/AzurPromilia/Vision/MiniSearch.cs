@@ -16,7 +16,10 @@ internal sealed class MiniSearch : IDisposable
     private readonly Mat ignore;
     private readonly double metersX, metersY;
 
-    public MiniSearch(Mat atlas, double metersPerPixel, double miniScale)
+    private readonly TerrainQuality quality;
+    public byte TerrainScore(WorldPoint p) => quality.At(p.X / metersX, p.Y / metersY);
+
+    public MiniSearch(Mat atlas, double metersPerPixel, double miniScale, string? cacheDirectory, string digest)
     {
         int width = (int)Math.Round(atlas.Width * metersPerPixel / miniScale);
         int height = (int)Math.Round(atlas.Height * metersPerPixel / miniScale);
@@ -27,6 +30,7 @@ internal sealed class MiniSearch : IDisposable
         using var scaled = new Mat();
         Cv2.Resize(atlas, scaled, new Size(width, height), interpolation: InterpolationFlags.Area);
         terrain = Texture(scaled);
+        quality = new TerrainQuality(terrain, cacheDirectory, digest);
         Reduce(terrain, overview);
         ignore = new Mat(Tile, Tile, MatType.CV_8UC1, Scalar.White);
         Cv2.Circle(ignore, new Point(Half, Half), Half - 1, Scalar.Black, -1);
@@ -48,7 +52,7 @@ internal sealed class MiniSearch : IDisposable
     private static void Reduce(Mat input, Mat target) =>
         Cv2.Resize(input, target, default, 1d / Coarse, 1d / Coarse, InterpolationFlags.Area);
 
-    private static Mat? TerrainPatch(Frame frame, PixelRect region, Mat ignore)
+    private static Mat? TerrainPatch(Frame frame, PixelRect region, Mat ignore, bool hasPrior, out bool obscured)
     {
         using var source = frame.View();
         using var crop = source.Crop(region);
@@ -64,9 +68,10 @@ internal sealed class MiniSearch : IDisposable
         using var mask = new Mat(light, box);
         Cv2.BitwiseOr(ignore, mask, mask);
 
-        // Measure fog before adding icon masks. Remember `ignore` already covers ~24% (corners + center);
-        // allow clusters of bright icons (e.g. 3+ Kibo eggs) while still rejecting real fog banks.
-        if (Cv2.CountNonZero(mask) > Tile * Tile * 62 / 100) return null;
+        // Fog can hide most of the circle while a shoreline still anchors the exposed part.
+        // Keep the global search conservative. With a prior, score only the remaining terrain.
+        obscured = Cv2.CountNonZero(mask) > Tile * Tile * 62 / 100;
+        if (obscured && !hasPrior) return null;
 
         // Round gold badges can dominate weak terrain, particularly over water.
         // Keep warm-coloured terrain by masking only compact icon-sized components.
@@ -92,31 +97,56 @@ internal sealed class MiniSearch : IDisposable
     public MiniFix? Match(Frame frame, PixelRect region, WorldPoint? nearby, bool wide, CancellationToken token)
     {
         if (region.Width <= 0 || region.Height <= 0) return null;
-        using var patch = TerrainPatch(frame, region, ignore);
+        using var patch = TerrainPatch(frame, region, ignore, nearby.HasValue, out bool obscured);
         if (patch == null) return null;
         token.ThrowIfCancellationRequested();
 
-        (Point best, double peak, double runner) = nearby is { } prior
+        if (obscured) return MatchVisible(patch, nearby!.Value, wide);
+        // Repetitive terrain favours the small masked window. A miss can still use the wider search.
+        bool weak = nearby is { } last && TerrainScore(last) < 50;
+        if (weak && MatchVisible(patch, nearby!.Value, wide) is { } visible) return visible;
+
+        (Point2d best, double peak, double runner) = nearby is { } prior
             ? Around(patch, prior, wide ? 250 : 70)
             : Global(patch, token);
-        WorldPoint position = new((best.X + Half) * metersX, (best.Y + Half) * metersY);
-        // Masked correlation is costly. Only run it near a known position when unmasked matching
-        // is degraded (for example when multiple Kibo eggs or bright icons occlude part of the minimap).
-        if (nearby is { } origin && (peak < .40 || peak - runner < .12))
-        {
-            double searchRadius = wide ? 36 : 22;
-            var (local, strength, alternative) = Around(patch, origin, searchRadius, masked: true);
-            WorldPoint maskedPosition = new((local.X + Half) * metersX, (local.Y + Half) * metersY);
-            if (double.IsFinite(strength) && strength is >= .46 and <= 1.001 &&
-                strength - alternative >= .14 && maskedPosition.DistanceTo(origin) <= searchRadius)
-                return new MiniFix(maskedPosition, strength, alternative, false);
-        }
+        WorldPoint position = Position(best);
+        if (!weak && nearby is { } origin && (peak < .40 || peak - runner < .12) &&
+            MatchVisible(patch, origin, wide) is { } local) return local;
         if (peak < .40) return null;
         if (peak - runner < .12) return new MiniFix(null, peak, runner, true);
         return new MiniFix(position, peak, runner, false);
     }
 
-    private (Point Best, double Peak, double Runner) Around(Mat patch, WorldPoint center, double radiusM, bool masked = false)
+    private MiniFix? MatchVisible(Mat patch, WorldPoint origin, bool wide)
+    {
+        double radius = wide ? 36 : 22;
+        var (best, peak, runner) = Around(patch, origin, radius, masked: true);
+        if (!(peak is >= .46 and <= 1.001 && double.IsFinite(runner) && peak - runner >= .14)) return null;
+        WorldPoint position = Position(best);
+        return position.DistanceTo(origin) <= radius ? new MiniFix(position, peak, runner, false) : null;
+    }
+
+    // The atlas is registered to the crop origin plus Half. The HUD rim is a separate optical datum.
+    private WorldPoint Position(Point2d best) =>
+        new((best.X + Half) * metersX, (best.Y + Half) * metersY);
+
+    // Fit each axis only at a finite interior maximum. Keep the measured peak for acceptance.
+    private static Point2d Refine(Mat scores, Point p, double peak, Point offset)
+    {
+        double Shift(double left, double right)
+        {
+            double curvature = 2 * peak - left - right;
+            return double.IsFinite(curvature) && curvature > 1e-6
+                ? Math.Clamp(.5 * (right - left) / curvature, -.5, .5) : 0;
+        }
+        double x = p.X > 0 && p.X + 1 < scores.Width
+            ? Shift(scores.At<float>(p.Y, p.X - 1), scores.At<float>(p.Y, p.X + 1)) : 0;
+        double y = p.Y > 0 && p.Y + 1 < scores.Height
+            ? Shift(scores.At<float>(p.Y - 1, p.X), scores.At<float>(p.Y + 1, p.X)) : 0;
+        return new(p.X + offset.X + x, p.Y + offset.Y + y);
+    }
+
+    private (Point2d Best, double Peak, double Runner) Around(Mat patch, WorldPoint center, double radiusM, bool masked = false)
     {
         int x = (int)Math.Round(center.X / metersX), y = (int)Math.Round(center.Y / metersY);
         int rx = (int)Math.Ceiling(radiusM / metersX) + Half;
@@ -137,18 +167,19 @@ internal sealed class MiniSearch : IDisposable
         }
         else Cv2.MatchTemplate(field, patch, scores, TemplateMatchModes.CCoeffNormed);
         Cv2.MinMaxLoc(scores, out _, out double peak, out _, out Point best);
+        var refined = Refine(scores, best, peak, bounds.TopLeft);
         Cv2.Circle(scores, best, 15, Scalar.All(-1), -1);
         Cv2.MinMaxLoc(scores, out _, out double runner);
-        return (best + bounds.TopLeft, peak, runner);
+        return (refined, peak, runner);
     }
 
-    private (Point Best, double Peak, double Runner) Global(Mat patch, CancellationToken token)
+    private (Point2d Best, double Peak, double Runner) Global(Mat patch, CancellationToken token)
     {
         using var reduced = new Mat();
         using var scores = new Mat();
         Reduce(patch, reduced);
         Cv2.MatchTemplate(overview, reduced, scores, TemplateMatchModes.CCoeffNormed);
-        Point best = default;
+        Point2d best = default;
         double peak = 0, runner = 0;
         using var precise = new Mat();
         for (int i = 0; i < 5; i++)
@@ -163,9 +194,9 @@ internal sealed class MiniSearch : IDisposable
                 Math.Min(Tile + 12, terrain.Width - left), Math.Min(Tile + 12, terrain.Height - top)));
             Cv2.MatchTemplate(field, patch, precise, TemplateMatchModes.CCoeffNormed);
             Cv2.MinMaxLoc(precise, out _, out double value, out _, out Point seed);
-            Point candidate = new(seed.X + left, seed.Y + top);
+            var candidate = Refine(precise, seed, value, new Point(left, top));
             var offset = candidate - best;
-            bool distinct = offset.DotProduct(offset) > 225;
+            bool distinct = offset.X * offset.X + offset.Y * offset.Y > 225;
             if (value > peak)
             {
                 if (distinct) runner = peak;

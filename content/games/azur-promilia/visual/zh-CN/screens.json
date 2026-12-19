@@ -9,6 +9,7 @@
     "space": true
   },
   "shapes": {
+    "comboLabel":{"area":"comboZone","minScore":0.62,"file":"combo_label_1080p.png","alpha":true},
     "guideBook":{"area":"guideCorner","minScore":0.78,"file":"main_guide_book_1920x1080_0_0.png"},
     "kiboManage":{"area":"kiboCorner","minScore":0.70,"file":"home_kibo_manage_1920x1080_1776_943.png"},
     "manageIcon":{"area":"manageCorner","minScore":0.70,"file":"home_building_manage_1920x1080_23_652.png"},
@@ -19,6 +20,7 @@
     "millCollect":{"area":"millBasket","minScore":0.75,"file":"home_hatch_collect_2560x1440_555_728.png"}
   },
   "areas": {
+    "comboZone":{"anchor":"stretch","x":364.8,"y":302.4,"w":268.8,"h":129.6},
     "guideCorner":{"anchor":"left","x":192,"y":0,"w":346,"h":238},
     "kiboCorner":{"anchor":"right","x":1651,"y":886,"w":269,"h":184},
     "manageCorner":{"anchor":"left","x":0,"y":594,"w":480,"h":270},
@@ -50,6 +52,9 @@
     "maximum": {"anchor":"center","x":1647,"y":817,"w":30,"h":30},
     "minimum": {"anchor":"center","x":1260,"y":817,"w":29,"h":30},
     "eggGrid": {"anchor":"center","x":523,"y":168,"w":635,"h":740},
+    "smeltRecipes": {"anchor":"center","x":506,"y":181,"w":690,"h":568},
+    "secondMaterial": {"anchor":"center","x":1282,"y":491,"w":140,"h":33},
+    "minus": {"anchor":"center","x":1301,"y":817,"w":30,"h":30},
     "recipes": {"anchor":"center","x":506,"y":248,"w":690,"h":568},
     "subscriptionArea": {"anchor":"center","x":520,"y":892,"w":880,"h":174},
     "receiptHeader": {"anchor":"center","x":730,"y":286,"w":460,"h":128},
@@ -69,11 +74,15 @@
     "details": {"anchor":"right","x":1400,"y":0,"w":520,"h":1080},
     "rewardActions": {"anchor":"stretch","x":295,"y":146,"w":1618,"h":926},
     "rewardState": {"anchor":"stretch","x":0,"y":98,"w":1920,"h":982},
+    "revivePanel": {"anchor":"stretch","x":537.6,"y":237.6,"w":844.8,"h":712.8},
+    "reviveAction": {"anchor":"stretch","x":614.4,"y":648,"w":691.2,"h":302.4},
     "dialog": {"anchor":"stretch","x":385,"y":127,"w":1150,"h":758},
     "dialogButton": {"anchor":"stretch","x":482,"y":452,"w":968,"h":441},
     "dismissArea": {"anchor":"stretch","x":396,"y":472,"w":1128,"h":598},
     "combatArea": {"anchor":"center","x":490,"y":6,"w":955,"h":215},
-    "interactArea": {"anchor":"center","x":1008,"y":328,"w":518,"h":485},
+    "mapOptions": {"anchor":"center","x":1100,"y":420,"w":420,"h":340},
+    "mapOptionCenters": {"anchor":"center","x":1180,"y":440,"w":241,"h":301},
+    "interactArea": {"anchor":"center","x":1100,"y":530,"w":360,"h":210},
     "rideArea": {"anchor":"right","x":1560,"y":527,"w":338,"h":375}
   },
   "words": {
@@ -82,6 +91,15 @@
     "sale": {"area":"homeTools","positive":["货品出售"],"exact":true},
     "farmTab": {"area":"tabs","positive":["耕作小屋"],"exact":true},
     "productionTab": {"area":"tabs","positive":["生产建筑"],"exact":true},
+    "furnaceTitle": {"area":"facility","positive":["熔炉"],"exact":true},
+    "foundryTitle": {"area":"facility","positive":["熔炼铺"],"exact":true},
+    "metal0": {"area":"product","positive":["木炭"],"exact":true},
+    "metal1": {"area":"product","positive":["风铜锭"],"exact":true},
+    "metal2": {"area":"product","positive":["尘石砖"],"exact":true},
+    "metal3": {"area":"product","positive":["青铜锭"],"exact":true},
+    "metal4": {"area":"product","positive":["镜铁锭"],"exact":true},
+    "metal5": {"area":"product","positive":["坚岩砖"],"exact":true},
+    "metal6": {"area":"product","positive":["空铁锭"],"exact":true},
     "millTitle": {"area":"facility","positive":["磨坊"],"exact":true},
     "qualityHigh": {"area":"qualityToggle","positive":["优先高品质","優先高品質","highquality","prioritizehigh"]},
     "qualityLow": {"area":"qualityToggle","positive":["优先低品质","優先低品質","lowquality","prioritizelow"]},
@@ -163,6 +181,19 @@
       "positive": ["世界地图","返回大地图","返回世界地图"],
       "negative": ["离开游戏","退出游戏"]
     },
+    "customMarker": {
+      "area": "details",
+      "positive": ["自定义标记","添加标记","删除标记","标记名称","创建并追踪"]
+    },
+    "nodeOption": {
+      "area": "mapOptions",
+      "positive": ["星脉节点","简易星脉","简易节点","传送点","星脉","节点"],
+      "negative": ["未解锁","未开启","对决","商店","挑战","前往","付费","消耗"]
+    },
+    "otherOption": {
+      "area": "mapOptions",
+      "positive": ["对决","奇波","秘境","副本","挑战","商店"]
+    },
     "teleportTitle": {
       "area": "panelHeader",
       "positive": ["传送锚点","传送装置","传送节点","传送阵","传送点","传送门","简易节点","星脉节点"],
@@ -230,6 +261,8 @@
       "negative": ["购买","消耗","花费"],
       "exact": true
     },
+    "defeatTitle": {"area":"revivePanel","positive":["CHALLENGE FAILED","提升队伍实力","通过以下途径"]},
+    "revive": {"area":"reviveAction","positive":["复苏","复活"],"exact":true},
     "danger": {
       "area": "dialog",
       "positive": ["购买","付费","消耗","花费","扣除","支付","充值","退出游戏","是否退出","退出至","退出到","返回登录","离开副本","注销","删除","使用道具","进行兑换","兑换所需","确认兑换","重置次数","确认使用","确定使用","确认消耗","恢复体力","补充体力","开通","销毁","提交道具","提交物品","确认提交","出售","分解"],
