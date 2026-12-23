@@ -1,0 +1,106 @@
+using System.Text.Json;
+using Apap.Games.AzurPromilia;
+using Apap.Plugins.JapaneseClient;
+using Apap.Windows;
+
+namespace Apap.Desktop;
+
+internal sealed partial class Workbench
+{
+    private bool IsJapanese => _settings.GameLocale == JapaneseClient.Locale;
+    internal static bool JapaneseEnabled(string root) => File.Exists(Path.Combine(root, "japanese-client.flag"));
+    internal static string ProfileFile(string root, bool japanese, string file) =>
+        japanese ? Path.Combine(root, JapaneseClient.Locale, file) : Path.Combine(root, file);
+
+    private static Settings ReadProfile(string path, bool japanese)
+    {
+        var profile = ReadSettings(JsonFile.Read<Settings>(path));
+        if ((profile.GameLocale == JapaneseClient.Locale) != japanese) throw new DataError("settings.locale");
+        return profile;
+    }
+
+    private Dictionary<string, string> ReadJapaneseNames() => JsonFile.Read<Dictionary<string, string>>(
+        Path.Combine(_content, "games", GameLibrary.GameId, "visual", JapaneseClient.Locale, "boss-names.json"));
+
+    private string ProgressProfile => IsJapanese ? JapaneseClient.Locale : "";
+
+    private HomeIndex ReadHomeIndex(string path)
+    {
+        if (File.Exists(path))
+        {
+            try
+            {
+                var index = JsonFile.Read<HomeIndex>(path);
+                var nests = index.Nests ?? [];
+                if (index.Mill is >= 0 and <= 400 && index.MillScroll is >= 0 and < 36 && nests.Length <= 3 &&
+                    nests.All(p => p != null && p.Number is > 0 and <= 400 && p.Scroll is >= 0 and < 36 &&
+                        p.Seconds is { Length: <= 4 } && p.Seconds.All(s => s is >= 0 and <= 86400)) &&
+                    nests.Select(p => p.Number).Distinct().Count() == nests.Length)
+                    return index;
+            }
+            catch (Exception ex) when (ex is IOException or JsonException or DataError or UnauthorizedAccessException)
+            {
+                NoteFault(ex);
+            }
+        }
+        return new();
+    }
+
+    private void SwitchJapanese(bool enabled)
+    {
+        if (enabled == IsJapanese) return;
+        string PathFor(string name) => ProfileFile(_root, enabled, name);
+        var file = PathFor("settings.json");
+        var next = File.Exists(file) ? ReadProfile(file, enabled) :
+            ReadSettings(enabled ? JapaneseClient.Defaults(_settings) : Settings.Defaults());
+        // Both clients share the journal. A stale Japanese profile must never shorten retention.
+        if (enabled) next = next with { PatrolRetentionDays = _settings.PatrolRetentionDays };
+        if (_overlayOptions.Enabled) GameDevice.CheckShortcuts([_overlayOptions.CaptureKey, _overlayOptions.CycleTargetKey], next.Device.StopKey);
+        var library = new GameLibrary(_root, _content, Build, next.GameLocale, _log, ValidateJob);
+        if (enabled && (!library.OcrModelAvailable() || ReadJapaneseNames().Count == 0)) throw new DataError("jp.resources");
+        T? Read<T>(string name) where T : class => File.Exists(PathFor(name)) ? JsonFile.Read<T>(PathFor(name)) : null;
+        var turn = new TurnCalibration(next.TurnProfile(), Read<TurnEstimate>("turn-calibration.json"));
+        var speed = Read<FlightEstimate>("flight-speed.json");
+        var flight = new FlightSpeed(speed);
+        string flag = Path.Combine(_root, "japanese-client.flag");
+        var index = ReadHomeIndex(PathFor("home-index.json"));
+        lock (_progress)
+        lock (_turnSave)
+        {
+            // Flush against the old paths before publishing the new profile.
+            SaveHomeIndex();
+            SaveChestLedger();
+            if (!ReferenceEquals(_savedIndex, _homeSchedule.Index) || _chestLedger.PendingWrites().Length != 0)
+                throw new DataError("storage.io");
+            SaveTurn(true);
+            if (enabled)
+            {
+                JsonFile.Save(file, next);
+                File.WriteAllText(flag, JapaneseClient.Version);
+            }
+            else File.Delete(flag);
+            _settings = next;
+            _savedIndex = _homeSchedule.Index = index;
+            _chestLedger = new();
+            _loadedChestLedgerCycle = null;
+            _chestDisplay = null;
+            _lastChestTarget = "";
+            _library = library;
+            _turn = turn;
+            _savedTurn = turn.Estimate;
+            _flightSpeed = flight;
+            _savedFlight = speed;
+        }
+        lock (_control)
+        {
+            _intent++;
+            _hatchAlarm.Cancel();
+            _cleared.Clear();
+            _chosenExe = null;
+            _exploration = null;
+            BindIdle();
+        }
+        _processTuning.Configure(next.Device, next.ExcludeFirstCore, next.GamePriority);
+        _log.Add("settings.saved", next.GameLocale);
+    }
+}

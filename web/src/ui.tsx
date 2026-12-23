@@ -12,14 +12,14 @@ export function IconButton({ icon: Glyph, label, active, className = '', ...prop
     aria-label={label} title={label} aria-pressed={active} {...props}><Glyph size={17} /></button>
 }
 export function Segments<T extends string>({ items, value, onChange, label }: {
-  items: readonly { key: T; title: string; icon?: Icon }[]
+  items: readonly { key: T; title: string; icon?: Icon; disabled?: boolean }[]
   value: T
   onChange: (choice: T) => void
   label: string
 }) {
   return <div className="segments" role="group" aria-label={label}>
-    {items.map(({ key, title, icon: Glyph }) =>
-      <button type="button" key={key} aria-pressed={value === key} onClick={() => onChange(key)}>
+    {items.map(({ key, title, icon: Glyph, disabled }) =>
+      <button type="button" key={key} disabled={disabled} aria-pressed={value === key} onClick={() => onChange(key)}>
         {Glyph && <Glyph size={16} />}{title}
       </button>)}
   </div>

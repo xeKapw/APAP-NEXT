@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { appendJobs, compile, defaultFarmLoop, farmJobLoop, farmJobs, fromJob, readChecked, readFarmLoop, row, valid } from '../src/workflowPlan.ts'
+import { appendJobs, compile, farmPreferences, defaultFarmLoop, farmJobLoop, farmJobs, fromJob, groundDraft, playlistForExport, readChecked, readFarmLoop, row, valid } from '../src/workflowPlan.ts'
+import { editorGroup, editorRoutes } from '../src/routes.ts'
 import { parseQueue } from '../src/queueMemory.ts'
-import { EARLY_ENGAGE_RADIUS_M, FIGHT_LEASH_M } from '../src/farmShinyRange.ts'
+import { FIGHT_LEASH_M } from '../src/farmShinyRange.ts'
 import { readFileSync } from 'node:fs'
 
 const plan = (...rows) => ({ id: 'plan', name: 'test', rows })
@@ -13,6 +14,40 @@ const lines = [
   { id: 'x', name: 'preview', mapId: 'sprout-valley', mapVersion: '1', revision: 'r', source: 'local', pointCount: 3, flight: true, previewOnly: true, manualStart: false, purpose: 'farm_shiny' },
 ]
 const farm = { lines, loop: { rounds: 3, multi: true, cooldownMin: 10 } }
+
+test('normal party slots survive workflow and queue, without changing S batches or line defaults', () => {
+  const party = { pull: 2, entry: 0, main: 1 }
+  const loop = readFarmLoop(JSON.stringify({ ...farm.loop, party }))
+  const mixed = [{ ...lines[0], purpose: 'farm_mixed', lineParty: { pull: 0, entry: 1 } }, lines[2]]
+  const jobs = farmJobs(mixed, loop)
+  assert.deepEqual(jobs[0].party, party)
+  assert.ok(!('party' in jobs[1]))
+  assert.deepEqual(parseQueue(JSON.stringify(jobs)).jobs, jobs)
+  assert.deepEqual(compile(plan(row('farm_shiny')), [], '', [], { lines: mixed, loop }).jobs, jobs)
+  assert.deepEqual(mixed[0].lineParty, { pull: 0, entry: 1 })
+  assert.deepEqual(readFarmLoop('{"party":{"pull":0,"entry":4,"main":0}}').party, { pull: 0 })
+  assert.deepEqual(readFarmLoop('{"party":{"pull":"2","entry":2.5,"main":null}}'), defaultFarmLoop)
+})
+
+test('playlist preview lists each packed route at first use across maps and batches', () => {
+  const mixed = { ...lines[1], purpose: 'farm_mixed', lineParty: { main: 1 } }
+  const ground = { ...lines[0], id: 'g', flight: false, purpose: 'patrol' }
+  const library = [lines[2], lines[0], ground, mixed, lines[3]]
+  const checked = [mixed, lines[2], lines[0], lines[3]]
+  const workflow = plan({ ...row('patrol'), route: 'g' }, row('farm_shiny'), row('daily'),
+    { ...row('farm'), route: 'g', sharedFarm: true, axis: ['Q'] }, { ...row('farm_shiny'), map: 'felis' })
+  const loop = { ...farm.loop, party: { main: 2 }, settings: { scan: true } }
+  const exported = playlistForExport(workflow, [], library, checked, loop)
+  assert.deepEqual(exported.routes, [ground, mixed, lines[0], lines[2]])
+  assert.deepEqual(exported.jobs.filter(j => j.lines).map(j => j.lines), [['a2', 'a1'], ['b1'], ['b1']])
+  assert.ok(exported.jobs.every(j => !('party' in j) && !('farmSettings' in j)))
+  assert.deepEqual(exported.jobs.find(j => j.plugin === 'farm').axis, ['Q'])
+  assert.equal(exported.jobs[1].intervalSec, 600)
+  const live = compile(workflow, [], '', library, { lines: checked, loop }).jobs
+  assert.deepEqual(live[1].party, { main: 2 })
+  assert.deepEqual(live[1].farmSettings, { scan: true })
+  assert.throws(() => playlistForExport(workflow, [], lines, checked, loop), /wf.missingRoutes/)
+})
 
 test('the farm batch is the checked lines of its page, one batch per map', () => {
   const jobs = farmJobs(lines, farm.loop)
@@ -76,12 +111,10 @@ test('the settings of the batch fall back to their defaults when the stored ones
   assert.deepEqual(readChecked('[1]'), [])
 })
 
-test('the ranges drawn on the map are the ones the engine works with', () => {
+test('the station pursuit radius matches the engine', () => {
   const engine = readFileSync(new URL('../../src/Games/AzurPromilia/Farm/FarmMath.cs', import.meta.url), 'utf8')
-  const engage = engine.match(/EarlyEngageRadiusM = (\d+)/)
   const leash = engine.match(/MaxLeashM = (\d+)/)
-  assert.ok(engage && leash, 'the engine settings name both ranges')
-  assert.equal(EARLY_ENGAGE_RADIUS_M, Number(engage[1]))
+  assert.ok(leash)
   assert.equal(FIGHT_LEASH_M, Number(leash[1]))
 })
 
@@ -92,4 +125,83 @@ test('adding multiple maps to a workflow expands the checked lines exactly once'
   const job = farmJobs(lines, farm.loop)[0]
   for (const invalid of [{ rounds: -1 }, { rounds: 1.5 }, { rounds: 1000 }, { lines: ['a1', 'a1'] }])
     assert.deepEqual(parseQueue(JSON.stringify([{ ...job, ...invalid }])).jobs, [])
+})
+
+test('editor separates legacy patrol, mixed drafts and native S on the current map', () => {
+  const library = [lines[0], lines[2], { ...lines[1], purpose: undefined },
+    { ...lines[3], purpose: 'farm_mixed', previewReason: null }]
+  assert.deepEqual(editorRoutes(library, lines[0].mapId, 'shiny').map(r => r.id), ['x','a1'])
+  assert.deepEqual(editorRoutes(library, lines[0].mapId, 'patrol').map(r => r.id), ['a2'])
+  assert.deepEqual(library.map(line => editorGroup(line.purpose)), ['shiny','shiny','patrol','shiny'])
+})
+
+test('a legacy ground line with stations opens in the farm editor without changing its workflow purpose', () => {
+  const ground = { id: 'g', mapId: 'felis', purpose: 'patrol', farmStations: true }
+  const patrol = { ...ground, id: 'p', farmStations: false }
+  assert.equal(editorGroup(ground.purpose, ground.farmStations), 'shiny')
+  assert.deepEqual(editorRoutes([ground, patrol], 'felis', 'shiny'), [ground])
+  assert.deepEqual(editorRoutes([ground, patrol], 'felis', 'patrol'), [patrol])
+  assert.equal(ground.purpose, 'patrol')
+})
+
+test('shared farm settings apply to mixed batches and linked ground steps, without exporting personal settings', () => {
+  const settings = { smart: false, axis: ['E','attack'], delay: 140, rotation: { use_q: false },
+    scan: false, deathRetryCount: 0, pauseOnFind: true, shinyAxis: true, minimapScore: 0 }
+  const loop = readFarmLoop(JSON.stringify({ ...farm.loop, settings, party: { main: 2 } }))
+  const selected = [lines[0], { ...lines[1], purpose: 'farm_mixed', lineParty: { main: 1 } }, lines[2]]
+  const jobs = farmJobs(selected, loop)
+  assert.deepEqual(jobs[0].farmSettings, settings)
+  assert.equal(jobs[0].party, undefined)
+  assert.equal(jobs[1].farmSettings, undefined)
+  assert.deepEqual(parseQueue(JSON.stringify(jobs)).jobs, jobs)
+  const ground = fromJob({ plugin: 'farm', routeId: 'g', rounds: 1, resume: false, farmSettings: settings })
+  assert.equal(ground.sharedFarm, true)
+  assert.equal(ground.farmSettings, undefined)
+  const workflow = plan(ground, { ...row('farm'), route: 'g' }, row('farm_shiny'))
+  assert.deepEqual(compile(workflow, [], '', [], { lines: selected, loop }).jobs.map(j => j.farmSettings),
+    [settings, undefined, settings, undefined])
+  assert.deepEqual(readFarmLoop('{"settings":{"axis":[],"smart":true,"delay":-1,"minimapScore":2}}'), defaultFarmLoop)
+})
+
+test('ground defaults preserve authored rounds until explicitly overridden', () => {
+  const defaults = { ...row('farm'), rounds: 3 }
+  const preset = { smart: false, axis: ['R'], delay: 300, rounds: 5, deathRetryCount: 2 }
+  assert.equal(groundDraft(defaults, preset).rounds, 5)
+  assert.equal(groundDraft({ ...defaults, overrideRounds: true }, preset).rounds, 3)
+  assert.equal(groundDraft(defaults, preset).deathRetryCount, 2)
+  assert.equal(preset.rounds, 5)
+})
+
+test('farm settings migrate slots and reset skill and combat preferences independently', () => {
+  const loop = farmPreferences({ ...defaultFarmLoop, party: { pull: 0, entry: 3, main: 2 } })
+  assert.equal(loop.settings.rotation.smart_mash_main_char, 2)
+  assert.equal(loop.settings.rotation.ranged_pull_char, 0)
+  loop.settings.shinyAxis = true
+  loop.settings.scan = true
+  const fresh = farmPreferences(loop, 'axis').settings
+  assert.equal(fresh.scan, true)
+  assert.equal(fresh.shinyAxis, false)
+  assert.deepEqual(fresh.rotation, farmPreferences(defaultFarmLoop).settings.rotation)
+  assert.deepEqual(fresh.rotation.smart_mash_chars, [1])
+  assert.equal(fresh.rotation.smart_mash_main_char, 1)
+  assert.equal(fresh.rotation.ranged_pull_char, 1)
+  assert.equal(fresh.rotation.ranged_pull_next_char, 1)
+  assert.equal(fresh.rotation.smart_mash_main_s, 24)
+  assert.equal(fresh.rotation.smart_mash_sub_s, 5)
+  assert.equal(fresh.rotation.low_hp_switch, false)
+  const reset = farmPreferences(loop, 'general')
+  assert.equal(reset.settings.rotation.ranged_pull_char, 0)
+  assert.equal(reset.settings.shinyAxis, true)
+  assert.equal(reset.settings.scan, false)
+  assert.equal(reset.settings.rotation.smart_mash_main_char, 2)
+  assert.deepEqual(farmPreferences(readFarmLoop(JSON.stringify(reset))).settings.rotation, reset.settings.rotation)
+})
+
+test('partial saved profiles fill missing slot defaults and keep explicit disabled switches', () => {
+  const saved = { smart: true, delay: 140, rotation: { smart_mash_main_char: 2, ranged_pull_char: 0 } }
+  const { rotation } = farmPreferences({ ...defaultFarmLoop, settings: saved }).settings
+  assert.deepEqual(rotation.smart_mash_chars, [2])
+  assert.equal(rotation.smart_mash_sub_s, 5)
+  assert.equal(rotation.ranged_pull_char, 0)
+  assert.equal(rotation.ranged_pull_next_char, 1)
 })

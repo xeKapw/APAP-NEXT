@@ -12,7 +12,7 @@ import { bindPoint, type PointEvents } from './pointEvents'
 export function discoverySymbol(kind: Category, batch = false) {
   const node = document.createElement('i')
   node.className = 'discovery-pin ' + kind
-  if (kind !== 'manual') {
+  if (kind !== 'manual' && kind !== 'suspect') {
     const image = document.createElement('img')
     image.alt = t('discovery.' + kind)
     image.addEventListener('load', () => node.classList.add('illustrated'), { once: true })
@@ -43,7 +43,7 @@ export function DiscoveryPins({ map, items, selected, events }: {
     for (const item of items) {
       const kind = markerType(item)
       const node = discoverySymbol(kind, fromFarmShiny(item))
-      const estimated = item.counts?.key === 'discovery.estimate'
+      const estimated = kind === 'suspect' || item.counts?.key === 'discovery.estimate'
       if (estimated) node.classList.add('estimated')
       if (item.review) node.classList.add(item.review)
       const order = kind === 'special' ? 920 : 900

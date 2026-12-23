@@ -91,7 +91,7 @@ internal static partial class Program
         foreach (var (index, stop) in stops)
         {
             double target = stop.ChestPosition.Z + stop.ViewpointAltitudeAboveChestMeters;
-            Check(ChestFlightMath.VerticalMs(target - Arrival(segment, index), handoff) == 0,
+            Check(ChestFlightMath.VerticalHoldMs(target - Arrival(segment, index), handoff) == 0,
                 "rounding never requests an upward correction at these cave stops");
         }
         var multiple = segment with { TouchdownResetsByWaypointIndex = new Dictionary<int, CaveTouchdownResetSpec>
@@ -468,6 +468,14 @@ internal static partial class Program
         Check(statusLedger.SegmentStatus(day, seg, "task.done") == "pending", "partially cleared ledger is resumable");
         var orderedSpecs = seg.CheckpointsByWaypointIndex.OrderBy(kv => kv.Key).Select(kv => kv.Value).ToArray();
         Check(orderedSpecs.Length == 3, "all three chests bound to explicit viewpoint waypoints");
+        var replayLedger = new DailyChestLedger();
+        int interrupted = seg.CheckpointsByWaypointIndex.Keys.Order().ElementAt(1);
+        replayLedger.RecordOutcome(orderedSpecs[2].ChestId, day,
+            new(ChestOutcomeStatus.Empty, RecoveryHint.InPlaceMounted, "empty"), at);
+        Check(DailyChestSelection.Pending(seg, 0, interrupted, replayLedger, day).SequenceEqual([orderedSpecs[1].ChestId]),
+            "replaying a segment excludes both a skipped prefix and ledger-complete chests, retaining the interrupted chest");
+        Check(DailyChestSelection.Pending(seg, interrupted + 1, interrupted, replayLedger, day).Count == 0,
+            "the last pending chest still ends the segment after takeover");
         Check(orderedSpecs[^1].ChestId == "chest-indoor-end" && orderedSpecs[^1].ExitPolicy == ChestExitPolicy.SegmentEndTeleport,
             "SegmentEndTeleport chest locked strictly at segment tail despite being closest to teleport");
 

@@ -9,8 +9,9 @@ import { appendJobs, type Library } from './workflowPlan'
 import { routesFor } from './routes'
 import { hiddenFeatures, visibleFeature } from './visibility'
 import { useFarmShiny } from './useFarmShiny'
+import { useReadiness } from './useReadiness'
 
-export type Page = 'farm_shiny' | 'farm' | 'dailyChests' | 'tools' | 'plugins' | 'home' | 'map' | 'editor' | 'workflow' | 'history' | 'workshop' | 'settings' | 'diagnostics'
+export type Page = 'farm_shiny' | 'farm' | 'dailyChests' | 'tools' | 'plugins' | 'home' | 'session' | 'map' | 'editor' | 'workflow' | 'history' | 'workshop' | 'settings' | 'diagnostics'
 export type Preferences = 'device' | 'keys' | 'map' | 'general'
 export type HistoryTab = 'history' | 'discoveries'
 export type Highlight = { row: Pick<HistoryRow, "mapId" | "routeId"> & { emptyMap?: boolean }; track: TrackPage[]; plans: SavedPlan[]; loaded: boolean }
@@ -23,12 +24,14 @@ function preferred(routes: Home['routes'], mapId: string, ...ids: (string | unde
 
 export function useWorkspaceState() {
   const [page, setPage] = useState<Page>('home')
+  const [sessionLogin, setSessionLogin] = useState(false)
   const [home, setHome] = useState<Home>()
   const [failure, setFailure] = useState('')
   const [attempt, retry] = useState(0)
   const [tab, setTab] = useState<Preferences>('device')
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>()
   const ready = !!home
+  const resources = useReadiness(ready, page === 'home', !!home?.sessionChild)
   useEffect(() => {
     if (!ready) return
     let live = true
@@ -68,7 +71,7 @@ export function useWorkspaceState() {
   const [starting, setStarting] = useState(false)
   const [historyTarget, setHistoryTarget] = useState<{ group: HistoryGroup; id?: number }>({ group: 'patrol' })
   const [highlight, setHighlight] = useState<Highlight>()
-  const [editRequest, setEditRequest] = useState<{ id: string }>()
+  const [editRequest, setEditRequest] = useState<{ id: string; shiny?: boolean }>()
   const [downloadingMap, setDownloadingMap] = useState('')
   const [mapDialog, showMapDialog] = useState<'import' | 'calibrate' | 'download'>()
   const [draftChanged, setDraftChanged] = useState(false)
@@ -79,7 +82,7 @@ export function useWorkspaceState() {
   const patrol = usePatrol(home)
   const farmShiny = useFarmShiny(home)
   const today = useToday(!!home && (page === 'home' || page === 'map' || page === 'farm' || (page === 'history' && historyTab === 'discoveries')), markRevision,
-    page === 'history' && historyTab === 'discoveries' && allDates)
+    page === 'history' && historyTab === 'discoveries' && allDates, home?.settings.gameLocale === 'ja-JP')
 
   useEffect(() => {
     if (!desktop) return
@@ -89,6 +92,10 @@ export function useWorkspaceState() {
       if (!live) return
       receive(data.snapshot)
       setHome(data)
+      if (data.sessionChild) {
+        setSessionLogin(!!data.sessionLogin && data.snapshot.state === 'idle' && !data.snapshot.hatchVisit)
+        setPage('session')
+      }
       setSelected(preferred(data.routes, data.atlas.id, data.snapshot.routeId, data.preferredRoute))
     }, err => { if (live) setFailure(message(err)) })
     return () => { live = false }
@@ -111,7 +118,7 @@ export function useWorkspaceState() {
     refreshMarks(n => n + 1)
     showDiscoveries(discovery.mapId, discovery)
   }
-  const edit = (id: string) => { setEditRequest({ id }); go('editor') }
+  const edit = (id: string) => { setEditRequest({ id, shiny: page === 'farm_shiny' }); go('editor') }
   async function refreshRoutes(routeId?: string) {
     const routes = await request('routes')
     setHome(prev => prev && { ...prev, routes })
@@ -168,25 +175,39 @@ export function useWorkspaceState() {
     setSavingSettings(true)
     try {
       const updated = await request('settings', { settings })
+      resources.recheck()
       setHome(prev => prev && { ...prev, settings: updated })
       if (commitDraft) setSettingsEdits(current => current === settingsEdits ? undefined : current)
     } finally { setSavingSettings(false) }
   }
   // Save synchronously on edits only. Async workshop imports append to the latest plan.
   const [pluginFocus, setPluginFocus] = useState('')
-  const [preferences, setDisabled] = useState<string[]>(() => {
+  const [userDisabled, setDisabled] = useState<string[]>(() => {
     try { return (localStorage.getItem('apap.disabledPlugins') || '').split(',').filter(Boolean) }
     catch { return [] }
   })
-  const disabledPlugins = [...hiddenFeatures, ...preferences]
+  const japanese = home?.settings.gameLocale === 'ja-JP'
+  const disabledPlugins = [...hiddenFeatures, ...userDisabled]
+  async function switchJapanese(enabled: boolean) {
+    if (settingsEdits || savingSettings || starting) throw new Error('jp.saveFirst')
+    setSavingSettings(true)
+    try {
+      const data = await request('japaneseClient', { enabled })
+      receive(data.snapshot)
+      setHome(data)
+      resources.recheck()
+      setSelected(id => preferred(data.routes, data.atlas.id, id, data.preferredRoute))
+    } finally { setSavingSettings(false) }
+  }
   function go(next: Page) {
     if (!visibleFeature(next)) return
+    if (next !== 'session') setSessionLogin(false)
     if (next !== 'history') setHighlight(undefined)
     setPage(disabledPlugins.includes(next === 'map' ? 'patrol' : next) ? 'plugins' : next)
   }
   function togglePlugin(kind: string) {
     if (!visibleFeature(kind)) return
-    const next = preferences.includes(kind) ? preferences.filter(k => k !== kind) : [...preferences, kind]
+    const next = userDisabled.includes(kind) ? userDisabled.filter(k => k !== kind) : [...userDisabled, kind]
     setDisabled(next)
     try { localStorage.setItem('apap.disabledPlugins', next.join(',')) } catch { /* Session only */ }
   }
@@ -211,6 +232,7 @@ export function useWorkspaceState() {
     return true
   }
   async function start(jobs: Job[], workflow?: import('./workflowPlan').Schedule) {
+    if (savingSettings) return
     if (jobs.some(job => disabledPlugins.includes(job.plugin === 'rewards' ? job.category : job.plugin === 'daily-chests' ? 'dailyChests' : job.plugin))) {
       go('plugins')
       return
@@ -221,6 +243,8 @@ export function useWorkspaceState() {
       receive(await request('start', { jobs, workflow }))
       // A run is followed on the page of its task: the map for a patrol, the farm page, the page of the farm batch.
       if (!workflow) go(jobs[0]?.plugin === 'farm' ? 'farm' : jobs[0]?.plugin === 'farm_shiny' ? 'farm_shiny' : jobs[0]?.plugin === 'daily-chests' ? 'dailyChests' : 'map')
+    } catch (error) {
+      resources.handleStartError(error)
     } finally {
       setStarting(false)
     }
@@ -244,7 +268,7 @@ export function useWorkspaceState() {
     return removed
   }
   return {
-    updateStatus, setUpdateStatus,
+    updateStatus, setUpdateStatus, resources, japanese, switchJapanese, sessionLogin,
     page, go, tab, setTab, configure, scrollToAtlas, historyTab, setHistory, home, patrol, farmShiny, today, failure, retry: () => retry(n => n + 1),
     settingsEdits, setSettingsEdits, savingSettings, saveSettings,
     discoveryTarget, showDiscoveries, allDates, setAllDates,

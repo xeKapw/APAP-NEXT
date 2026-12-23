@@ -61,13 +61,14 @@ try {
         (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $rel
     }
     [IO.File]::WriteAllLines("$folder/SHA256SUMS.txt", [string[]]$hashes)
-    & "$PSScriptRoot/verify.ps1" -Path $folder -ReleaseTag $releaseTag
+    $withChild = Test-Path -LiteralPath "$PSScriptRoot/../.local/session/net10/apap_child_session_host.exe" -PathType Leaf
+    & "$PSScriptRoot/verify.ps1" -Path $folder -ReleaseTag $releaseTag -WithChild:$withChild
 
     $zip = Join-Path $out "$name.zip"
     [IO.Compression.ZipFile]::CreateFromDirectory($folder, $zip, [IO.Compression.CompressionLevel]::Optimal, $true)
     $digest = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText("$zip.sha256", "$digest  $name.zip" + [Environment]::NewLine)
-    & "$PSScriptRoot/verify.ps1" -Path $zip -ReleaseTag $releaseTag
+    & "$PSScriptRoot/verify.ps1" -Path $zip -ReleaseTag $releaseTag -WithChild:$withChild
     Write-Host $folder
     Write-Host $zip
     Write-Host "SHA-256 $digest"

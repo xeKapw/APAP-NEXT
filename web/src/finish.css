@@ -2,7 +2,18 @@
   --r:18px; --control:12px; --pill:999px; --hero:var(--wash);
   --landscape:url('./classic.svg');
 }
-.shell .palette-choice { width:auto; max-width:100px; border-radius:var(--pill); font-size:12px }
+.shell .palette-choice,.shell .session-switch { height:var(--field); border-radius:var(--pill); font-size:12px; flex:none }
+.shell .palette-choice { width:auto; max-width:100px }
+.screen-home .topbar { flex-wrap:wrap }
+.session-window { height:100%; display:flex; flex-direction:column; padding:12px var(--section); gap:12px }
+.session-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px }
+.session-actions .tag { margin-right:auto }
+.session-stage { flex:1; min-height:0; container-type:size; display:grid; place-items:center }
+.session-slot { aspect-ratio:16/9; background:var(--muted) }
+.session-scale { display:flex; align-items:center; justify-content:center; gap:8px; font-size:12px; color:var(--sub) }
+.session-scale input { width:min(180px,30%); cursor:pointer }
+.session-scale output { min-width:5ch; font-variant-numeric:tabular-nums }
+.session-window small { color:var(--sub); text-align:center }
 @media(max-width:850px) { .screen-home .home-title h1 { font-size:15px; overflow-wrap:anywhere } }
 /* BWIKI 500024, original sprite, eight frames. */
 :root[data-palette="chick"] {
@@ -61,6 +72,7 @@
 .dashboard .overview-actions { grid-column:1; align-self:start }
 .resources {
   grid-area:1 / 2 / 3 / 3; display:grid; padding:10px 16px 12px; gap:0;
+  height:228px; grid-template-rows:auto minmax(0,1fr); align-self:center;
   border-radius:17px; border:1px solid color-mix(in srgb,var(--panel) 75%,var(--stroke));
   background:color-mix(in srgb,var(--panel) 94%,transparent); box-shadow:var(--shadow);
   backdrop-filter:blur(12px); font-size:13px;
@@ -70,10 +82,32 @@
 .resources header strong { color:var(--ink); font-size:14px }
 .resources .icon-button { margin-inline:auto -5px; width:28px; height:28px; color:var(--sub) }
 .resources .icon-button svg { width:15px }
-.resource-line { min-height:42px; color:var(--sub); border-top:1px solid var(--stroke); padding-block:5px }
+.resource-list { display:flex; flex-direction:column; overflow-y:auto; scrollbar-width:thin; overscroll-behavior:contain; padding-right:4px }
+.resource-line { flex:none; min-height:42px; color:var(--sub); border-top:1px solid var(--stroke); padding-block:5px }
+.resource-line[data-issue=true],.resource-group[data-issue=true] { order:-1 }
+.resources .resource-line { min-height:33px; gap:6px; padding-block:4px; line-height:1.4; font-size:12px }
+.resource-group { flex:none }
+.resource-group summary { cursor:pointer; list-style:none }
+.resource-group summary::-webkit-details-marker { display:none }
+.resource-group summary:hover { color:var(--ink) }
+.resource-group[open] summary svg:nth-of-type(2) { transform:rotate(180deg) }
+.resource-group summary > small { display:block; font-size:11px; color:var(--sub); overflow-wrap:anywhere; padding-bottom:6px }
+.resource-group[open] summary > small { display:none }
+.resource-group > div.resource-line { padding:6px 8px; background:var(--muted); border:0; min-height:30px }
+.resource-name { min-width:0; line-height:1.45 }
+.resource-name small { display:block; color:var(--sub); font-size:11px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
+.resource-name small.resource-reason { color:var(--red); margin-top:3px }
+.resource-requirement.system-blocked { color:var(--red); background:var(--red-wash) }
+.resource-group > div .resource-pass { font-size:11px; font-weight:500 }
+.resource-ocr { flex-wrap:wrap; row-gap:4px }
+.resource-ocr button { margin-left:auto; font-size:12px }
+.resource-ocr small { flex-basis:100%; color:var(--amber); line-height:1.5 }
+.resource-ocr small span { display:block }
 .resource-line > svg { flex:none; color:var(--dim) }
 .resource-line > :last-child { margin-left:auto; font-size:12px }
-.resource-pass { color:var(--green-text); gap:5px; font-weight:600 }
+.resource-pass { color:var(--green-text); gap:4px; font-weight:600 }
+.resource-pass,.resource-requirement { flex:none; white-space:nowrap }
+.resources .resource-requirement { display:flex; align-items:center; padding:3px 6px; font-size:11px }
 .resource-line button,.resource-requirement { background:var(--amber-wash); color:var(--amber); padding:5px 8px; border-radius:8px; gap:5px; font-weight:600 }
 .resource-line button:hover:enabled { box-shadow:inset 0 0 0 1px currentColor }
 .resource-maps { display:grid; justify-items:end; gap:4px }
@@ -98,6 +132,7 @@
 @media(max-height:760px),(max-width:1080px) {
   .dashboard .overview-hero { --hero-inset:14px; min-height:184px; padding-left:22px; gap:13px }
   .resource-line { min-height:36px }
+  .resources { height:204px }
   .dashboard .overview-empty { min-height:74px }
   .dashboard .overview-actions { gap:8px }
   .dashboard .overview-actions .button { padding:0 13px; height:37px }

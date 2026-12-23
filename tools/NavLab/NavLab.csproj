@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <AssemblyName>Apap.NavLab</AssemblyName>
+    <RootNamespace>Apap.NavLab</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Games/AzurPromilia/AzurPromilia.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,7 +1,7 @@
 namespace Apap.Games.AzurPromilia.Vision;
 
 /// <summary>Atlas visibility and current cone evidence are separate from measured camera rotation.</summary>
-internal readonly record struct CameraBearing(double Angle, double Prior, double Live)
+public readonly record struct CameraBearing(double Angle, double Prior, double Live)
 {
     private const int Bins = 180; // two degrees per bin
     private readonly record struct Sample(int X, int Y, int Bin);

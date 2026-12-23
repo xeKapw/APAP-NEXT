@@ -20,6 +20,25 @@ test('continuous mill survives workflow exchange as a finite step before hatch',
   assert.ok(!compile(plan(row('mill')), [], '').jobs[0].millUntilEmpty)
 })
 
+test('shared farm settings and continuous mill survive the same workflow exchange', () => {
+  const farm = { ...row('farm'), route: 'ground', sharedFarm: true }
+  const mill = { ...row('mill'), millUntilEmpty: true, rounds: 1 }
+  const saved = readWorkflow(JSON.stringify(workflowFile(plan(farm, mill), '')), []).plan
+  assert.equal(saved.rows[0].sharedFarm, true)
+  assert.equal(saved.rows[1].millUntilEmpty, true)
+  assert.equal(check({ ...mill, sharedFarm: true }), false)
+})
+
+test('farm rotation preserves long attacks, slot changes and bounded waits', () => {
+  const task = { ...row('farm'), smart: false, route: 'mixed-ground',
+    axis: ['1', 'attack', 'hold', 'Shift', 'F', 'wait:0.05', 'wait:10', 'R'] }
+  assert.ok(check(task))
+  assert.deepEqual(fromJob({ plugin: 'farm', routeId: task.route, axis: task.axis }).axis, task.axis)
+  assert.ok(check({ ...task, axis: Array(48).fill('Q') }))
+  for (const axis of [[], Array(49).fill('E'), ['wait:0.04'], ['wait:10.1'], ['wait:NaN'], ['wait:1e0'], ['Ctrl'], [null]])
+    assert.equal(check({ ...task, axis }), false)
+})
+
 test('daily chests preserve segment order, map and resume while old rows run the active map', () => {
   const jobs = [['cave', 'map-b', false], ['seg-07', 'map-a', true], ['', '', true]].map(([routeId, category, resume]) =>
     ({ plugin: 'daily-chests', routeId, category, resume, rounds: 1 }))

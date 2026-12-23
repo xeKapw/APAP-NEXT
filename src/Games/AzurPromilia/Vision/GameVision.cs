@@ -2,7 +2,7 @@ using Apap.Core;
 
 namespace Apap.Games.AzurPromilia.Vision;
 
-public sealed class GameVision : IDisposable
+public sealed partial class GameVision : IDisposable
 {
     private readonly ScreenRules rules;
     private readonly ReadText readText;
@@ -32,7 +32,13 @@ public sealed class GameVision : IDisposable
         this.readText = readText;
         this.modelRoot = modelRoot;
         this.graph = graph;
-        this.ocrEngine = ocrEngine is "windows" or "hybrid" or "onnx" ? ocrEngine : "windows";
+        // The shared model has Traditional glyphs, but its accuracy on this client is unverified.
+        this.ocrEngine = ocrEngine switch
+        {
+            "onnx" when locale == "zh-TW" => "hybrid",
+            "onnx" or "hybrid" => ocrEngine,
+            _ => "windows"
+        };
     }
 
     private LineReader? Model()
@@ -46,18 +52,31 @@ public sealed class GameVision : IDisposable
         return model;
     }
 
+    internal ValueTask<IReadOnlyList<TextHit>> ReadHudText(Frame frame, PixelRect area, string locale, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (ocrEngine == "onnx" && Model() is { } reader)
+        {
+            using var image = frame.View();
+            if (reader.Read(image, area, token) is { Count: > 0 } hits) return ValueTask.FromResult(hits);
+        }
+        return readText(frame, area, locale, token);
+    }
+
     public async ValueTask<Scene> ObserveAsync(Frame frame, string? previousPage, string? targetPage,
-        CancellationToken token, TeleportRead detail = TeleportRead.None, bool probeRevive = false, bool millLocal = false)
+        CancellationToken token, TeleportRead detail = TeleportRead.None, bool probeRevive = false, bool millLocal = false,
+        bool pendingCard = false)
     {
         token.ThrowIfCancellationRequested();
         bool local = millLocal && previousPage == "ap.mill" && targetPage == "ap.mill" && !probeRevive;
         if (!local) millLabels.Clear();
         using var analysis = new ScreenAnalysis(frame, rules, readText, Model, ocrEngine, graph, local ? millLabels : null, arrows);
-        return await analysis.RecognizeAsync(previousPage, targetPage, token, detail, probeRevive).ConfigureAwait(false);
+        return await analysis.RecognizeAsync(previousPage, targetPage, token, detail, probeRevive, pendingCard).ConfigureAwait(false);
     }
 
     public (bool Locked, bool Combo)? ReadCombat(Frame frame) => CombatMarks.Read(frame, rules);
     public bool? ReadLockCrop(Frame frame) => CombatMarks.ReadLockCrop(frame, rules);
+    internal OpenCvSharp.Point? Star1080(Frame frame) => CombatMarks.Star1080(frame, rules);
 
     public void Dispose()
     {

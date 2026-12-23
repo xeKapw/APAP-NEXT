@@ -20,8 +20,22 @@ internal static class CombatMarks
         using var image = frame.View();
         using var field = image.Crop(fieldBounds);
         using var zone = image.Crop(zoneBounds);
-        return (Locked(field, star.Pattern, star.Rule.MinScore, rect),
+        return (FindStar(field, star.Pattern, star.Rule.MinScore, rect) != null,
             Combo(zone, combo.Pattern, combo.Rule.MinScore, rect));
+    }
+
+    public static Point? Star1080(Frame frame, ScreenRules rules)
+    {
+        var rect = frame.Content;
+        if (rect.Width < 640 || rect.Height < 360 || !rules.Templates.TryGetValue("lockStar", out var star) ||
+            star.Pattern.Channels() != 4) return null;
+        var bounds = rules.Areas[star.Rule.Area].Bounds(rect);
+        if (bounds.Width < star.Pattern.Width || bounds.Height < star.Pattern.Height) return null;
+        using var image = frame.View();
+        using var field = image.Crop(bounds);
+        if (FindStar(field, star.Pattern, star.Rule.MinScore, rect) is not { } p) return null;
+        return new((int)Math.Round((bounds.X - rect.X + p.X) * 1920d / rect.Width),
+            (int)Math.Round((bounds.Y - rect.Y + p.Y) * 1080d / rect.Height));
     }
 
     public static bool? ReadLockCrop(Frame frame, ScreenRules rules)
@@ -29,10 +43,10 @@ internal static class CombatMarks
         if (!rules.Templates.TryGetValue("lockStar", out var star) || star.Pattern.Channels() != 4) return null;
         using var image = frame.View();
         using var field = image.Crop(frame.Content);
-        return Locked(field, star.Pattern, star.Rule.MinScore, null);
+        return FindStar(field, star.Pattern, star.Rule.MinScore, null) != null;
     }
 
-    private static bool Locked(Mat field, Mat pattern, double threshold, PixelRect? content)
+    private static Point? FindStar(Mat field, Mat pattern, double threshold, PixelRect? content)
     {
         using var white = new Mat();
         Cv2.InRange(field, new Scalar(240, 240, 245, 0), Scalar.All(255), white);
@@ -46,8 +60,10 @@ internal static class CombatMarks
             int w = stats.At<int>(i, 2), h = stats.At<int>(i, 3), size = stats.At<int>(i, 4);
             if (w is < 8 or > 180 || h is < 8 or > 180 || size is < 36 or > 2400 ||
                 (double)w / h is < .65 or > 1.55 || (double)size / (w * h) < .04) continue;
-            // The compressed tips of a small star can leave a dense 8-12 px core.
-            if (size > w * h * (Math.Max(w, h) <= 14 ? .85 : .48)) continue;
+            // Compression can hide the tips of a small star. A dense core
+            // needs a local halo, not just red scenery elsewhere in the crop.
+            bool dense = size > w * h * .48;
+            if (dense && (Math.Max(w, h) > 14 || size > w * h * .85)) continue;
             double x = centers.At<double>(i, 0), y = centers.At<double>(i, 1);
             if (content is { } screen && Hud(x / screen.Width, y / screen.Height)) continue;
             int radius = Math.Max(10, (int)Math.Round(Math.Max(w, h) * .68));
@@ -57,12 +73,12 @@ internal static class CombatMarks
             using var crop = new Mat(field, box);
             Cv2.Resize(crop, patch, pattern.Size(), interpolation: InterpolationFlags.Area);
             double score = StarScore(patch, pattern);
-            if (score < threshold || !HasGlow(field, (int)x, (int)y, score)) continue;
+            if (score < threshold || dense && !LocalHalo(crop, radius) || !HasGlow(field, (int)x, (int)y, score)) continue;
             if (h <= 26 && EmptyBar(field, stats.At<int>(i, 0) + w + 1, stats.At<int>(i, 1), Math.Min(h, 14)))
                 continue;
-            return true;
+            return new((int)Math.Round(x), (int)Math.Round(y));
         }
-        return false;
+        return null;
     }
 
     private static bool Hud(double x, double y) =>
@@ -92,6 +108,24 @@ internal static class CombatMarks
         }
         double norm = Math.Sqrt((n * aa - a * a) * (n * bb - b * b));
         return norm > 0 ? (n * ab - a * b) / norm : 0;
+    }
+
+    // Video chroma subsampling darkens this red on blue backgrounds.
+    internal static bool HaloPixel(int b, int g, int r) => r >= 100 && g < 175 && r - g >= 38 && r - b >= 14;
+
+    private static bool LocalHalo(Mat crop, int radius)
+    {
+        int red = 0, samples = 0;
+        for (int y = -radius; y <= radius; y++)
+        for (int x = -radius; x <= radius; x++)
+        {
+            int d2 = x * x + y * y;
+            if (4 * d2 < radius * radius || d2 > radius * radius) continue;
+            var p = crop.At<Vec4b>(radius + y, radius + x);
+            if (HaloPixel(p.Item0, p.Item1, p.Item2)) red++;
+            samples++;
+        }
+        return 4 * red >= samples;
     }
 
     private static bool HasGlow(Mat field, int cx, int cy, double score)

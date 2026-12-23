@@ -29,10 +29,39 @@ public sealed record Altimetry(
 public enum SpatialFields { None = 0, Motion = 1, Terrain = 2, Altitude = 4, Panel = 8, StaticZ = 16 }
 
 /// <summary>One writer per map and capture stream. Read never publishes trail points or starts OCR.</summary>
-public sealed class SpatialTrack(Lazy<TerrainGrid?>? terrain)
+public sealed class SpatialTrack(Lazy<TerrainGrid?>? terrain, AtlasInfo? atlas = null, NavMeshPack? mesh = null)
 {
+    // The editor and relative targets use the same upper surface. Landing needs a specific layer.
+    public double? TargetZ(Waypoint point) =>
+        point.Vertical?.Absolute(point.Vertical.AboveGround.HasValue ? Surface(point.Position) : null);
+
+    internal double? Surface(WorldPoint point) => terrain?.Value?.Elevation(point);
     internal double? Peak(WorldPoint a, WorldPoint b) => terrain?.Value?.Peak(a, b);
-    public double? Elevation(WorldPoint point) => terrain?.Value?.Elevation(point);
+    public double DistanceMeters(WorldPoint a, WorldPoint b) => atlas?.DistanceMeters(a, b) ?? a.DistanceTo(b);
+
+    public double[] WalkHeights(WorldPoint point) =>
+        atlas != null && mesh != null ? mesh.WalkHeights(atlas, point) : [];
+
+    internal static double? ResolveFloor(double[] levels, double? reference, double? fallback)
+    {
+        if (levels.Length == 0) return fallback;
+        if (levels.Length == 1) return levels[0];
+        if (reference is not double z) return null;
+        double? match = null;
+        foreach (var level in levels)
+        {
+            if (Math.Abs(level - z) > 2) continue;
+            if (match.HasValue) return null;
+            match = level;
+        }
+        return match;
+    }
+
+    public double? Elevation(WorldPoint point) => ResolveFloor(WalkHeights(point), null, terrain?.Value?.Elevation(point));
+
+    internal double? LaunchGround(WorldPoint point, double? landing) =>
+        ResolveFloor(WalkHeights(point), landing, landing ?? terrain?.Value?.Elevation(point))
+        ?? landing ?? terrain?.Value?.Fallback(point);
 
     private MotionTrack? _motion;
     private long _sequence = -1, _capture;
@@ -109,7 +138,7 @@ public sealed class SpatialTrack(Lazy<TerrainGrid?>? terrain)
         var needed = fields & ~_computed;
         if ((needed & SpatialFields.Motion) != 0)
         {
-            var m = (_motion ??= new()).Observe(_last.Position, _last.CapturedMs);
+            var m = (_motion ??= new(atlas?.UnitsPerMeter ?? 1)).Observe(_last.Position, _last.CapturedMs);
             _last = _last with { HorizontalSpeed = m.HorizontalSpeed, CourseDeg = m.Course, IsMoving = m.IsMoving };
         }
         if ((needed & SpatialFields.Terrain) != 0)

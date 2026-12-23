@@ -23,7 +23,7 @@ import { visibleFeature } from '../visibility'
 import type { Editor } from './useEditor'
 import type { Preview } from './usePlan'
 import { DiscoveryFilters, PatrolDrawing } from './PatrolDrawing'
-import { FarmShinyDrawing } from './FarmShinyDrawing'
+import { FarmShinyDrawing, FIT_FARM_SHINY } from './FarmShinyDrawing'
 import { ExploreControls, ExploreStatus } from './ExploreControls'
 import './canvas.css'
 
@@ -58,8 +58,8 @@ function LayerMenu({ shiny, layers, set, editing, catalog, choose }: {
     {!editing && !shiny && <KiboLayers data={catalog} locate={choose}/>}
     <h3>{t('map.layers')}</h3>
     {(Object.keys(layers) as (keyof LayerState)[]).filter(key =>
-      shiny ? ['image', 'path', 'points', 'farmShiny'].includes(key) :
-      key !== 'farmShiny' && (!editing || !['history', 'features', 'points', 'otherRoutes', 'special', 'egg', 'manual', 'coverage', 'measured'].includes(key))).map(key =>
+      shiny ? ['image', 'path', 'points', 'farmShiny', 'measured', 'coverage', 'prediction', 'rejoin', 'target'].includes(key) :
+      key !== 'farmShiny' && (!editing || !['history', 'features', 'points', 'otherRoutes', 'special', 'egg', 'suspect', 'farmShiny', 'manual', 'coverage', 'measured'].includes(key))).map(key =>
         <label key={key} className="check" title={key === 'coverage' ? t('layer.coverageHint') : undefined}>
           <input type="checkbox" checked={layers[key]} onChange={e => set({ ...layers, [key]: e.target.checked })} />
           <span className="fill">{t('layer.' + key)}{key === 'coverage' && <small className="coverage-legend">{t('map.rangeLegend')}</small>}</span>
@@ -76,6 +76,7 @@ function MeasuredMark({ mark }: { mark: (point: Point) => void }) {
 }
 
 type CanvasProps = {
+  station?: Point
   reviewing: boolean
   reviewMap: (id: string) => void
   hovered: string
@@ -88,7 +89,7 @@ type CanvasProps = {
   panelOpen?: boolean
   onTogglePanel?: () => void
 }
-export function MapCanvas({ records, atlas, visible, reviewing, reviewMap, hovered, ed, route, preview, panelOpen = true, onTogglePanel }: CanvasProps) {
+export function MapCanvas({ station, records, atlas, visible, reviewing, reviewMap, hovered, ed, route, preview, panelOpen = true, onTogglePanel }: CanvasProps) {
   const { showMapDialog, edit, configure, highlight, selectMap, home, inspect, today, page } = useWorkspace()
   const liveMap = useRunningMap()
   const atHome = home?.atlas.id === atlas?.id
@@ -98,7 +99,7 @@ export function MapCanvas({ records, atlas, visible, reviewing, reviewMap, hover
   const [menu, setMenu] = useState<'atlas' | 'layers' | 'cursor' | 'explore'>()
   const shiny = page === 'farm_shiny'
   const sharedLayers = useState(defaults)
-  const shinyLayers = useState({ ...defaults, coverage: false, measured: false, prediction: false, rejoin: false, target: false })
+  const shinyLayers = useState(defaults)
   const [layers, setLayers] = shiny ? shinyLayers : sharedLayers
   const [marking, mark] = useState(false)
   const [position, setPosition] = useState<Point>()
@@ -112,7 +113,8 @@ export function MapCanvas({ records, atlas, visible, reviewing, reviewMap, hover
   const plugin = useRunningPlugin()
   const runId = useRunId()
   const editing = !!ed
-  const autoFocus = !editing && !reviewing && visible && liveVisible && (plugin === 'patrol' || plugin === 'farm')
+  const autoFocus = !editing && !reviewing && visible && liveVisible &&
+    (shiny ? plugin === 'farm_shiny' : plugin === 'patrol' || plugin === 'farm')
   const catalog = useKibo(!shiny && active && !editing && !reviewing ? atlas?.id : undefined)
   const { card, close, events } = usePointCard(map, discovery => inspect({ discovery }), () => {
     setMenu(undefined)
@@ -125,6 +127,7 @@ export function MapCanvas({ records, atlas, visible, reviewing, reviewMap, hover
     setFollow(false)
     map.setView(latLng(point), Math.max(map.getZoom(), 2), { animate: false })
   }
+  useEffect(() => { if (station) locate(station) }, [station])
   function view(item: KiboSite) {
     mark(false)
     locate(item)
@@ -155,7 +158,13 @@ export function MapCanvas({ records, atlas, visible, reviewing, reviewMap, hover
   }, [editing, visible, reviewing, page])
   useEffect(() => {
     if (autoFocus) setFollow(true)
-  }, [autoFocus, runId, setFollow])
+  }, [autoFocus, runId, page, setFollow])
+  useEffect(() => {
+    if (!shiny) return
+    const stop = () => setFollow(false)
+    window.addEventListener(FIT_FARM_SHINY, stop)
+    return () => window.removeEventListener(FIT_FARM_SHINY, stop)
+  }, [shiny, setFollow])
   useEffect(() => { if (marking || menu || !active) close() }, [marking, menu, active])
   const reviewCoverage = reviewing && layers.coverage
   const viewport = useRef<{ map: typeof map; mode: string; focus: typeof focus; manual: boolean } | undefined>(undefined)
@@ -264,8 +273,8 @@ export function MapCanvas({ records, atlas, visible, reviewing, reviewMap, hover
         {!ed && !marking && card && !menu && (!site || catalog.visible.includes(site)) &&
           (!discovery || layers[markerType(discovery)]) &&
           <PointCard key={card.item.id} map={map} card={card} items={today.marks.filter(m => !m.unlocated && !!m.farm === (page === 'farm'))} close={close} locate={locate}/>}
-        {!ed && liveVisible && <RouteTrack map={map} layers={layers} mapId={atlas.id} plugin={page === 'farm' ? 'farm' : 'patrol'}/>}
         </>}
+        {!ed && liveVisible && <RouteTrack map={map} layers={layers} mapId={atlas.id} plugin={shiny ? 'farm_shiny' : page === 'farm' ? 'farm' : 'patrol'}/>}
         {taskActive && liveVisible && (!shiny || plugin === 'farm_shiny') && <LiveDrawing map={map} layers={layers} follow={follow} adaptive={autoFocus} />}
       </>}
       <div className="atlas-toolbar">

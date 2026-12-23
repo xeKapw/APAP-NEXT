@@ -41,7 +41,8 @@ public sealed partial class RunJournal
         using var db = Open();
         using var cmd = Query(db, """
             INSERT INTO discovery_review(id,state)
-            SELECT id,$2 FROM discoveries WHERE id=$0 AND map=$1 AND kind IN ('discovery.special','discovery.egg')
+            SELECT id,$2 FROM discoveries WHERE id=$0 AND map=$1
+              AND kind IN ('discovery.special','discovery.egg','discovery.suspectSpecial','discovery.suspectEgg')
             ON CONFLICT(id) DO UPDATE SET state=excluded.state
             """, id, map, state);
         if (cmd.ExecuteNonQuery() != 1) return false;

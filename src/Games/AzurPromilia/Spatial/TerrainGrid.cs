@@ -8,6 +8,21 @@ public sealed class TerrainGrid
     private readonly double _width, _height;
     private readonly int _cols, _rows;
     private readonly byte[] _decimeters;
+    private Func<WorldPoint, double?>? _surface;
+    private double _step = 5;
+
+    internal TerrainGrid WithSurface(AtlasInfo atlas, NavMeshPack? mesh)
+    {
+        if (mesh?.Layers is not { } grid || !grid.Matches(atlas) || mesh.MapId != atlas.Id) return this;
+        _step = atlas.MetersPerPixel * mesh.Scale;
+        _surface = point =>
+        {
+            var p = mesh.WorldToScene(atlas, point);
+            short dm = LayerGrid.Surface(grid.At(Cell.Nearest(p)));
+            return dm == short.MinValue ? null : dm / 10d;
+        };
+        return this;
+    }
 
     private TerrainGrid(double width, double height, int cols, int rows, byte[] decimeters) =>
         (_width, _height, _cols, _rows, _decimeters) = (width, height, cols, rows, decimeters);
@@ -34,7 +49,7 @@ public sealed class TerrainGrid
     {
         double distance = a.DistanceTo(b);
         if (!double.IsFinite(distance) || distance > 4096) return null;
-        int steps = Math.Max(1, (int)Math.Ceiling(distance / 5));
+        int steps = Math.Max(1, (int)Math.Ceiling(distance / _step));
         double peak = double.NegativeInfinity;
         for (int i = 0; i <= steps; i++)
         {
@@ -46,6 +61,12 @@ public sealed class TerrainGrid
     }
 
     public double? Elevation(WorldPoint position)
+    {
+        if (!(position.X >= 0 && position.X <= _width && position.Y >= 0 && position.Y <= _height)) return null;
+        return _surface?.Invoke(position) ?? Fallback(position);
+    }
+
+    internal double? Fallback(WorldPoint position)
     {
         var (x, y) = position;
         if (!(x >= 0 && x <= _width && y >= 0 && y <= _height)) return null;

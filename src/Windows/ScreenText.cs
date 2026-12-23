@@ -3,7 +3,6 @@ using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Apap.Core;
-using global::Windows.Globalization;
 using global::Windows.Graphics.Imaging;
 using global::Windows.Media.Ocr;
 
@@ -24,8 +23,7 @@ public sealed partial class GameDevice
         {
             if (!Engines.TryGetValue(locale, out var engine))
             {
-                if (!Language.IsWellFormed(locale)) return [];
-                engine = OcrEngine.TryCreateFromLanguage(new Language(locale));
+                engine = OcrResources.CreateEngine(locale);
                 if (engine is null) return [];
                 Engines[locale] = engine;
             }

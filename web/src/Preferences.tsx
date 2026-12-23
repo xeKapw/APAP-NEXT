@@ -3,10 +3,12 @@ import { AppWindow, Check, FolderOpen, Keyboard, Languages, Map, Monitor, Refres
 import { receive, request, useActive, useSnapshot } from './bridge'
 import { ThirdParty } from './Diagnostics'
 import { UpdatePanel } from './UpdatePanel'
-import type { Channel, DeviceOptions, Settings, WindowItem } from './model'
+import type { Channel, CombatDisplay, DeviceOptions, Settings, WindowItem } from './model'
 import { t } from './text'
 import { Blank, Caption, Dialog, Fact, Field, IconButton, notify, Numeric, report, Segments, Switch, useAction, validNumber } from './ui'
 import { useWorkspace } from './workspace'
+import { OcrLine } from './Readiness'
+import { SessionRestore } from './Session'
 import './preferences.css'
 
 const tabs = [
@@ -16,6 +18,30 @@ const tabs = [
   { key: 'general', title: t('settings.general'), icon: Settings2 },
 ] as const
 type SectionProps = { settings: Settings; update: (fields: Partial<Settings>) => void }
+
+function CombatDiagnostics() {
+  const saved = useSnapshot()?.overlayOptions
+  const { busy, run } = useAction()
+  const options = saved?.combat ?? { enabled: false, regions: true, names: false, unpaired: false }
+  const set = (patch: Partial<CombatDisplay>) => void run(async () => {
+    receive(await request('combatOverlay', { ...options, ...patch }))
+  })
+  return <section className="panel panel-section stack">
+    <Switch label={t('boxes.title')} help={t('boxes.help')} disabled={busy || !saved}
+      checked={options.enabled} onChange={enabled => set({ enabled })} />
+    {options.enabled && <>
+      <div className="two">
+        <Switch label={t('boxes.regions')} help={t('boxes.regionHelp')} checked={options.regions}
+          disabled={busy} onChange={regions => set({ regions })} />
+        <Switch label={t('boxes.names')} help={t('boxes.nameHelp')} checked={options.names}
+          disabled={busy} onChange={names => set({ names })} />
+      </div>
+      <Switch label={t('boxes.unpaired')} help={t('boxes.unpairedHelp')} checked={options.unpaired}
+        disabled={busy} onChange={unpaired => set({ unpaired })} />
+      <small>{t('boxes.legend')}</small>
+    </>}
+  </section>
+}
 
 function Device({ settings, update }: SectionProps) {
   const [windows, setWindows] = useState<WindowItem[]>([])
@@ -62,6 +88,7 @@ function Device({ settings, update }: SectionProps) {
       <Switch label={t('settings.showPreview')} help={t('settings.previewHelp')} checked={settings.showPreview}
         onChange={showPreview => update({ showPreview })} />
     </section>
+    <CombatDiagnostics />
     <section className="panel panel-section stack">
       <Caption>{t('settings.cpuTitle')}</Caption>
       <Switch label={t('settings.cpuExclude')} help={t('settings.cpuExcludeHelp')} checked={settings.excludeFirstCore}
@@ -184,6 +211,7 @@ export function KeyCapture({ value, onChange, hotkey = false, combination = fals
   </button>
 }
 function Keys({ settings, update }: SectionProps) {
+  const { home } = useWorkspace()
   const { device, bindings } = settings
   return <>
     <section className="panel panel-section stack">
@@ -200,7 +228,7 @@ function Keys({ settings, update }: SectionProps) {
             </select>
           </Field>)}
         <Field label={t('settings.stop')}>
-          <KeyCapture value={device.stopKey} hotkey onChange={stopKey => update({ device: { ...device, stopKey } })} />
+          {home?.sessionChild ? <span>{t('session.key')}</span> : <KeyCapture value={device.stopKey} hotkey onChange={stopKey => update({ device: { ...device, stopKey } })} />}
         </Field>
       </div>
     </section>
@@ -225,7 +253,6 @@ const limits = {
   switchSeconds: { min: 1.8, max: 12, step: 0.1 },
 }
 const scales = Object.keys(limits) as (keyof typeof limits)[]
-const riseLimits = { min: 0, max: 100 }
 
 function partyIssue(settings: Settings) {
   if (!settings.switchParty) return ''
@@ -240,22 +267,6 @@ function PatrolOptions({ settings, update }: SectionProps) {
   const issue = partyIssue(settings)
   return <section className="panel panel-section stack">
     <Caption>{t('settings.patrol')}</Caption>
-    <small>{t('settings.spatialFlightHelp')}</small>
-    <Segments label={t('settings.flightMode')}
-      items={[{ key: 'fast', title: t('settings.fastFlight') }, { key: 'precise', title: t('settings.preciseFlight') }]}
-      value={settings.preciseFlight ? 'precise' : 'fast'} onChange={mode => update({ preciseFlight: mode === 'precise' })} />
-    <div className="two">
-      <Field label={t('settings.takeoffRise')} help={t('settings.takeoffRiseHelp')}>
-        <input type="number" step="any" {...riseLimits} value={settings.takeoffRise ?? ''}
-          aria-invalid={settings.takeoffRise != null && !validNumber(settings.takeoffRise, riseLimits)}
-          onChange={({ target }) => update({ takeoffRise: target.value === '' ? null : target.valueAsNumber })} />
-      </Field>
-      <Field label={t('settings.airTeleportRise')} help={t('settings.airTeleportRiseHelp')}>
-        <input type="number" step="any" {...riseLimits} value={settings.airTeleportRise ?? ''}
-          aria-invalid={settings.airTeleportRise != null && !validNumber(settings.airTeleportRise, riseLimits)}
-          onChange={({ target }) => update({ airTeleportRise: target.value === '' ? null : target.valueAsNumber })} />
-      </Field>
-    </div>
     <div className="two">
       <Field label={t('settings.routeRetries')} help={t('settings.retriesHelp')}>
         <Numeric value={settings.routeRetries} {...limits.routeRetries} onChange={routeRetries => update({ routeRetries })} />
@@ -264,6 +275,17 @@ function PatrolOptions({ settings, update }: SectionProps) {
         <Numeric value={settings.reviewMeters} {...limits.reviewMeters} onChange={reviewMeters => update({ reviewMeters })} />
       </Field>
     </div>
+    <Field label={t('settings.patrolRetention')} help={t(settings.gameLocale === 'ja-JP' ? 'jp.retention' : 'settings.patrolRetentionHelp')}>
+      <select disabled={settings.gameLocale === 'ja-JP'} value={settings.patrolRetentionDays} onChange={e => update({ patrolRetentionDays: Number(e.target.value) })}>
+        {[1, 3, 7, 15].map(days => <option key={days} value={days}>{t('settings.retentionDays', { days })}</option>)}
+        <option value={0}>{t('settings.retentionNever')}</option>
+      </select>
+    </Field>
+    <small>{t('settings.timedHelp')}</small>
+    <Switch label={t('settings.calibrateFlight')} help={t('settings.calibrateHelp')} checked={settings.calibrateFlight}
+      onChange={calibrateFlight => update({ calibrateFlight })} />
+    <Switch label={t('settings.rejoinFlight')} help={t('settings.rejoinHelp')} checked={settings.rejoinFlight}
+      onChange={rejoinFlight => update({ rejoinFlight })} />
     <Switch label={t('settings.switchParty')} help={t('settings.switchHelp')} checked={settings.switchParty}
       onChange={switchParty => update({ switchParty })} />
     <div className="two">
@@ -345,25 +367,30 @@ function General({ settings, update }: SectionProps) {
   const { run, busy } = useAction()
   return <>
     <UpdatePanel />
+    <SessionRestore />
     <section className="panel panel-section stack">
       <Caption><span className="h-stack"><Languages size={17} />{t('settings.language')}</span></Caption>
       <div className="two">
         <Field label={t('settings.ui')}><select disabled value={settings.uiLocale}>
           <option value="zh-CN">{t('settings.zhCN')}</option>
         </select></Field>
-        <Field label={t('settings.game')} help={t('settings.gameHelp')}>
-          <select value={settings.gameLocale} onChange={e => update({ gameLocale: e.target.value })}>
+        <Field label={t('settings.game')} help={t(settings.gameLocale === 'ja-JP' ? 'jp.help' : settings.gameLocale === 'zh-TW' ? 'settings.twHelp' : 'settings.gameHelp')}>
+          <select disabled={settings.gameLocale === 'ja-JP'} value={settings.gameLocale} onChange={e => update({ gameLocale: e.target.value,
+            ocrEngine: e.target.value === 'zh-TW' && settings.ocrEngine === 'onnx' ? 'hybrid' : settings.ocrEngine })}>
             <option value="zh-CN">{t('settings.zhCN')}</option>
+            <option value="zh-TW">{t('settings.zhTW')}</option>
+            {settings.gameLocale === 'ja-JP' && <option value="ja-JP">{t('jp.language')}</option>}
           </select>
         </Field>
       </div>
       <Field label={t('settings.ocrEngine')} help={t('settings.ocrEngineHelp')}>
-        <select value={settings.ocrEngine} onChange={e => update({ ocrEngine: e.target.value as Settings['ocrEngine'] })}>
+        <select disabled={settings.gameLocale === 'ja-JP'} value={settings.ocrEngine} onChange={e => update({ ocrEngine: e.target.value as Settings['ocrEngine'] })}>
           <option value="windows">{t('settings.ocrWindows')}</option>
           <option value="hybrid">{t('settings.ocrHybrid')}</option>
-          <option value="onnx">{t('settings.ocrOnnx')}</option>
+          {settings.gameLocale !== 'zh-TW' && <option value="onnx">{t('settings.ocrOnnx')}</option>}
         </select>
       </Field>
+      {settings.gameLocale === home?.settings.gameLocale && settings.ocrEngine === home.settings.ocrEngine && <OcrLine />}
     </section>
     <section className="panel panel-section stack">
       <Caption side={<button className="link" disabled={busy} onClick={() => run(() => request('openData'))}>
@@ -392,8 +419,7 @@ export default function Preferences() {
       notify(t('common.saved'))
     })
   }
-  const invalid = draft && (!!partyIssue(draft) || scales.some(key => !validNumber(draft[key], limits[key]))
-    || [draft.takeoffRise, draft.airTeleportRise].some(v => v != null && !validNumber(v, riseLimits)))
+  const invalid = draft && (!!partyIssue(draft) || scales.some(key => !validNumber(draft[key], limits[key])))
   const Section = { device: Device, keys: Keys, map: Calibration, general: General }[tab]
   return <div className="page preferences">
     <div className="toolbar">
@@ -401,7 +427,7 @@ export default function Preferences() {
     </div>
     {home && draft ? <>
       <div className="page-scroll fill stack" key={tab}>
-        {active && <div className="warning">{t('settings.running')}</div>}
+        {active && <div className="warning">{t(tab === 'device' ? 'boxes.running' : 'settings.running')}</div>}
         <Section settings={draft} update={changed => setSettingsEdits(current => ({ ...current, ...changed }))} />
       </div>
       <div className="actions">

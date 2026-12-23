@@ -1,7 +1,50 @@
 @import '../plugins.css';
-.farm-panel {background:var(--panel)}
-.farm-panel summary {cursor:pointer; padding:10px 0; color:var(--green-text)}
 .base-list {display:grid;gap:8px;background:var(--wash);border-radius:14px;padding:14px}
 .base-list .camp-stats {display:block;margin-top:4px;line-height:1.5;color:var(--green-text)}
 .leaflet-container .wp.station {background:#b74c12;color:white;border:2px solid white;box-shadow:0 0 0 3px #ffb15798;border-radius:8px}
-.farm-panel .button.primary {height:43px}
+
+.farm-panel .route-list { flex: 1; }
+.farm-panel .route-check input { width: 16px; height: 16px; accent-color: var(--accent); }
+.farm-panel .farm-held { font-size: 11px; flex: none; color: var(--green-text); }
+.farm-panel .job-buttons .button { min-width: 0; font-size: 12px; gap: 5px; padding-inline: 9px; }
+.farm-panel .patrol-selection b { color: var(--green-text); font-variant-numeric: tabular-nums; }
+.farm-preview { display: grid; gap: 3px; font-size: 12px; grid-template-columns: minmax(0,1fr); }
+.farm-preview .link { justify-self: start; font-size: inherit; }
+.farm-summary { font-size: 12px; color: var(--sub); }
+.farm-panel .shade { position: fixed; }
+.farm-panel .dialog { display: flex; flex-direction: column; width: min(560px,100%); max-height: min(88vh,780px); }
+.farm-panel .dialog-body { min-height: 0; overflow: auto; }
+.farm-panel .dialog summary { cursor: pointer; color: var(--green-text); }
+.farm-settings { display: grid; gap: 14px; padding: 0; margin: 0; border: 0; min-width: 0; grid-template-columns: minmax(0,1fr); }
+.farm-settings small, .shiny-records small { display: block; color: var(--sub); font-size: 12px; line-height: 1.6; }
+.farm-settings h3 { font-size: 13px; color: var(--green-text); }
+.farm-settings h3:not(:first-child) { padding-top: 12px; border-top: 1px solid var(--stroke); }
+.farm-settings .field, .farm-setting { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 3px 12px; }
+.farm-settings .field input { width: 96px; }
+.farm-settings .plugin-options { display: grid; grid-template-columns: minmax(0, 1fr); }
+.farm-settings .plugin-options label { width: 100%; justify-content: space-between; align-items: center; }
+.farm-settings .plugin-options input[type=number] { flex: 0 0 96px; width: 96px; }
+.farm-settings .plugin-options details > label { margin-top: 8px; }
+.farm-settings .plugin-options label:has(input[type=checkbox]) { justify-content: start; }
+.farm-settings .field small { grid-column: 1/-1; }
+.farm-setting .segments { flex: none; }
+.farm-setting .segments button { min-width: 32px; font-size: 12px; padding-inline: 8px; }
+.farm-settings .segments button[aria-pressed=true] { background: var(--panel); color: var(--green-text); }
+.farm-settings .farm-strip { gap: 9px; }
+.farm-settings .route-battle { padding: 12px; }
+.farm-settings .normal-battle > .farm-options { padding-top: 0; gap: 13px; }
+.farm-settings .route-battle .segments { width: 100%; }
+.farm-settings .route-battle .segments button { background: transparent; border: 0; }
+.farm-settings .route-battle .segments button[aria-pressed=true] { background: var(--panel); }
+.farm-settings .route-battle .farm-strip label { gap: 6px; }
+.farm-panel .dialog .log-list li { padding: 6px 0; }
+@media (max-width: 1000px) {
+  .farm-panel .job-buttons .button { padding-inline: 6px; }
+}
+
+.farm-settings .axis-scope { background: var(--wash); border: 1px solid var(--stroke); border-radius: 12px; padding: 10px 12px; }
+.farm-settings .axis-scope .switch-field { color: var(--green-text); font-weight: 600; }
+.farm-settings .axis-scope small { font-weight: 400; }
+.farm-settings .axis-section { display: grid; gap: 8px; border-top: 1px solid var(--stroke); padding-top: 12px; }
+.farm-settings .axis-common { gap: 12px; padding: 12px; border: 1px solid var(--stroke); border-radius: 10px; background: var(--wash); }
+.farm-settings .axis-common h3:not(:first-child) { font-weight: 500; color: var(--ink); }

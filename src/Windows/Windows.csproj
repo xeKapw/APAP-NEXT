@@ -5,6 +5,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../tools/ChildHost.sha256" LogicalName="ChildHost.sha256" />
     <ProjectReference Include="../Core/Core.csproj" />
     <PackageReference Include="Vortice.Direct3D11" Version="3.9.0" />
   </ItemGroup>

@@ -1,6 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { heightAt, projectRelief, reliefKey, routeRelief } from '../src/map/relief.ts'
+import { heightAt, localRelief, projectRelief, reliefKey, routeRelief } from '../src/map/relief.ts'
+import { gzipSync } from 'node:zlib'
+
+test('local metre cells preserve a bridge edge and fall back only in holes', async () => {
+  const atlas = {id:'felis',version:'1',width:2,height:2,metersPerPixel:.84}
+  const gzip = gzipSync(new Int16Array([1051,1389,-32768,0,0,0,0,0,0])).toString('base64')
+  const data = {mapId:'felis',width:2,height:2,teleports:[],cols:2,rows:2,
+    decimeters:Buffer.from(new Int16Array([1361,1361,1361,1361]).buffer).toString('base64'),
+    surface:{cols:3,rows:3,left:9,top:11,scale:1,ox:10,oz:10,mpp:.84,gzip}}
+  const field = await localRelief(atlas,data)
+  assert.deepEqual([0,.84,1.68].map(x=>field.elevation({x,y:0})),[105.1,138.9,136.1])
+  assert.equal(field.elevation({x:0,y:.84}),0)
+  assert.equal((await localRelief(atlas,{...data,surface:undefined})).elevation({x:0,y:0}),136.1)
+})
 
 test('terrain interpolation uses the displayed north-up atlas, with measured height taking precedence', () => {
   const atlas = { id: 'felis', version: '1', width: 8192, height: 8192, metersPerPixel: 0.25 }

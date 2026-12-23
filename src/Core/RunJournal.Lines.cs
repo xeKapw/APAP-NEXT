@@ -4,8 +4,8 @@ namespace Apap.Core;
 
 /// <summary>
 /// Something that happened on one line of a task. A "found" event keeps the line from running again
-/// until its window expires, it is resolved or forgotten. A "cleared" event only
-/// records when a spot on the line was dealt with.
+/// until its window expires, it is resolved or forgotten. A "cleared" event
+/// records a clear. A "cooldown" estimate is informational and cannot hold a line.
 /// </summary>
 public sealed record LineEvent(long Id, DateTimeOffset Time, string Scope, string Line, string Kind, string Note,
     WorldPoint? Position, string Image, string State);
@@ -15,12 +15,18 @@ public sealed partial class RunJournal
     public const string Found = "found", Cleared = "cleared", Caught = "caught", FalseAlarm = "false";
     public Func<string, long>? HoldSinceMs { get; init; }
 
-    public void NoteCleared(string scope, string line, WorldPoint position)
+    public void NoteCleared(string scope, string line, WorldPoint position) =>
+        NoteSpot(scope, line, position, Cleared, "");
+
+    public void NoteCooldown(string scope, string line, WorldPoint position, string note) =>
+        NoteSpot(scope, line, position, "cooldown", note);
+
+    private void NoteSpot(string scope, string line, WorldPoint position, string kind, string note)
     {
         long stamp = DateTimeOffset.Now.ToUnixTimeMilliseconds();
         Enqueue(db => Execute(db, """
-            INSERT INTO line_events(time,scope,line,kind,note,x,y,image,state) VALUES($0,$1,$2,$3,'',$4,$5,'','')
-            """, stamp, scope, line, Cleared, position.X, position.Y));
+            INSERT INTO line_events(time,scope,line,kind,note,x,y,image,state) VALUES($0,$1,$2,$3,$4,$5,$6,'','')
+            """, stamp, scope, line, kind, note, position.X, position.Y));
     }
 
     // Finds bypass the lossy telemetry queue. Keep the in-memory hold if storage fails.

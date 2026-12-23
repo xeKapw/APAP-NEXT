@@ -118,9 +118,9 @@ export default function OverlayTool() {
         {steps.map(n => <option key={n} value={n}>{n}{unit}</option>)}
       </select>
     </label>
-  return <section className="panel tool-card hud-card" aria-label={t('task.overlay')}>
+  return <section className="panel tool-card hud-card" aria-label={t('hud.title')}>
     <header className="h-stack"><span className="tool-icon"><Radar size={21}/></span>
-      <div className="fill"><h2>{t('task.overlay')}</h2>
+      <div className="fill"><h2>{t('hud.title')}</h2>
         <p role="status">{t(options.enabled && snapshot.overlayStatus || 'wf.hint.overlay')}</p></div>
       {toggle('enabled')}
     </header>

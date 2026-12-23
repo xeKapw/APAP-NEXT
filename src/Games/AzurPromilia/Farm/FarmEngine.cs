@@ -4,10 +4,10 @@ using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Games.AzurPromilia.Farm;
 
-public enum FarmStep { Running, Done, Shiny, Review, Failed }
+public enum FarmStep { Running, Done, Shiny, Review, Failed, ReturnToStation, ReenterStation, RestartLine }
 
 /// <summary>What the engine does once a mount, a landing, a fight or a recovery has finished.</summary>
-internal enum Next { Line, FightOnTheWay, FightHere, RecoveryClimb }
+internal enum Next { Line, FightHere, RecoveryClimb }
 
 /// <summary>
 /// Runs one farm line. It starts at the first point, mounts, flies the remaining points and clears
@@ -16,7 +16,7 @@ internal enum Next { Line, FightOnTheWay, FightHere, RecoveryClimb }
 /// </summary>
 public sealed partial class FarmEngine : IDisposable
 {
-    private enum Mode { Origin, Travel, Mount, Land, Recover, Fight }
+    private enum Mode { Origin, Travel, Mount, Land, Recover, Fight, Exit }
     private enum MountPhase { Check, Verify, Settled, AfterEscape, Confirm, LongHold, LongProbe }
 
     private readonly GameSession _game;
@@ -40,7 +40,6 @@ public sealed partial class FarmEngine : IDisposable
     private readonly AngleSmoother _smoother = new();
     private readonly StuckDetector _stuck = new();
     private readonly Route _route;
-    private readonly HashSet<int> _cleared = [];
 
     private bool _hasVelocity;
 
@@ -68,7 +67,7 @@ public sealed partial class FarmEngine : IDisposable
     private long _seen = -1;
     private bool _located, _flying, _combo, _plateSeen;
     private WorldPoint _here;
-    /// <summary>The measured position led forward by the measured velocity, for steering and arrival.</summary>
+    /// <summary>Lead the measured position for steering only. Arrival always uses the measured fix.</summary>
     private WorldPoint _steerHere;
     private WorldPoint _velocity;
     private WorldPoint _lastFix;
@@ -80,15 +79,14 @@ public sealed partial class FarmEngine : IDisposable
     private PixelRect _content;
 
     private bool _airborne, _landed;
-    private int _notFlyingStreak, _aggroStreak, _earlyStreak, _lostStreak;
+    private int _notFlyingStreak, _lostStreak;
     private long _lostSince;
-    private long _lostGraceMs, _combatCooldownUntil, _flightDashAt, _scanSwitchAt;
+    private long _lostGraceMs, _flightDashAt, _scanSwitchAt;
     private bool _slotTwo;
 
     private WorldPoint? _previous;
     private double? _trusted;
-    private double? _previousYaw;
-    private int _glitchStreak, _cameraLockStreak, _appliedDx;
+    private int _glitchStreak, _appliedDx;
     private long _pointStartedAt, _lastTickAt;
     private double _pointStartDistance;
     private int _index = 1;
@@ -105,7 +103,7 @@ public sealed partial class FarmEngine : IDisposable
     private LandingScan? _approach;
     private bool _brakedShort;
     private Next _landNext;
-    private int _landTries, _landZone;
+    private int _landTries;
     private long _landAt;
 
     private bool _lastEscape;
@@ -113,11 +111,12 @@ public sealed partial class FarmEngine : IDisposable
     private long _recoveryStartedAt;
 
     /// <exception cref="DataError">A line needs its start and at least one point to fly to.</exception>
-    public FarmEngine(GameSession game, Route route)
+    public FarmEngine(GameSession game, Route route, Positioning? shared = null)
     {
-        if (route.Points.Length < 2) throw new DataError("farmShiny.lineTooShort");
+        if (route.Points.Length < (shared == null ? 2 : 1)) throw new DataError("farmShiny.lineTooShort");
+        if ((shared != null) != (route.Purpose == RoutePurpose.Mixed)) throw new DataError("route.purpose");
         _game = game;
-        _vision = new FarmVision(game.Settings.GameLocale);
+        _vision = game.FarmView;
         _bindings = game.Settings;
         _party = _bindings.PartyKeys.Split(',');
         _settings = new FarmSettings();
@@ -127,6 +126,13 @@ public sealed partial class FarmEngine : IDisposable
         // before it, learn into the same one, and the next launch starts from it.
         _calibration = game.Calibration;
         _route = route;
+        _outputPlan = BattlePlan.ShinyOutput(route);
+        if (shared != null)
+        {
+            _position = shared;
+            _game.FarmScan = WatchMixed;
+            return;
+        }
         ConfigureFlight();
         _position = new Positioning(game);
         // Every line opens with its teleport, wherever the player stands: the teleport is what puts the line at
@@ -172,11 +178,16 @@ public sealed partial class FarmEngine : IDisposable
             return FarmStep.Review;
         }
         // The teleport panel of the line's start is expected here: without accepting it the session would close it.
+        int revivals = _game.Revivals;
         var scene = await _game.ObserveAsync(frame, run, token, seekMap: _position.InMap, acceptTeleport: _position.AwaitingDetail,
-            inTransit: _position.InTransit(run.NowMs), position: _position, fighting: _mode == Mode.Fight).ConfigureAwait(false);
+            inTransit: _position.InTransit(run.NowMs), position: _position, fighting: _mode == Mode.Fight,
+            checkParty: Mixed && _mode is (Mode.Land or Mode.Exit)).ConfigureAwait(false);
+        if (PartyResult(run, revivals) is { } recovery) return recovery;
         if (_game.CombatViewMissing) return WaitForCombatView(run, run.Live.Page);
         if (frame is null || scene is null)
         {
+            _bossEvidence.BreakObservation();
+            _lowMobAt = null;
             if (_mode == Mode.Land) _settle.Reset();
             if (_mode == Mode.Fight && _game.BlockedReason == "session.blocked")
             {
@@ -193,7 +204,22 @@ public sealed partial class FarmEngine : IDisposable
         }
         _picture = frame;
         long now = run.NowMs;
-        if (frame.Sequence == _seen && _mode is Mode.Fight or Mode.Travel or Mode.Land) return FarmStep.Running;
+        if (frame.Sequence == _seen && _mode is Mode.Fight or Mode.Travel or Mode.Land or Mode.Exit) return FarmStep.Running;
+        if (_mode == Mode.Exit)
+        {
+            _seen = frame.Sequence;
+            if (_game.ReviewMixedLock(frame, scene, run, token, leaving: true))
+                return _game.BattleError is { } error ? Failed(run, error) : FarmStep.Running;
+            // A knockback while unlocking can change the boundary decision. The
+            // final ring stop also needs a fix from this frame to finish in place.
+            if (_position.Observe(frame, scene, run, token, tolerateMissing: true, panelHandled: true) == LocationState.Measured)
+            {
+                _here = _position.Position;
+                if (StationBoundary(run) is { } boundaryAtExit) return boundaryAtExit;
+            }
+            _mode = Mode.Origin;
+            return _afterUnlock;
+        }
         _content = frame.Content;
         bool watch = false;
         if (frame.Sequence != _seen)
@@ -202,33 +228,36 @@ public sealed partial class FarmEngine : IDisposable
             _plateSeen = false;
             if (!Departed || scene.Page != "ap.world" || scene.Overlay != null || !_vision.Prepare(frame))
             {
+                _bossEvidence.BreakObservation();
+                _lowMobAt = null;
                 _vision.ResetConfirm();
                 if (_mode == Mode.Fight && _fight == Stage.Search) return WaitForCombatView(run, "lock");
             }
-            else watch = true;
+            else watch = !Mixed || _watchFrame != frame.Sequence;
         }
         _flying = scene.Flying;
         _yaw = scene.CameraDeg ?? scene.HeadingDeg;
         bool decisionDue = _mode != Mode.Fight || _fight != Stage.Loop || now - _loopAt >= DecisionMs;
-        if (decisionDue && _mode is Mode.Travel or Mode.Fight)
+        if (decisionDue && _mode == Mode.Fight)
         {
-            var picture = _vision.Frame1080;
-            _combo = picture is not null && ComboLabel.Visible(picture, _vision.Templates);
-            Target[] bars = picture is null ? [] : EnemyBars.Detect(picture);
-            _bar = bars.Length > 0 ? bars[0] : null;
-            if (_combo || _bar != null) _unsafeUntil = now + 2500;
+            _combo = _vision.Combo;
+            _bossBar = _bossPoint ? BossBar.Read(frame, bossSite: true) : null;
+            if (_fight != Stage.Loop && _bossBar.HasValue) _bossEvidence.BreakObservation(_bossBar);
+            _bar = _vision.Frame1080 == null ? null : _game.VisibleEnemy(frame, _bossBar);
         }
         _inCombat = scene.InCombat;
         if (_inCombat || _mode == Mode.Fight) _unsafeUntil = now + 2500;
-        if (_game.IsCurrent(frame)) ObserveSpeed(frame, scene, run, token);
+        if (!Mixed && _game.IsCurrent(frame)) ObserveSpeed(frame, scene, run, token);
         var state = _position.Observe(frame, scene, run, token, tolerateMissing: _mode == Mode.Fight || _landingScan != null, panelHandled: true);
         if (watch)
         {
-            var scan = state == LocationState.Measured && _game.Scanner is { } scanner
-                ? scanner.ScanFarm(frame, scene, _position.Position, run) : default;
+            if (Mixed) _watchFrame = frame.Sequence;
+            var scan = _game.Scanner is { } scanner
+                ? scanner.ScanFarm(frame, scene, state == LocationState.Measured ? _position.Position : null, run) : default;
             if (scan.Reused) _vision.ResetVotes();
-            else if (_vision.Watch(scan.Candidate) is { Detected: true } hit)
+            else if (_vision.Watch(scan.Candidate, frame.CapturedMs, EncounterOptions) is { Detected: true } hit)
                 return Found(run, hit, scan.Fix ?? (state == LocationState.Measured ? _position.Position : _lastHere));
+            if (!scan.Reused && scene.MiniMap != null) _scannedAt = frame.Sequence;
         }
         if (_mode == Mode.Fight)
         {
@@ -253,15 +282,17 @@ public sealed partial class FarmEngine : IDisposable
         if (_located)
         {
             _lastHere = _here = _position.Position;
+            if (Mixed && _mode == Mode.Fight && _fight == Stage.Loop)
+                _game.CombatGround.Observe(_here, frame.CapturedMs);
             _lastFixAt = frame.CapturedMs;
             TrackVelocity(frame);
         }
         _steerHere = _hasVelocity && _located
             ? FarmPath.Lead(_here, _velocity.X, _velocity.Y, run.NowMs - frame.CapturedMs, 30)
             : _here;
-        run.Update(run.Live with { GoalIndex = GoalOffset + Math.Min(Index, Count),
+        if (Mixed && _located && _mode == Mode.Fight && StationBoundary(run) is { } boundary) return boundary;
+        if (!Mixed) run.Update(run.Live with { GoalIndex = GoalOffset + Math.Min(Index, Count),
             Target = _index < _route.Points.Length ? _route.Points[_index].Position : null });
-        if (InterceptCombat(run, scene, now)) return FarmStep.Running;
         return _mode switch
         {
             Mode.Origin => Origin(run, scene, now),
@@ -269,12 +300,16 @@ public sealed partial class FarmEngine : IDisposable
             Mode.Mount => Mount(run, now),
             Mode.Land => Land(run, now, scene, frame.CapturedMs),
             Mode.Recover => Recover(run, now),
-            _ => Fight(run, now),
+            Mode.Fight => Fight(run, now, token),
+            _ => throw new InvalidOperationException(),
         };
     }
 
     private FarmStep WaitForCombatView(RunContext run, string reason)
     {
+        _vision.ForgetSliver();
+        _bossEvidence.BreakObservation();
+        _lowMobAt = null;
         if (!_combatGap.Active)
         {
             run.Release();
@@ -291,6 +326,13 @@ public sealed partial class FarmEngine : IDisposable
 
     public void Interrupt(long releasedAt)
     {
+        _output?.Restart();
+        if (Mixed && _mode == Mode.Fight) _game.CombatGround.Reset(_route.Points[_index].Height);
+        _opener.Cancel();
+        _retryOpener = false;
+        _arrivalRotation?.CancelPending();
+        _bossEvidence = default;
+        _lowMobAt = null;
         // Reset is called on resumption. Never carry a paused observation window into the next decision.
         long now = Environment.TickCount64;
         InterruptHeight(releasedAt);
@@ -375,8 +417,7 @@ public sealed partial class FarmEngine : IDisposable
         _lostStreak = 0;
         _lostTickAt = now;
         if (_script.Tick(now, run)) return FarmStep.Running;
-        // Combat can briefly block takeoff.
-        if (!_landed && !_airborne && !_combo && _aggroStreak < 2)
+        if (!_landed && !_airborne)
         {
             StartMount(run, now, Next.Line);
             return FarmStep.Running;
@@ -389,86 +430,38 @@ public sealed partial class FarmEngine : IDisposable
         }
         else if (_flying) _notFlyingStreak = 0;
         bool combat = _route.CombatStop(point);
-        bool uncleared = combat && !_cleared.Contains(_index);
         var target = point.Position;
         // Lead steering, but confirm arrival on the measured position.
         double distance = _steerHere.DistanceTo(target);
 
-        // A fight on the way: the combo counter shows one, or a nameplate stands close to a combat point.
-        if (now >= _combatCooldownUntil)
-        {
-            int zone = FarmPath.NearestCombatZone(_route, _index, _steerHere, _settings.EarlyEngageRadiusM);
-            _aggroStreak = _bar is not null ? _aggroStreak + 1 : 0;
-            bool aggro = _combo, early = false;
-            var engage = _bar;
-            // Nameplates are the costliest check. On the ground they are read near a combat point; in the
-            // flight of a fighting module they are read anywhere along the line — the corridor is cleared
-            // on the way, not only at the stops, which is how these lines were flown where they came from.
-            // The first plate is the one nearest to the screen centre, so it alone tells whether any lies in the band.
-            if (!aggro && (zone >= 0 && !_airborne || _airborne && _settings.CombatClear) &&
-                Plates() is [{ } mob, ..] && mob.CenterX is >= 300 and <= 1620)
-            {
-                _earlyStreak++;
-                if ((mob.Scale >= 0.72 && mob.Score >= 0.7) || _earlyStreak >= 2)
-                {
-                    early = true;
-                    engage = mob;
-                }
-            }
-            else _earlyStreak = 0;
-            if (aggro || early)
-            {
-                _earlyStreak = _aggroStreak = 0;
-                run.Status(aggro ? "farmShiny.aggro" : "farmShiny.engage");
-                if (_airborne) StartLand(run, now, Next.FightOnTheWay, zone);
-                else StartFight(run, now, zone >= 0 ? _route.Points[zone].Position : _here, engage, true);
-                return FarmStep.Running;
-            }
-        }
-
         double arrival = point.Radius;
         bool transit = !combat && _index + 1 < _route.Points.Length;
-        bool combatStop = uncleared && _airborne;
+        bool combatStop = combat && _airborne;
         bool reached = _here.DistanceTo(target) <= arrival;
         if (combatStop && _flying && !_departure &&
             ApproachStop(run, target, arrival, reached) is { } stopping) return stopping;
         if (AdjustHeight(run, reached) is { } adjusting) return adjusting;
         if (reached)
         {
-            if (!uncleared)
+            if (!combat)
             {
                 if (transit) run.Status("farmShiny.pass");
                 return Advance(run, now);
             }
-            StartLand(run, now, Next.FightHere, _index);
+            StartLand(run, now);
             return FarmStep.Running;
         }
         double timeout = FarmPath.EffectiveTimeout(_settings.WaypointTimeoutS, Math.Max(_pointStartDistance, distance));
         if (now - _pointStartedAt > timeout * 1000)
         {
-            if (uncleared) SpotsSkipped++;
+            if (combat) SpotsSkipped++;
             run.Log.Add("farmShiny.pointTimeout", $"{distance:F0}");
             run.Status("farmShiny.pointTimeout");
             return Advance(run, now, false);
         }
 
-        // Steering. A camera that ignored a large turn for four frames is locked; a middle click frees it.
         double dt = Math.Max(0.02, (now - _lastTickAt) / 1000.0);
         _lastTickAt = now;
-        if (!_airborne && _yaw is { } raw && _previousYaw is { } before && Math.Abs(_appliedDx) >= 180)
-        {
-            if (Math.Abs(Geometry.Turn(before, raw)) >= 1.5) _cameraLockStreak = 0;
-            else if (++_cameraLockStreak >= 4)
-            {
-                _cameraLockStreak = 0;
-                run.Log.Add("farmShiny.cameraLocked", _appliedDx.ToString());
-                run.Send(new(InputKind.Press, "middle", 55));
-                _script.Wait(80);
-                return FarmStep.Running;
-            }
-        }
-        else _cameraLockStreak = 0;
-        _previousYaw = _yaw;
         bool holdingForward = true;
         double yawError = 0;
         double? fused = FarmPath.FuseYaw(_yaw, _trusted, _previous, _here, _keys.Forward, _airborne, _appliedDx,
@@ -625,8 +618,6 @@ public sealed partial class FarmEngine : IDisposable
         _turnDx = 0;
         _smoother.Reset();
         _glitchStreak = 0;
-        _cameraLockStreak = 0;
-        _previousYaw = null;
         _appliedDx = 0;
         _previous = null;
         _trusted = null;
@@ -653,7 +644,10 @@ public sealed partial class FarmEngine : IDisposable
         _keys.Forget();
         Shiny = hit;
         ShinyAt = at;
-        run.Log.Add(hit.Channel, hit.Confidence.ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
+        var source = hit.Bounds1080 is { } box
+            ? $"template={box.X},{box.Y},{box.Width}x{box.Height}"
+            : $"profile dx={hit.OffsetX:F1} dy={hit.OffsetY:F1}";
+        run.Log.Add(hit.Channel, FormattableString.Invariant($"{hit.Confidence:F4} {source} proof={hit.Evidence} frame={_picture?.Sequence}"));
         run.Status(hit.Channel);
         if (_picture is { } picture) SpecialFound?.Invoke(picture, hit, at);
         return FarmStep.Shiny;
@@ -674,5 +668,9 @@ public sealed partial class FarmEngine : IDisposable
     private InputAction Hold(string key, int holdMs) => new(InputKind.Hold, _bindings.Bindings[key], holdMs);
     private InputAction Drop(string key) => new(InputKind.Release, _bindings.Bindings[key]);
 
-    public void Dispose() => _vision.Dispose();
+    public void Dispose()
+    {
+        if (Mixed) _game.FarmScan = null;
+        _vision.ResetConfirm();
+    }
 }

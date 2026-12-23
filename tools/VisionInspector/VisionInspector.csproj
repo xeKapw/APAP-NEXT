@@ -7,5 +7,13 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Games/AzurPromilia/AzurPromilia.csproj" />
     <ProjectReference Include="../../src/Windows/Windows.csproj" />
+    <Content Include="../../content/games/azur-promilia/farm_shiny/*.png"
+             LinkBase="content/games/azur-promilia/farm_shiny" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../content/games/azur-promilia/visual/*/farm_shiny/*.png"
+             LinkBase="content/games/azur-promilia/visual" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../content/games/azur-promilia/visual/common/discovery/profile-v1.bin"
+             LinkBase="content/games/azur-promilia/visual/common/discovery" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../content/games/azur-promilia/icons/common/break-prompt.png"
+             LinkBase="content/games/azur-promilia/icons/common" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

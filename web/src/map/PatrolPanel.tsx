@@ -34,6 +34,7 @@ function LiveProgress({ observe }: { observe: boolean }) {
       <button className="link" onClick={() => go('diagnostics')}>{t('nav.logs')}<ChevronRight size={14}/></button>
     </div>
     <Progress data={data} />
+    {data.rejoinHeight != null && <strong>Z ≈ {measure(data.rejoinHeight)}</strong>}
     {observe && <div className="two height-observation">
         <small>{t('kibo.altitude')} {measure(fix?.groundZ)}</small>
         <small>{t('patrol.estimatedZ')} {measure(fix?.z)}</small>
@@ -256,7 +257,7 @@ export function PatrolPanel({ atlas, preview, routeId, hover }: { hover: Hover; 
           </button>)}
       </div>
       {!active && <PatrolReport/>}
-      {active ? <LiveProgress observe={!!home?.settings.preciseFlight && runningPatrol &&
+      {active ? <LiveProgress observe={!!home && runningPatrol &&
         home.routes.some(r => r.id === liveRoute && r.spatialVersion === 1)}/> : <div className="patrol-filter">
         <label><Search size={14} /><input value={query} aria-label={t('patrol.search')} placeholder={t('patrol.search')}
           onChange={e => search(e.target.value)} />
@@ -288,7 +289,7 @@ export function PatrolPanel({ atlas, preview, routeId, hover }: { hover: Hover; 
     </div>
     <div className="patrol-footer">
       {current && <div className="route-preview">
-        <div className="line" title={current.name}>{current.name}</div><PlanInfo preview={preview} />
+        <div className="line" title={current.name}>{current.name}</div><PlanInfo preview={preview} units={atlas?.unitsPerMeter} />
       </div>}
       {!active && current?.previewOnly && <small className="warn-ink">{t(current.previewReason ?? 'route.previewOnly')}</small>}
       {!active && (current?.manualStart || checked.some(row => row.manualStart)) &&

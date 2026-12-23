@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="lab.css">
+<title>APAP NEXT</title>
+</head>
+<body>
+<header>
+  <img src="mark.svg" width="34" alt=""><b>APAP <em>NEXT</em></b><i></i><h1 data-t="title"></h1>
+  <div class="grow"></div>
+  <select id="map"><option value="sprout-valley" data-t="sprout"></option><option value="felis" data-t="felis"></option></select>
+  <select id="preset"></select><button id="reset" data-t="reset"></button><button id="overview" data-t="overview"></button>
+  <span class="local" data-t="local"></span>
+</header>
+<main>
+ <section id="visual">
+   <div class="surface">
+    <canvas id="mapCanvas"></canvas>
+    <div class="bar views" id="views">
+     <button data-mode="multi" data-t="multi"></button><button data-mode="five" data-t="five"></button><button data-mode="relief" data-t="relief"></button><button data-mode="apnv" data-t="apnv"></button>
+    </div>
+    <div class="bar tools" id="tools">
+     <button data-tool="pick" data-t="inspect"></button><button data-tool="a" data-t="chooseA"></button><button data-tool="b" data-t="chooseB"></button>
+    </div>
+    <div id="status" hidden></div>
+    <div id="legend" class="bar"></div>
+    <div id="mouse"></div>
+    <div class="zoom bar"><button id="zoomIn" data-tip="zoomIn">＋</button><button id="zoomOut" data-tip="zoomOut">−</button><button id="fit" data-tip="fit">⌖</button></div>
+    <div id="toast" hidden></div>
+   </div>
+   <div class="section">
+    <div class="row"><h2 data-t="section"></h2><small data-t="profileNote"></small><div class="grow"></div><div class="keys" id="keys"></div></div>
+    <canvas id="profile"></canvas>
+   </div>
+ </section>
+ <aside>
+   <div class="tabs"><button data-tab="analysis" data-t="main"></button><button data-tab="measure" data-t="calibrate"></button><button data-tab="overlays" data-t="overlay"></button></div>
+   <div class="scroll">
+    <div class="block">
+      <div class="row"><h2 data-t="node"></h2><span id="gridSize"></span><button class="icon" id="recenter" data-tip="recenter">⌾</button></div>
+      <form class="coords row" id="locate"><label>X<input type="number" id="px" step="any" required></label><label>Y<input type="number" id="py" step="any" required></label><button data-t="go"></button></form>
+      <div id="metrics"></div>
+    </div>
+    <div id="analysis">
+      <div class="block">
+        <div class="row"><h2 data-t="layers"></h2><span class="badge" id="surfaceCount"></span></div>
+        <div id="faces"></div>
+        <details id="directions"><summary data-t="adjacent"></summary><div id="neighbors"></div></details>
+        <div class="row" id="mark"><button id="markA" data-t="markA"></button><button id="markB" data-t="markB"></button></div>
+      </div>
+      <div class="block">
+        <div class="row"><h2 data-t="plan"></h2><button class="link" data-t="clear" id="clear"></button></div>
+        <div id="endpoints"></div>
+        <div id="floorTabs" class="tabs"></div>
+        <div id="pathInfo"></div>
+      </div>
+    </div>
+    <div id="measure" hidden>
+      <div class="block" id="landing">
+        <div class="row"><h2 data-t="pads"></h2><button class="link" id="findPads" data-t="findPads"></button></div>
+        <p data-t="padHint"></p><div id="pads"></div>
+      </div>
+      <div class="block"><h2 data-t="nearest"></h2><p data-t="calHint"></p><div id="near"></div></div>
+      <div class="block">
+        <form id="measurement">
+          <label data-t="reference" for="reference"></label><input id="reference" type="number" step="any" required>
+          <label data-t="horizontal" for="horizontal"></label><input id="horizontal" type="number" min="0" step="any" required>
+          <label data-t="reading" for="range"></label><input id="range" type="number" min="0" step="any" required>
+          <label data-t="precision" for="precision"></label><input id="precision" type="number" min="0" step="any" value="1" required>
+          <label class="toggle"><input type="checkbox" id="above" checked><span data-t="sign"></span></label>
+          <button class="primary" data-t="solve"></button>
+        </form><div id="result"></div><p data-t="error"></p><p data-t="measureTip"></p>
+      </div>
+      <div class="block">
+        <h2 data-t="relaunch"></h2><p data-t="launchHint"></p>
+        <form id="launch">
+          <label for="speed" data-t="speed"></label><input id="speed" type="number" min="300" max="2500" value="900" required>
+          <label for="seconds" data-t="seconds"></label><input id="seconds" type="number" min="0" max="15" step="any" value="2" required>
+          <button class="primary" data-t="compare"></button>
+        </form><div id="times"></div>
+      </div>
+    </div>
+    <div id="overlays" hidden>
+      <div class="block">
+        <div class="row"><h2 data-t="opacity"></h2><span id="percent"></span></div>
+        <input type="range" id="opacity" min="0" max="100" value="57">
+        <div id="toggles"></div>
+        <button id="traceFocus" data-t="traceFocus"></button><p id="trackInfo"></p>
+      </div>
+      <div class="block"><h2 data-t="cache"></h2><p id="sampling"></p><p id="cacheInfo"></p><button id="bake" class="primary" data-t="bake"></button></div>
+    </div>
+   </div>
+   <footer><span data-t="localOnly"></span></footer>
+ </aside>
+</main>
+<script type="module" src="lab.js"></script>
+</body></html>

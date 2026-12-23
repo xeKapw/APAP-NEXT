@@ -5,7 +5,7 @@ import type { FoundEvents } from '../FarmShinyRecords'
 import { IconButton, useAction } from '../ui'
 import { DiscoveryIcon } from './DiscoveryIcon'
 import { usePointAnchor } from './PointCard'
-import { EARLY_ENGAGE_RADIUS_M, FIGHT_LEASH_M } from '../farmShinyRange'
+import { FIGHT_LEASH_M } from '../farmShinyRange'
 import type { Atlas, LineEvent, Route } from '../model'
 import { useWorkspace } from '../workspace'
 import { discoverySymbol } from './DiscoveryPins'
@@ -13,6 +13,7 @@ import { shinyLines } from './shinyLines'
 import { t, time } from '../text'
 import { fitPoints, latLng, mapPanes, pin, useGroup, type Layers } from './Drawing'
 import { readRoute } from './usePlan'
+import { farmStops, sweepPath } from '../routes'
 
 const AMBER = '#d9892b', FOUND = '#9245cf'
 /** Asking the map to show every line of the batch: the panel raises it, the drawing answers it. */
@@ -62,20 +63,26 @@ export function FarmShinyDrawing({ map, atlas, layers, records }: {
             if (!live) return
             cache.current.set(line.id, path)
         }
-        const stops = path.points.slice(1).filter(point => point.kind !== 'pass')
+        const stops = farmStops(path)
         if (layers.path) {
           const tip = document.createElement('span')
           tip.textContent = t('farmShiny.lineTip', { name: line.name, n: stops.length })
-          L.polyline(path.points.map(latLng), {
+          const paths = [path.points.map(latLng)]
+          for (const stop of stops) {
+            const ring = sweepPath(stop)
+            if (ring.length) paths.push(ring.map(latLng))
+          }
+          L.polyline(paths, {
             pane: mapPanes.features, color, opacity: .95, weight: events.length ? 4 : 3,
           }).bindTooltip(tip, { sticky: true }).addTo(group)
         }
         if (!layers.points) continue
         for (const stop of stops) {
           const at = latLng(stop)
-          L.circle(at, { radius: EARLY_ENGAGE_RADIUS_M, color, weight: 1, dashArray: '5 6', fillOpacity: 0,
-            opacity: .6, interactive: false }).addTo(group)
-          L.circle(at, { radius: FIGHT_LEASH_M, color, weight: 1, fillColor: color,
+          const radius = stop.station ? stop.station.soft || (stop.station.combat === 's' ? FIGHT_LEASH_M : 0) : FIGHT_LEASH_M
+          if (stop.station?.inner?.length) L.polygon(stop.station.inner.map(latLng), { color, weight: 1,
+            fillOpacity: .12, opacity: .5, interactive: false }).addTo(group)
+          else if (radius) L.circle(at, { radius, color, weight: 1, fillColor: color,
             fillOpacity: .12, opacity: .5, interactive: false }).addTo(group)
           L.marker(at, { interactive: false, icon: L.divIcon({
             className: 'farm-shiny-stop' + (events.length ? ' found' : ''), iconSize: [9, 9],
@@ -91,7 +98,7 @@ export function FarmShinyDrawing({ map, atlas, layers, records }: {
     const fit = () => {
       const known = lines.map(({ line }) => cache.current.get(line.id)).filter((path): path is Route => !!path)
       const points = lines.flatMap(({ events }) => events.flatMap(event => event.position ? [event.position] : []))
-      fitPoints(map, points, ...known.map(path => path.points))
+      fitPoints(map, points, ...known.map(path => [...path.points, ...farmStops(path).flatMap(sweepPath)]))
     }
     window.addEventListener(FIT_FARM_SHINY, fit)
     return () => window.removeEventListener(FIT_FARM_SHINY, fit)

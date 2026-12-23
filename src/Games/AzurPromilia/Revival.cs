@@ -6,19 +6,76 @@ namespace Apap.Games.AzurPromilia;
 public sealed partial class GameSession
 {
     private PartyEvidence _party;
+    private (double First, double Second, double Third) _health;
     private long _wipeUntil, _reviveUntil, _reviveAfter;
     private int _reviveClicks;
     private long _reviveFrame = -1;
     public int Revivals { get; private set; }
-    private int _retryAfter, _missingSlots;
-    private long _partialAt, _partialFrame;
+    private int _retryAfter;
+    internal bool CheckingPartial => _party.CheckingPartial;
     public int FallenParty { get; private set; }
+    public WorldPoint? FallenAt { get; private set; }
+    private long _healUntil;
 
-    public bool Healed(Frame frame, Scene scene)
+    public WorldPoint? HealingPin(Route route, WorldPoint? here) =>
+        route.HealingPin(here, _teleports, _metersPerPixel);
+
+    public void ConfigureMixedRecovery(Route route, RunContext run)
+    {
+        _retryAfter = route.FarmOptions?.DeathRetryCount ?? 0;
+        if (_retryAfter == 0 || HealingPin(route, null) != null) return;
+        _retryAfter = 0;
+        run.Log.Add("farm.noHealingPin");
+    }
+
+    // One teleport and one post-landing check for both farm plugins. A fresh line
+    // carries just the original fallen slots, never a previous session's HUD state.
+    public void StartHealing(Positioning position, WorldPoint pin, int slots, RunContext run, Waypoint? departure = null)
+    {
+        run.Release();
+        EndStation();
+        FallenParty = slots;
+        _healUntil = 0;
+        position.Reset(pin, departure: departure, requireTeleport: true,
+            landingToleranceM: Math.Max(24, departure?.Radius ?? 0));
+        run.Update(run.Live with { Status = "farm.healing", Target = pin, Prediction = null, Rejoin = null,
+            WaitUntilMs = 0 });
+        run.Log.Add("farm.partialDeath", $"({pin.X:F1}, {pin.Y:F1})");
+    }
+
+    public void ResumeHealing(long releasedAt)
+    {
+        if (_healUntil != 0) _healUntil += Math.Max(0, Environment.TickCount64 - releasedAt);
+    }
+
+    public async ValueTask<StepResult> HealAsync(Positioning position, Frame? frame, RunContext run, CancellationToken cancel)
+    {
+        var scene = await ObserveAsync(frame, run, cancel, position: position,
+            inTransit: position.InTransit(run.NowMs)).ConfigureAwait(false);
+        cancel.ThrowIfCancellationRequested();
+        if (SpecialSeen) return StepResult.Review;
+        if ((BattleError ?? BlockedReason) is { } blocked) return run.Unavailable(blocked);
+        // A full wipe during the trip supersedes this check. The owner handles
+        // the confirmed revival through its normal retry path.
+        if (FallenParty == 0 || scene == null || frame == null) return StepResult.Continue;
+        var state = position.Observe(frame, scene, run, cancel);
+        if (state == LocationState.Unavailable) return run.Unavailable("farm.healFailed");
+        if (state != LocationState.Measured || !IsCurrent(frame)) return StepResult.Continue;
+        if (Healed(frame, scene))
+        {
+            run.Log.Add("farm.healed");
+            return StepResult.Done;
+        }
+        run.Status("farm.checkHealing");
+        if (_healUntil == 0) _healUntil = run.NowMs + 14000;
+        return run.NowMs >= _healUntil ? run.Unavailable("farm.healFailed") : StepResult.Continue;
+    }
+
+    private bool Healed(Frame frame, Scene scene)
     {
         if (scene.Mounted || scene.MiniMap == null || !BossBar.SkillHudVisible(frame)) return false;
         var (a, b, c) = PartyHealth.Read(frame);
-        if (!PartyEvidence.RecoveredSlots(FallenParty, a, b, c)) return false;
+        if (!PartyEvidence.RecoveredSlots(FallenParty, a, b, c) || !IsCurrent(frame)) return false;
         FallenParty = 0;
         _party = default;
         return true;
@@ -28,7 +85,7 @@ public sealed partial class GameSession
         bool visible, bool bossBar)
     {
         long now = run.NowMs;
-        if (!visible) _missingSlots = 0;
+        if (!visible) _party.CancelPartial();
         if (scene.Overlay == "ap.revive" || _reviveClicks > 0)
         {
             if (scene.Overlay is "ap.reconnect" or "ap.cost")
@@ -79,27 +136,17 @@ public sealed partial class GameSession
 
         if (visible)
         {
-            var (a, b, c) = PartyHealth.Read(frame);
+            var (a, b, c) = _health = PartyHealth.Read(frame);
             bool wipe = _party.SuspectWipe(a, b, c);
-            if (FallenParty == 0 && _party.Partial(_retryAfter))
+            if (FallenParty == 0 && _party.ConfirmPartial(_retryAfter, frame.Sequence, frame.CapturedMs))
             {
-                if (_missingSlots != _party.Fallen)
-                {
-                    _missingSlots = _party.Fallen;
-                    _partialAt = frame.CapturedMs;
-                    _partialFrame = frame.Sequence;
-                }
-                else if (frame.Sequence != _partialFrame && frame.CapturedMs - _partialAt >= 320)
-                {
-                    FallenParty = _missingSlots;
-                    _missingSlots = 0;
-                    Interrupt(run, "farm.partialDeath");
-                    _recovering = true;
-                    _battleStart = _wipeUntil = 0;
-                    return true;
-                }
+                FallenParty = _party.Fallen;
+                FallenAt = run.Live.Pose;
+                Interrupt(run, "farm.partialDeath");
+                _recovering = true;
+                _battleStart = _wipeUntil = 0;
+                return true;
             }
-            else _missingSlots = 0;
             if (!wipe) _wipeUntil = 0;
             else if (_wipeUntil == 0 && (scene.InCombat || bossBar || _battleStart != 0 || _lastBoss != null || FallenParty != 0))
             {

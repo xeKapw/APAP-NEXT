@@ -1,4 +1,5 @@
 export type Point = { x: number; y: number; z?: number | null }
+export type FlightBand = { start: number; end: number; heights: number[]; floor: number; under?: boolean }
 /** Last accepted world measurement; milliseconds on the capture clock, metres and degrees north-clockwise. */
 export type SpatialFix = Readonly<{
   mapId: string; capturedMs: number; position: Readonly<Pick<Point, 'x' | 'y'>>
@@ -6,14 +7,20 @@ export type SpatialFix = Readonly<{
   horizontalSpeed?: number | null; courseDeg?: number | null; isMoving?: boolean | null
   panelSpeed?: number | null; panelCapturedMs?: number | null
   groundZ?: number | null; z?: number | null; verticalSpeed?: number | null; heightAboveGround?: number | null
-  deltaZ?: number | null; altitudeMode?: 'fast' | 'precise' | null
+  deltaZ?: number | null; altitudeMode?: 'fast' | 'precise' | 'timed' | null
 }>
 export type TrackPoint = Point & { pulse?: boolean }
 export type PointKind = 'stop' | 'pass' | 'interact' | 'takeoff' | 'land'
 export type VerticalTarget = { tolerance: number } & (
   { z: number; aboveGround?: never } | { aboveGround: number; z?: never }
 )
+export type FarmAction = { kind: 'takeoff' | 'land' | 'mount' | 'dismount' | 'ascend' | 'descend'
+  seconds?: number; mode?: 'smooth' | 'stop'; holdMeters?: number }
+export type FarmStep = { kind: string; seconds?: number; mode?: 'smooth' | 'stop'; automatic?: boolean; holdMeters?: number }
 export type Waypoint = Point & {
+  pointId?: string
+  v92Options?: Record<string, unknown>
+  actions?: FarmAction[]
   dwellSeconds?: number | null
   stationaryAltitude?: boolean
   calibrateGround?: boolean
@@ -21,6 +28,7 @@ export type Waypoint = Point & {
   station?: {
     seconds:number; soft:number; hard:number; mode?:string; inner?:Point[]; outer?:Point[]; sweep?:Point[]; laps?:number
     bossCampKills?:number; bossRespawnS?:number; bossDailyLimit?:number
+    search?: 'sweep' | 'rotate'; combat?: 'normal' | 's'; closedSweep?: boolean
   } | null
   kind: PointKind
   radius: number
@@ -33,14 +41,22 @@ export type Waypoint = Point & {
   height?: number | null
   /** The world height a point was recorded at, for tasks that climb and descend by the difference. */
   altitude?: number | null
+  holdTarget?: VerticalTarget | null
+  holdMeters?: number | null
+  autoHold?: boolean
+  autoPass?: boolean
   altitudeSeconds?: number
   altitudeMode?: 'stop' | 'smooth'
 }
-export type RoutePurpose = 'patrol' | 'farm_shiny'
+export type RoutePurpose = 'patrol' | 'farm_shiny' | 'farm_mixed'
 export type Route = {
+  farmVersion?: 1
+  farmOrigin?: string
+  v92Profile?: Record<string, unknown>
   defaults?: { aboveGround: number; radius: number; tolerance: number } | null
   purpose?: RoutePurpose
   sourceId?: string | null
+  flightReference?: 900 | null
   spatialVersion?: 1 | null
   id: string
   baseHash?: string
@@ -54,7 +70,8 @@ export type Route = {
   loop: boolean
   flight?: boolean
   previewOnly?: boolean
-  farmOptions?: { smart: boolean; axis?: string[]; delay: number; deathRetryCount: number; rounds: number }
+  farmOptions?: { smart: boolean; axis?: string[]; delay: number; deathRetryCount: number; rounds: number; rotation?: Record<string, unknown>
+    patrolLanding?: boolean; shinyAxis?: boolean; minimapScore?: number; requireWorld?: boolean; pauseOnFind?: boolean }
 }
 export type ConvertedLine = {
   name: string; mapId: string; folder: string; farm: boolean; notes: string[]
@@ -62,7 +79,11 @@ export type ConvertedLine = {
   issue?: string; choices?: { label: string; distance: number; start: Waypoint }[]
 }
 export type PatrolDuration = { durationMs: number; samples: number }
+export type PartySlots = { pull?: number; entry?: number; main?: number }
 export type Summary = Pick<Route, 'id' | 'name' | 'mapId' | 'mapVersion' | 'revision' | 'spatialVersion'> & {
+  bossStart?: Waypoint
+  farmStations?: boolean
+  lineParty?: PartySlots
   source: 'local' | 'builtin' | 'workshop'
   pointCount: number
   flight: boolean
@@ -73,6 +94,7 @@ export type Summary = Pick<Route, 'id' | 'name' | 'mapId' | 'mapVersion' | 'revi
   purpose?: RoutePurpose
 }
 export type Atlas = {
+  unitsPerMeter?: number
   id: string
   version: string
   revision: string
@@ -82,7 +104,10 @@ export type Atlas = {
   hasImage: boolean
 }
 export type Plan = {
-  legs: { from: number; to: number; path: Point[]; gap: boolean; layer: number; travel: string }[]
+  heightIssue?: number | null
+  steps?: FarmStep[][]
+  circuits?: Plan['legs'] | null
+  legs: { from: number; to: number; path: Point[]; gap: boolean; circuit?: boolean; layer: number; travel: string }[]
   distance: number
 }
 export type Channel = 'sendInput' | 'postMessage'
@@ -113,14 +138,18 @@ export type Settings = {
   gamePriority: 'original' | 'idle' | 'belowNormal' | 'normal' | 'aboveNormal' | 'high'
   routeRetries: number
   reviewMeters: number
-  preciseFlight?: boolean
-  takeoffRise?: number | null
-  airTeleportRise?: number | null
+  patrolRetentionDays: number
+  calibrateFlight: boolean
+  rejoinFlight: boolean
   switchParty: boolean
   switchSeconds: number
   partyKeys: string
 }
+export type FarmOverrides = Partial<Omit<NonNullable<Route['farmOptions']>, 'rounds'>> & {
+  scan?: boolean; refreshSeconds?: number
+}
 export type Job = {
+  farmSettings?: FarmOverrides
   smart?: boolean; soft?: number; hard?: number; collect?: boolean; fightSeconds?: number; axis?: string[]; delay?: number; cooldown?: number; dwell?: number
   deathRetryCount?: number
   plugin: 'farm_shiny' | 'farm' | 'patrol' | 'rewards' | 'mill' | 'hatch' | 'harvest' | 'smelt' | 'daily-chests'
@@ -137,6 +166,7 @@ export type Job = {
   /** The lines of a task that runs several: the farm batch names the lines of its batch. */
   lines?: string[]
   farmMap?: string
+  party?: PartySlots
   routeId: string
   rounds: number
   resume: boolean
@@ -163,8 +193,10 @@ export type LineEvent = {
 }
 export type Plugin = { outputs?: { key: string; type: string }[]; id: string; nameKey: string; version: string }
 export type ExploreOptions = { locate: boolean; scan: boolean; rotate: boolean }
+export type CombatDisplay = { enabled: boolean; regions: boolean; names: boolean; unpaired: boolean }
 export type OverlayOptions = {
   captureKey: string; cycleTargetKey: string; targetMode: 'special' | 'egg' | 'both' | 'none'
+  combat?: CombatDisplay | null
   miniLayers?: string[]; largeLayers?: string[]; speciesSlots?: string[]; showAllSpecies: boolean; hideCollected?: boolean
   planned: boolean; trail: boolean; largeSpecial?: boolean; largeEgg?: boolean; trackedLayers?: string[]
   enabled: boolean; mini: boolean; large: boolean; locked: boolean; special: boolean; egg: boolean
@@ -173,6 +205,7 @@ export type OverlayOptions = {
 export type Snapshot = {
   activeLine?: string
   discoveryRevision?: number
+  retentionRevision?: number
   overlayOptions?: OverlayOptions
   wiki?: { version: string; updated: string; count: number; done: number }
   overlayStatus?: string
@@ -181,6 +214,8 @@ export type Snapshot = {
   screenshotKeyReady?: boolean
   learnedTurn?: number
   flightSpeed?: number | null
+  flightStopRate?: number | null
+  flightMovingRate?: number | null
   explore?: ExploreOptions
   coverage?: Point[]
   workflow?: import('./workflowPlan').FlowProgress | null
@@ -230,6 +265,7 @@ export type Snapshot = {
   measured: TrackPoint[]
   measuredCount: number
   prediction: Point[]
+  rejoinHeight?: number | null
   rejoin: Point[]
   target?: Point | null
   logs: { time: string; key: string; detail: string }[]
@@ -237,6 +273,8 @@ export type Snapshot = {
 }
 export type Cycles = Record<string, 'reward.received' | 'reward.none'>
 export type Home = {
+  sessionChild?: boolean
+  sessionLogin?: boolean
   cycles: Cycles
   settings: Settings
   atlas: Atlas
@@ -336,7 +374,21 @@ export interface UpdateStatus {
   bytes: number
 }
 
+export type SessionCheck = {
+  ready: boolean
+  canRepair: boolean
+  canRestore: boolean
+  items: { key: string; ok: boolean; detail?: string | null; experimental?: boolean; reason?: string | null }[]
+  error?: string | null
+}
+
 export interface Commands {
+  sessionCheck: [void, SessionCheck]
+  sessionRepair: [void, SessionCheck]
+  sessionRestore: [void, SessionCheck]
+  sessionSwitch: [void, boolean]
+  sessionLaunch: [void, boolean]
+  sessionView: [{ x: number; y: number; width: number; height: number; interactive: boolean }, boolean]
   checkUpdate: [{ startup?: boolean }, UpdateStatus]
   setAutoCheck: [{ enabled: boolean }, UpdateStatus]
   setPreviewUpdates: [{ enabled: boolean }, UpdateStatus]
@@ -350,11 +402,15 @@ export interface Commands {
   dailyChestsPlan: [{ mapId?: string }, DailyChestsPlan]
   cursorCatalog: [{ refresh: boolean }, { items: CursorItem[]; offline: boolean }]
   init: [void, Home]
+  japaneseClient: [{ enabled: boolean }, Home]
   cycles: [void, Cycles]
   lineEvents: [{ scope: string; kind?: string }, LineEvent[]]
   resolveLine: [{ id: number; state: 'caught' | 'false' }, boolean]
   forgetLine: [{ id: number }, boolean]
-  readiness: [void, { runtime: boolean; display?: boolean | null }]
+  readiness: [void, { runtime: boolean; display?: boolean | null; ocr: {
+    locale: string; windows: boolean; model: boolean; engine: string; blocked: boolean; installing: boolean; restart: boolean
+  } }]
+  installOcr: [{ locale: string }, { restart: boolean; available: boolean }]
   downloadRuntime: [void, boolean]
   windows: [void, WindowItem[]]
   settings: [{ settings: Settings }, Settings]
@@ -369,8 +425,12 @@ export interface Commands {
   route: [ById, Route]
   saveRoute: [{ route: Route; asCopy: boolean }, Route]
   deleteRoute: [ById & { baseHash?: string }, boolean]
+  suggestCircuit: [{route:Route; index:number}, Point[]]
+  flightLayers: [{ route: Route }, FlightBand[]]
+  planFlight: [{ route: Route; clearance: number; preserve: boolean; flyOver: boolean },
+    { route: Route; indices: number[]; moving: number; stops: number; bands: FlightBand[] } | null]
   preview: [{ route: Route; background?: boolean }, Plan]
-  convertRoutes: [{ source: string; mapId: string }, ConvertedLine[]]
+  convertRoutes: [{ source: string; mapId: string; mixed?: boolean }, ConvertedLine[]]
   importRoute: [{ purpose?: 'farm_shiny' }, Route | null]
   exportRoute: [ById, string | null]
   exportWorkflow: [import('./workflowPlan').WorkflowFile, string | null]
@@ -378,6 +438,7 @@ export interface Commands {
   start: [{ jobs: Job[]; workflow?: import('./workflowPlan').Schedule }, Snapshot]
   explore: [{ mapId: string; mode: ExploreOptions }, Snapshot]
   mapOverlay: [OverlayOptions & { reset?: boolean }, Snapshot]
+  combatOverlay: [CombatDisplay, Snapshot]
   updateWiki: [void, Snapshot]
   wikiSpecies: [void, string[]]
   pause: [void, Snapshot]
@@ -385,7 +446,7 @@ export interface Commands {
   stop: [void, Snapshot]
   ping: [void, Snapshot]
   flowLogs: [{ id: string; page: number }, import('./workflowPlan').ModuleLog[]]
-  batches: [PageQuery & { plugin: HistoryGroup }, PageResult<Batch>]
+  batches: [PageQuery & { plugin: HistoryGroup | 'farm_shiny' }, PageResult<Batch>]
   batchPlan: [{ id: number; slot: number }, SavedPlan | null]
   history: [PageQuery & { plugin?: HistoryGroup }, PageResult<HistoryRow>]
   resetTurn: [void, Snapshot]

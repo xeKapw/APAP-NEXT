@@ -18,13 +18,19 @@ publish/
 !content/games/azur-promilia/localization/terrain-v1-*.bin
 *.apnav
 *.apgr
+*.apgrid
+!content/games/azur-promilia/terrain/nav_10[01].apgrid
+*.aplayers
+!content/games/azur-promilia/terrain/nav_10[01].aplayers
+nav_packs/
+*.apnv
 !content/games/azur-promilia/visual/common/discovery/profile-v1.bin
 *.tmp
 *.zip
 **/bin/
 **/obj/
 node_modules/
-# Lines that ship with this machine only, never with the repository
+# Local preview only. Excluded from source control and publishing.
 content/games/azur-promilia/routes/local/
 *.tsbuildinfo
 *.WebView2/

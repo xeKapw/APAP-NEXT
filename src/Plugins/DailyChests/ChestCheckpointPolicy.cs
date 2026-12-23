@@ -542,9 +542,10 @@ public sealed class ChestCheckpointPolicy : IChestCheckpointPolicy
     {
         if (_fDisappearedMs is null) return null;
         double dtSec = (snapshot.CapturedMs - _fDisappearedMs.Value) / 1000.0;
-        if (dtSec < 0 || dtSec > _config.MimicPostFWindowSeconds) return null;
+        if (dtSec < 0) return null;
 
-        if (snapshot.EnemyHpBars.Length > 0 && !_hpBaselineBeforeF)
+        if (dtSec <= _config.MimicPostFWindowSeconds &&
+            snapshot.EnemyHpBars.Length > 0 && !_hpBaselineBeforeF)
             return "g06_new_hp_bar_post_f";
 
         if (snapshot.BestMimic is { } mimic && mimic.Confidence >= _config.MimicPairMinConfidence)

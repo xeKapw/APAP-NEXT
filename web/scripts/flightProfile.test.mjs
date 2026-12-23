@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { flightDraft, newWaypoint, validVertical } from '../src/routes.ts'
 import { verticalHeight } from '../src/map/relief.ts'
-import { clearanceAt, liftProfile, profilePlot, sampleProfile } from '../src/map/profileMath.ts'
+import { clearanceAt, layeredProfile, liftProfile, profilePlot, sampleProfile } from '../src/map/profileMath.ts'
 
 function routeWith(...targets) {
   const route = flightDraft({}, 'farm_shiny')
@@ -10,6 +10,39 @@ function routeWith(...targets) {
   return route
 }
 const profile = (route, elevation) => sampleProfile(route.points, elevation, verticalHeight)
+
+test('upper surfaces remain visible without becoming a false low-flight warning below an island', () => {
+  const route = routeWith({ z: 130, tolerance: 1 }, { z: 130, tolerance: 1 })
+  const raw = profile(route, ({ x }) => x === 10 ? 286 : 100)
+  const bands = [{ start: 9, end: 11, heights: [100, 215, 286], floor: 100, under: true }]
+  const next = layeredProfile(raw, bands)
+  const plot = profilePlot(next)
+  assert.equal(plot.minimum, 30)
+  assert.equal(plot.risk(30), '')
+  assert.equal(plot.under, true)
+  assert.equal(plot.other.match(/M/g).length, 2)
+  assert.ok(!plot.other.includes('L'))
+  assert.deepEqual(next.samples[2].layers, [100, 215, 286])
+  assert.equal(raw.samples[2].ground, 286)
+  const over = profilePlot(layeredProfile(raw, [{ ...bands[0], floor: 286, under: false }]))
+  assert.equal(over.minimum, -156)
+  assert.equal(over.ground, plot.ground)
+  assert.equal(over.other, plot.other)
+  assert.equal(layeredProfile(raw, []), raw)
+})
+
+test('layer bands use distance, preserve measured launch height and draw even between coarse samples', () => {
+  const route = routeWith({ z: 132, tolerance: 1 }, { z: 132, tolerance: 1 })
+  const raw = profile(route, ({ x }) => x === 0 ? 102 : 100)
+  const view = layeredProfile(raw, [
+    { start: 0, end: 1, heights: [101, 188], floor: 101, under: true },
+    { start: 6, end: 6.1, heights: [100, 190], floor: 100, under: true },
+  ])
+  assert.equal(view.samples[0].ground, 102)
+  assert.equal(profilePlot(view).minimum, 30)
+  assert.equal(profilePlot(view).other.match(/M/g).length, 2)
+  assert.deepEqual(view.nodes, raw.nodes)
+})
 
 test('no takeoff target: neither terrain nor legacy height supplies flight altitude', () => {
   const route = routeWith(null, { z: 25, tolerance: 2 })

@@ -19,10 +19,8 @@
       },
       "bossName": "怯影之翼",
       "bossLocale": "zh-CN",
-      "vertical": {
-        "z": 107.1,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 1.713,
+      "altitudeMode": "smooth"
     },
     {
       "x": 331.73427736,
@@ -31,10 +29,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 114.03,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 317.72266975,
@@ -43,10 +39,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 114.03,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 311.2849041,
@@ -55,10 +49,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 114.03,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 361.32575115,
@@ -67,10 +59,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 114.03,
-        "tolerance": 1
-      }
+      "altitudeSeconds": -1.411,
+      "altitudeMode": "smooth"
     },
     {
       "x": 385.10104428,
@@ -79,10 +69,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 110.7,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 418.5326042,
@@ -91,10 +79,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 109.4,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 437.93502901,
@@ -103,10 +89,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 108.1,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 14.109,
+      "altitudeMode": "smooth"
     },
     {
       "x": 432.56559102,
@@ -115,18 +99,16 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 192.51,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     }
   ],
   "fences": [],
   "roads": [],
   "loop": false,
   "flight": true,
-  "previewOnly": true,
   "sourceId": "sprout-valley-009",
   "spatialVersion": 1,
-  "purpose": "patrol"
+  "purpose": "patrol",
+  "flightReference": 900
 }

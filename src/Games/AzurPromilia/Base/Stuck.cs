@@ -4,6 +4,42 @@ namespace Apap.Games.AzurPromilia.Base;
 
 public enum StuckSeverity { None, Mild, Moderate, Severe }
 
+// A locked camera can keep W moving at full speed in the wrong direction.
+// Compare with the aim in effect BEFORE this displacement, including at a bend.
+internal sealed class ForwardDrift
+{
+    private readonly ConfirmTracker _wrong = new(2, 2);
+    private WorldPoint? _aim;
+    private bool _retried;
+
+    public void Reset(bool newLeg)
+    {
+        _aim = null;
+        _wrong.Reset();
+        if (newLeg) _retried = false;
+    }
+
+    public void Aim(WorldPoint point) => _aim = point;
+
+    public StuckSeverity Measure(WorldPoint from, WorldPoint here)
+    {
+        if (_aim is not { } aim) return StuckSeverity.None;
+        double length = from.DistanceTo(here), reach = from.DistanceTo(aim);
+        if (length is < 1.4 or > 9 || reach < 1.4)
+        {
+            _wrong.Reset();
+            return StuckSeverity.None;
+        }
+        double along = ((here.X - from.X) * (aim.X - from.X) + (here.Y - from.Y) * (aim.Y - from.Y)) / reach;
+        if (along >= .7 * length) _retried = false;
+        if (!_wrong.Push(along < .2 * length)) return StuckSeverity.None;
+        _wrong.Reset();
+        if (_retried) return StuckSeverity.Moderate;
+        _retried = true;
+        return StuckSeverity.Mild;
+    }
+}
+
 /// <summary>
 /// Raises a severity when the measured position stays within the progress distance for a whole window,
 /// 3.2 s while commanding a move or 3.0 s while only turning. Real progress towards the target clears the

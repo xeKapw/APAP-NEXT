@@ -110,8 +110,16 @@ foreach ($pair in $target.GetEnumerator()) {
     }
     $packages[$key] = @((@($packages[$key]) + @($entries)) | Where-Object { $_ } | Sort-Object -Unique)
 }
+$childHost = 'apap_child_session_host.exe'
+$withChild = $published -and (Test-Path -LiteralPath (Join-Path $publish $childHost) -PathType Leaf)
 if ($published) {
     $accounted = @{}
+    if ($withChild) {
+        $license = Join-Path $repo '.local/session/LICENSE'
+        if ((Get-FileHash $license).Hash -ne '0D96A4FF68AD6D4B6F1F30F713B18D5184912BA8DD389F86AA7710DB079ABCB0') { throw 'Invalid APAP host license' }
+        $accounted[$childHost] = $true
+        $accounted['apap_child_session_host.dll'] = $true
+    }
     foreach ($paths in $packages.Values) { foreach ($p in $paths) { $accounted[$p] = $true } }
     foreach ($paths in $files.Values) {
         foreach ($p in $paths) {
@@ -128,6 +136,13 @@ if (!(Test-Path -LiteralPath $web)) { throw '缺少前端声明文件，请先�
 New-NoticeFolder $out
 New-NoticeFolder $cache
 Copy-Notice $web 'web.txt'
+if ($withChild) {
+    Copy-Notice $license 'child-session/LICENSE.txt'
+    Copy-Notice "$repo/tools/ChildHost.patch" 'child-session/ChildHost.patch.txt'
+    Copy-Notice "$repo/src/Windows/SessionCompatibility.cs" 'child-session/SessionCompatibility.cs.txt'
+    Copy-Notice "$repo/tools/build-child.ps1" 'child-session/build-child.ps1.txt'
+    Copy-Notice "$repo/tools/ChildHost.sha256" 'child-session/ChildHost.sha256.txt'
+}
 $inventory = foreach ($key in ($packages.Keys | Sort-Object)) {
     if ($key -notmatch '^([a-z0-9][a-z0-9_.-]*)/([0-9][a-z0-9_.+-]*)$') { throw "包名或版本无效 $key" }
     $id, $version = $Matches[1], $Matches[2]
@@ -314,6 +329,12 @@ $runtime = @($inventory | Where-Object scope -eq 'runtime')
 $build = @($inventory | Where-Object scope -eq 'build')
 $missing = @($vendor | Where-Object { !$_.included })
 $lines = @(
+    if ($withChild) {
+        "$childHost + apap_child_session_host.dll (rebuilt for .NET 10; unused UuConsole excluded) - APAP contributors - AGPL-3.0-only (child-session/LICENSE.txt)"
+        'https://github.com/xeKapw/Autopilot-AzurPromilia/tree/e0ef8532cfb42d5c50e0d99b64837c2761d1beb2/native/ApapChildSessionHost'
+        'Modified by APAP NEXT: local child-session compatibility checks for Windows Home. Patch, shared source, build script and manifest: child-session/ (remove .txt suffix; see docs/子会话验证.md).'
+        ''
+    }
     'APAP NEXT · Windows x64 · 第三方组件与版权声明'
     if ($published) { '按发布目录的依赖清单和实际文件归类。完整文件对应关系见 inventory.json。' }
     else { '预览清单，按 Desktop 的还原结果估算。请在发布目录生成最终清单。' }

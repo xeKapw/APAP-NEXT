@@ -1,3 +1,4 @@
+import { desktop, request } from '../bridge'
 import { useRelief } from './TerrainMap'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import L from 'leaflet'
@@ -5,6 +6,10 @@ import type { Atlas, Point } from '../model'
 import { pointLabel, t } from '../text'
 import { boundsOf, coverageOpacity, fitAtlas, mapPanes, toPoint } from './Drawing'
 import { atlasTileUrl, coverZoom, TILE_CSS_SIZE, TILE_MAX_ZOOM, TILE_MIN_ZOOM, tileZoomRange } from './tileMath'
+
+declare module 'leaflet' {
+  interface MapOptions { unitsPerMeter?: number }
+}
 
 function setupPanes(map: L.Map) {
   const specs: Array<[string, string]> = [
@@ -41,7 +46,7 @@ export function useAtlasMap(atlas: Atlas | undefined, imageVisible: boolean) {
     const node = box.current
     const minimum = () => coverZoom(atlas, node.clientWidth, node.clientHeight)
     const m = L.map(node, {
-      crs: L.CRS.Simple, minZoom: minimum(), maxZoom: TILE_MAX_ZOOM, zoomSnap: 0, zoomDelta: .5,
+      unitsPerMeter: atlas.unitsPerMeter ?? 1, crs: L.CRS.Simple, minZoom: minimum(), maxZoom: TILE_MAX_ZOOM, zoomSnap: 0, zoomDelta: .5,
       wheelPxPerZoomLevel: 90, wheelDebounceTime: 25,
       maxBounds: bounds, maxBoundsViscosity: 1, preferCanvas: true,
       zoomControl: false, attributionControl: false, doubleClickZoom: false, trackResize: false,
@@ -53,9 +58,32 @@ export function useAtlasMap(atlas: Atlas | undefined, imageVisible: boolean) {
     node.addEventListener('wheel', stopFollowing, { passive: true })
     m.on('click', e => click.current(toPoint(e.latlng)))
     if (coords.current) coords.current.title = t('map.xyz')
+    let timer = 0, sample = 0
+    const invalidate = () => {
+      window.clearTimeout(timer)
+      sample++
+    }
+    m.on('movestart mouseout', invalidate)
     m.on('mousemove', e => {
-      if (coords.current) coords.current.textContent = bounds.contains(e.latlng)
-        ? pointLabel(toPoint(e.latlng), terrain.current) : t('map.outside')
+      invalidate()
+      const field = coords.current
+      if (!field) return
+      const point = toPoint(e.latlng)
+      const inside = bounds.contains(e.latlng)
+      const base = inside ? terrain.current?.elevation(point) : undefined
+      const xy = pointLabel(point)
+      field.textContent = !inside ? t('map.outside') : base == null ? xy :
+        xy + ' · ' + t('map.groundZ') + ' ' + t('unit.m', { n: base.toFixed(1) })
+      if (!desktop || !inside) return
+      const current = sample
+      timer = window.setTimeout(async () => {
+        try {
+          const heights = await request('walkHeights', { mapId: atlas.id, x: point.x, y: point.y })
+          if (sample !== current || field !== coords.current || !heights.length) return
+          field.textContent = xy + ' · ' + t('map.walkHeights') + ' ' +
+            heights.map(z => t('unit.m', { n: z.toFixed(1) })).join(' / ')
+        } catch { /* Keep the bundled relief when local navigation data is unavailable. */ }
+      }, 140)
     })
     // 让网格间距对应一个整刻度，拖动后网格原点仍对齐底图左上角。
     const canvas = m.getContainer().parentElement!
@@ -64,7 +92,7 @@ export function useAtlasMap(atlas: Atlas | undefined, imageVisible: boolean) {
       canvas.style.backgroundPosition = x + 'px ' + y + 'px, ' + x + 'px ' + y + 'px, center'
     }
     function rescale() {
-      const pixels = m.options.crs!.scale(m.getZoom())
+      const pixels = m.options.crs!.scale(m.getZoom()) * (m.options.unitsPerMeter ?? 1)
       const factor = 10 ** Math.floor(Math.log10(76 / pixels))
       const meters = [1, 2, 5, 10].map(k => k * factor)
         .reduce((a, b) => Math.abs(76 - pixels * a) < Math.abs(76 - pixels * b) ? a : b)
@@ -111,11 +139,12 @@ export function useAtlasMap(atlas: Atlas | undefined, imageVisible: boolean) {
     return () => {
       for (const event of transitions) shell?.removeEventListener(event, railTransition)
       node.removeEventListener('wheel', stopFollowing)
+      invalidate()
       size.disconnect()
       m.remove()
       setMap(undefined)
     }
-  }, [atlas?.id, width, height, ratio])
+  }, [atlas?.id, atlas?.unitsPerMeter, width, height, ratio])
 
   const atlasId = atlas?.id, atlasRev = atlas?.revision, atlasHasImage = atlas?.hasImage
   useEffect(() => {

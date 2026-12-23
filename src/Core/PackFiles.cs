@@ -40,7 +40,7 @@ public static class PackFiles
     // A three-component package version compares equally to a .NET assembly's trailing zero.
     private static Version Full(Version v) => new(v.Major, v.Minor, Math.Max(0, v.Build), Math.Max(0, v.Revision));
 
-    public static void Validate(PackManifest spec, string game, Version host, string locale)
+    public static void Validate(PackManifest spec, string game, Version host, string locale, string? routeLocale = null)
     {
         if (!ValidName(spec.Id) || !ValidName(spec.Version) || !Version.TryParse(spec.Version, out _) ||
             !Supports(spec.Type) || string.IsNullOrWhiteSpace(spec.Title) ||
@@ -48,7 +48,8 @@ public static class PackFiles
             throw new DataError("pack.manifest");
         if (spec.Game != game || !Version.TryParse(spec.MinHost, out var min) || Full(min) > Full(host) ||
             (spec.MaxHost != null && (!Version.TryParse(spec.MaxHost, out var max) || Full(host) > Full(max))) ||
-            spec.Locale != "common" && spec.Locale != locale)
+            spec.Locale != "common" && spec.Locale != locale &&
+                !(routeLocale != null && spec.Locale == routeLocale && spec.Type is "route" or "playlist"))
             throw new DataError("pack.compatibility");
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (file, hash) in spec.Files)
@@ -149,14 +150,14 @@ public static class PackFiles
         }
     }
 
-    public static PackManifest Check(string directory, string game, Version host, string locale)
+    public static PackManifest Check(string directory, string game, Version host, string locale, string? routeLocale = null)
     {
         var names = Members(directory).Take(MaxFiles + 1).ToHashSet(StringComparer.Ordinal);
         if (names.Count > MaxFiles || !names.Remove("manifest.json")) throw new DataError("pack.manifest");
         string manifest = Path.Combine(directory, "manifest.json");
         long total = CheckSize("manifest.json", new FileInfo(manifest).Length, 0);
         var spec = JsonFile.Read<PackManifest>(manifest);
-        Validate(spec, game, host, locale);
+        Validate(spec, game, host, locale, routeLocale);
         if (!names.SetEquals(spec.Files.Keys)) throw new DataError("pack.manifest");
         foreach (var (file, expected) in spec.Files)
         {
@@ -185,21 +186,21 @@ public static class PackFiles
     }
 
     public static (PackManifest Spec, string Hash) Install(string source, string library, string game,
-        Version host, string locale, Action<PackManifest, string> inspect)
+        Version host, string locale, Action<PackManifest, string> inspect, string? routeLocale = null)
     {
         string temp = Path.Combine(library, ".stage-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temp);
         try
         {
             Extract(source, temp);
-            var spec = Check(temp, game, host, locale);
+            var spec = Check(temp, game, host, locale, routeLocale);
             inspect(spec, temp);
             JsonFile.Save(Path.Combine(temp, "manifest.json"), spec);
             var hash = Digest(Path.Combine(temp, "manifest.json"));
             string destination = Path.Combine(library, spec.Id, spec.Version);
             if (Directory.Exists(destination))
             {
-                Check(destination, game, host, locale);
+                Check(destination, game, host, locale, routeLocale);
                 if (Digest(Path.Combine(destination, "manifest.json")) != hash)
                     throw new DataError("pack.versionConflict");
             }

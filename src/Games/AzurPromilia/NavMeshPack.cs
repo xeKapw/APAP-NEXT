@@ -1,14 +1,12 @@
 using System.Buffers.Binary;
-using System.IO.Compression;
 using Apap.Core;
 
 namespace Apap.Games.AzurPromilia;
 
 /// <summary>
-/// Desensitized v92 navigation mesh pack (APNV) with optional road/obstacle/air-wall overlay (APGR).
-/// Pure C# reader loaded strictly from the local user data directory; never bundled in source control.
+/// Runtime uses baked cells from APGRID and APLAYERS. APNV and APGR are local baking inputs.
 /// </summary>
-public sealed class NavMeshPack
+public sealed partial class NavMeshPack
 {
     private const byte TagGround = 0;
     private const byte TagWater = 1;
@@ -46,6 +44,9 @@ public sealed class NavMeshPack
     public float ObsStep { get; }
     public int TreeCount { get; }
     public bool HasGraphOverlay { get; private set; }
+    internal byte[] SourceHash { get; private set; } = [];
+    internal bool InvalidLayers { get; private set; }
+    internal LayerGrid? Layers { get; private set; }
     private readonly List<(WorldPoint A, WorldPoint B)> _gates = [];
     private readonly List<(WorldPoint A, WorldPoint B)> _roads2D = [];
 
@@ -128,7 +129,7 @@ public sealed class NavMeshPack
             Path.Combine(mapDir, $"nav_graph_{sid}.apgr"),
             Path.Combine(packDir, $"nav_graph_{sid}.apgr"));
 
-        var mesh = LoadFromFiles(mapId, apnvPath, apgrPath);
+        var mesh = LoadFromFiles(mapId, apnvPath, apgrPath, Path.Combine(packDir, $"nav_{sid}.aplayers"));
         string? roads = FirstExisting(Path.Combine(mapDir, $"road_2d_lines_{sid}.json"),
             Path.Combine(packDir, $"road_2d_lines_{sid}.json"));
         if (roads != null)
@@ -149,11 +150,23 @@ public sealed class NavMeshPack
         return null;
     }
 
-    public static NavMeshPack LoadFromFiles(string mapId, string apnvPath, string? apgrPath = null)
+    public static NavMeshPack LoadFromFiles(string mapId, string apnvPath, string? apgrPath = null,
+        string? layersPath = null)
     {
         byte[] apnv = File.ReadAllBytes(apnvPath);
         byte[]? apgr = apgrPath != null && File.Exists(apgrPath) ? File.ReadAllBytes(apgrPath) : null;
-        return Parse(mapId, apnv, apgr);
+        var mesh = Parse(mapId, apnv, apgr);
+        mesh.SourceHash = LayerGrid.SourceDigest(apnv, apgr);
+        if (File.Exists(layersPath))
+        {
+            try { mesh.Layers = LayerGrid.OpenVerified(layersPath, mesh.SceneId, mesh.SourceHash); }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                mesh.InvalidLayers = true;
+                // A stale or unreadable optional grid must not disable the original ground map.
+            }
+        }
+        return mesh;
     }
 
     public static NavMeshPack Parse(string mapId, ReadOnlySpan<byte> apnvBlob, ReadOnlySpan<byte> apgrBlob = default)
@@ -253,17 +266,31 @@ public sealed class NavMeshPack
         if (!apgrBlob.IsEmpty)
             ApplyGraphOverlay(apgrBlob, sceneId, gw, xmin, zmin, cell, safeScale, flags, hardBlock, penalty, gates);
 
+        var treeTops = new Dictionary<int, float>();
         for (uint t = 0; t < nTrees; t++)
         {
             float mx = ReadF32(span, ref o);
             _ = ReadF32(span, ref o);
             float my = ReadF32(span, ref o);
             float rMap = ReadF32(span, ref o);
-            _ = ReadF32(span, ref o);
+            float high = ReadF32(span, ref o);
 
             if (!TryMapPixelToCell(mx, my, gw, xmin, zmin, cell, safeScale, originX, originZ, out int rr, out int cc))
                 continue;
             double rMeters = rMap / safeScale;
+            if (rMeters is >= 0 and <= 100 && float.IsFinite(high))
+            {
+                int extent = (int)Math.Ceiling(rMeters / cell + .71);
+                for (int i = Math.Max(0, rr - extent); i <= Math.Min(gw - 1, rr + extent); i++)
+                    for (int j = Math.Max(0, cc - extent); j <= Math.Min(gw - 1, cc + extent); j++)
+                    {
+                        double dx = xmin + j * cell - (mx / safeScale + originX);
+                        double dz = zmin + i * cell - (my / safeScale + originZ);
+                        if (double.Hypot(dx, dz) > rMeters + cell * .71) continue;
+                        int key = i * gw + j;
+                        treeTops[key] = Math.Max(treeTops.GetValueOrDefault(key, float.NegativeInfinity), high);
+                    }
+            }
             bool onRoad = (flags[rr * gw + cc] & FlagRoad) != 0;
             if (!onRoad)
             {
@@ -287,6 +314,7 @@ public sealed class NavMeshPack
             gMin, gStep, oMin, oStep, tags, groundQ16, obsQ16, (int)nTrees,
             flags, wallDist, penalty)
         {
+            _treeTops = treeTops,
             HasGraphOverlay = !apgrBlob.IsEmpty
         };
         pack._gates.AddRange(gates);
@@ -323,10 +351,10 @@ public sealed class NavMeshPack
     private static WorldPoint PixelToWorld(AtlasInfo atlas, WorldPoint p) =>
         new((atlas.Width / 2d + p.X) * atlas.MetersPerPixel, (atlas.Height / 2d - p.Y) * atlas.MetersPerPixel);
 
-    private WorldPoint SceneToWorld(AtlasInfo atlas, WorldPoint p) =>
+    internal WorldPoint SceneToWorld(AtlasInfo atlas, WorldPoint p) =>
         PixelToWorld(atlas, new((p.X - OriginX) * Scale, (p.Y - OriginZ) * Scale));
 
-    private WorldPoint WorldToScene(AtlasInfo atlas, WorldPoint p) =>
+    internal WorldPoint WorldToScene(AtlasInfo atlas, WorldPoint p) =>
         new((p.X / atlas.MetersPerPixel - atlas.Width / 2d) / Scale + OriginX,
             (atlas.Height / 2d - p.Y / atlas.MetersPerPixel) / Scale + OriginZ);
 
@@ -357,6 +385,22 @@ public sealed class NavMeshPack
 
     public bool IsWalkable(AtlasInfo atlas, WorldPoint p) =>
         TryWorldToCell(atlas, p, out int r, out int c) && IsCellWalkable(r, c);
+
+    private Dictionary<int, float> _treeTops = [];
+    internal float? TreeTop(AtlasInfo atlas, WorldPoint p) =>
+        TryWorldToCell(atlas, p, out int r, out int c) && _treeTops.TryGetValue(r * GridWidth + c, out var z) ? z : null;
+
+    public double[] WalkHeights(AtlasInfo atlas, WorldPoint point)
+    {
+        if (atlas.Id != MapId || Layers is not { } grid || !grid.Matches(atlas) ||
+            !TryWorldToCell(atlas, point, out _, out _)) return [];
+        var scene = WorldToScene(atlas, point);
+        return grid.At(Cell.Nearest(scene))
+            .Where(l => l.Kind >= 3).Select(l => l.Height).Distinct().Order().ToArray();
+    }
+
+    internal bool AirWall(AtlasInfo atlas, WorldPoint p) =>
+        TryWorldToCell(atlas, p, out int r, out int c) && (_flags[r * GridWidth + c] & FlagAirWall) != 0;
 
     public bool IsRoad(AtlasInfo atlas, WorldPoint p) =>
         TryWorldToCell(atlas, p, out int r, out int c) && (_flags[r * GridWidth + c] & FlagRoad) != 0;
@@ -716,53 +760,5 @@ public sealed class NavMeshPack
             }
         }
         return dist;
-    }
-
-    private static byte[] DecompressZlib(ReadOnlySpan<byte> compressed, int expectedSize)
-    {
-        try
-        {
-            using var input = new MemoryStream(compressed.ToArray(), writable: false);
-            using var zlib = new ZLibStream(input, CompressionMode.Decompress);
-            using var output = expectedSize > 0 ? new MemoryStream(expectedSize) : new MemoryStream();
-            zlib.CopyTo(output);
-            return output.ToArray();
-        }
-        catch (InvalidDataException ex)
-        {
-            throw new DataError("nav.meshInvalid", ex);
-        }
-    }
-
-    private static ushort ReadU16(ReadOnlySpan<byte> s, ref int o)
-    {
-        ushort v = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(o, 2));
-        o += 2;
-        return v;
-    }
-
-    private static uint ReadU32(ReadOnlySpan<byte> s, ref int o)
-    {
-        uint v = BinaryPrimitives.ReadUInt32LittleEndian(s.Slice(o, 4));
-        o += 4;
-        return v;
-    }
-
-    private static float ReadF32(ReadOnlySpan<byte> s, ref int o)
-    {
-        float v = BinaryPrimitives.ReadSingleLittleEndian(s.Slice(o, 4));
-        o += 4;
-        return v;
-    }
-
-    private static ushort[] ReadU16Array(ReadOnlySpan<byte> s, ref int o, int count)
-    {
-        var arr = new ushort[count];
-        for (int i = 0; i < count; i++)
-        {
-            arr[i] = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(o, 2));
-            o += 2;
-        }
-        return arr;
     }
 }

@@ -22,7 +22,8 @@ internal sealed partial class Workbench
 
     private volatile ShotResult _shot = new(0, null, null);
     private volatile FeedbackMarkResult _feedbackMark = new(0, null, false);
-    private string ExportFolder => Path.Combine(_root, "records", "exports");
+    internal static string ExportsAt(string root) => Path.Combine(root, "records", "exports");
+    private string ExportFolder => ExportsAt(_root);
     private int _savingShot;
     private int _quickCaptureIndex;
     private readonly CancellationTokenSource _shotStop = new();
@@ -31,7 +32,8 @@ internal sealed partial class Workbench
         // The latest boundary includes all preceding marks. Never queue an unbounded number of HD frames.
         superseded => superseded.Frame?.Dispose());
     private Task _quickCaptureWriter = Task.CompletedTask;
-    private string ShotFolder => Path.Combine(_root, "screenshots");
+    internal static string ScreenshotsAt(string root) => Path.Combine(root, "screenshots");
+    private string ShotFolder => ScreenshotsAt(_root);
     private string QuickCaptureRoot => ResolveQuickCaptureRoot();
 
     private string ResolveQuickCaptureRoot()
@@ -238,11 +240,18 @@ internal sealed partial class Workbench
         return name;
     }
 
-    private async Task<bool> CopyScreenshot(CancellationToken cancel)
+    private async Task<object> CopyScreenshot(CancellationToken cancel)
     {
-        var file = _shot.File;
-        if (file == null || !File.Exists(Path.Combine(ShotFolder, file))) throw new DataError("shot.gone");
-        using var stream = File.OpenRead(Path.Combine(ShotFolder, file));
+        var file = _shot.File ?? throw new DataError("shot.gone");
+        if (_child) return file; // The main desktop owns the clipboard.
+        return await CopyScreenshot(_root, file, cancel).ConfigureAwait(false);
+    }
+
+    internal static async Task<bool> CopyScreenshot(string root, string file, CancellationToken cancel)
+    {
+        string path = Path.Combine(ScreenshotsAt(root), file);
+        if (!File.Exists(path)) throw new DataError("shot.gone");
+        using var stream = File.OpenRead(path);
         var bitmap = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
         bitmap.Freeze();
         try

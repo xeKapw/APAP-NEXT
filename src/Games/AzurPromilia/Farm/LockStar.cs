@@ -7,16 +7,18 @@ public static class LockStar
 {
     public static unsafe Point? Find(Mat frame)
     {
-        if (frame.Rows != 1080 || frame.Cols != 1920 || frame.Type() != MatType.CV_8UC3) return null;
+        // The live view is 1080p. A diagnostic crop keeps the original pixel scale.
+        int width = frame.Cols, height = frame.Rows;
+        if (width <= 18 || height <= 18 || frame.Type() != MatType.CV_8UC3) return null;
         long stride = frame.Step();
         byte* start = (byte*)frame.Ptr(0);
         int best = 0;
         Point? result = null;
         // The white core is wider than the sampling grid. Refine candidates at pixel resolution.
-        for (int y = 9; y < 1080 - 9; y += 3)
+        for (int y = 9; y < height - 9; y += 3)
         {
             byte* row = start + y * stride;
-            for (int x = 9; x < 1920 - 9; x += 3)
+            for (int x = 9; x < width - 9; x += 3)
             {
                 byte* p = row + x * 3;
                 if (!White(p) || !White(p - 3) || !White(p + 3)) continue;
@@ -60,6 +62,5 @@ public static class LockStar
 
     private static unsafe bool White(byte* p) => p[1] >= 195 && p[0] >= 180 && p[2] >= 210;
     private static unsafe bool Bright(byte* p) => p[1] >= 225 && p[0] >= 215 && p[2] >= 230;
-    // Video chroma subsampling darkens the halo substantially on blue backgrounds.
-    private static unsafe bool Red(byte* p) => p[2] >= 100 && p[1] < 175 && p[2] - p[1] >= 38 && p[2] - p[0] >= 14;
+    private static unsafe bool Red(byte* p) => Vision.CombatMarks.HaloPixel(p[0], p[1], p[2]);
 }

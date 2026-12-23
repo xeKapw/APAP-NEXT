@@ -44,7 +44,7 @@ export default function RouteConverter({ locked }: { locked: boolean }) {
       const next: Line[] = []
       for (const file of files) {
         try {
-          const result = await request('convertRoutes', { source: await file.text(), mapId: fallback })
+          const result = await request('convertRoutes', { source: await file.text(), mapId: fallback, mixed: false })
           for (const line of result) {
             const common = { ...line, file: file.name, checked: false }
             if (line.approach) {
@@ -96,7 +96,8 @@ export default function RouteConverter({ locked }: { locked: boolean }) {
       if (!farm && summary && !disabledPlugins.includes('patrol')) return focusRoute(summary)
       await selectMap(route.mapId)
       setSelected(route.id)
-      if (farm && !disabledPlugins.includes('farm')) go('farm')
+      if (route.farmVersion) edit(route.id)
+      else if (farm && !disabledPlugins.includes('farm')) go('farm')
       else edit(route.id)
     })
   }

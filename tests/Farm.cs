@@ -1,19 +1,248 @@
 using Apap.Games.AzurPromilia.Farm;
 using Apap.Games.AzurPromilia;
 using Apap.Games.AzurPromilia.Base;
+using Apap.Plugins.Farm;
 
 namespace Apap.Algorithms;
 
 internal static partial class Program
 {
+    private static void CheckCombatTiming()
+    {
+        var timing = new CombatTiming();
+        Check(timing.CanAttack(0, 0) && timing.CanMove(0), "no wait without a preceding action");
+        timing.Step(1342, -1);
+        Check(timing.Moved && timing.Strafed && timing.ReachedCentre(900) && !timing.CanAttack(1300, 1341) &&
+            !timing.CanAttack(1342, 1435) && !timing.CanAttack(1341, 1550) &&
+            timing.CanAttack(1342, 1492), "a 93 ms gap or a mid-step picture cannot authorize the next shot");
+        timing.Attack(1492, new("attack", 45));
+        Check(!timing.Moved && timing.CanAttack(1600, 1640) && !timing.CanMove(1696) && timing.CanMove(1697),
+            "a basic attack delays movement only and leaves a stationary follow-up free");
+        timing.Step(2229, 1);
+        timing.Released(2091);
+        Check(timing.Strafed && !timing.CanAttack(2092, 2201) && timing.CanAttack(2092, 2241),
+            "early release counts from the stop without losing the attack after a strafe");
+        timing.Attack(2300, new("hold", 2000));
+        Check(!timing.CanMove(4300) && !timing.CanMove(4459) && timing.CanMove(4460),
+            "charge duration and release gap both precede walking");
+        timing.Step(4800, 0);
+        Check(timing.Moved && !timing.ReachedCentre(960) && timing.CanMove(4800) && !timing.CanAttack(4800, 4800),
+            "forward approach can continue without adding a pause between steps");
+        foreach (var key in new[] { "Q", "E", "R" })
+        {
+            timing.Attack(5000, new(key, 100));
+            timing.Attack(5140, new("attack", 45));
+            Check(!timing.CanMove(5399) && timing.CanMove(5400), "a weave cannot shorten movement recovery for " + key);
+        }
+    }
+
     private static void FarmMath()
     {
+        CheckWalkingDirection();
+        CheckWalkingLock();
+        CheckCombatTiming();
+        CheckSpecialConfirmation();
+        var relock = new BarRelock();
+        Check(FarmGuard.SelectPull(2, 3, 0, 0) == PullSelection.Request &&
+            FarmGuard.SelectPull(2, 2, 1, 300) == PullSelection.Wait &&
+            FarmGuard.SelectPull(2, 0, 1, 750) == PullSelection.Wait &&
+            FarmGuard.SelectPull(2, 2, 1, 900) == PullSelection.Ready, "confirm a ranged switch after its animation");
+        Check(FarmGuard.SelectPull(2, 0, 1, 1200) == PullSelection.Unconfirmed &&
+            FarmGuard.SelectPull(2, 3, 1, 1999) == PullSelection.Wait &&
+            FarmGuard.SelectPull(2, 3, 1, 2000) == PullSelection.Request &&
+            FarmGuard.SelectPull(2, 3, 2, 1200) == PullSelection.Unconfirmed &&
+            FarmGuard.SelectPull(2, 2, 0, 0) == PullSelection.Ready, "never count a key request as ranged readiness");
+        Check(FarmGuard.CentreTurn(960, 15) == 0 && FarmGuard.CentreTurn(1900, 15) == 280 &&
+            FarmGuard.CentreTurn(10, 15) == -280, "bounded bar centring for both combat styles");
+        Check(relock.Observe(100, 100, false, true, true) == LockCorrection.Wait &&
+            relock.Observe(100, 250, false, true, true) == LockCorrection.Wait &&
+            relock.Observe(260, 270, true, true, true) == LockCorrection.None,
+            "never toggle on one missing star, repeated frame or automatic lock transfer");
+        Check(relock.Observe(300, 310, false, true, true) == LockCorrection.Wait &&
+            relock.Observe(400, 420, false, true, true) == LockCorrection.Turn &&
+            relock.Observe(500, 530, false, true, false) == LockCorrection.Wait &&
+            relock.Observe(530, 550, false, true, false) == LockCorrection.Press && relock.Awaiting &&
+            relock.Observe(660, 670, true, true, false) == LockCorrection.None && !relock.Awaiting,
+            "centre once and confirm the star on a fresh frame");
+        Check(relock.Observe(1800, 1820, false, true, true) == LockCorrection.None &&
+            relock.Observe(3600, 3610, false, false, false) == LockCorrection.None &&
+            relock.Observe(3700, 3710, false, true, false) == LockCorrection.Wait &&
+            relock.Observe(3800, 3820, false, true, false) == LockCorrection.Press &&
+            relock.Observe(4100, 4110, false, true, false) == LockCorrection.Wait &&
+            relock.Observe(4200, 4210, false, true, false) == LockCorrection.Miss,
+            "no relock spam, no fixed bars, one bounded verification after a click");
+        Check(FarmGuard.AfterFight(FightExit.NoTarget, 0, 1) == FollowUp.Retry &&
+            FarmGuard.AfterFight(FightExit.NoTarget, 0, 2) == FollowUp.Leave &&
+            FarmGuard.AfterFight(FightExit.LostTarget, 0, 1) == FollowUp.Retry,
+            "S retries a miss once before the first clear, losing the target is not another miss");
+        foreach (int cleared in new[] { 0, 1, 4 })
+            Check(FarmGuard.AfterFight(FightExit.Leashed, cleared, 1) == FollowUp.Leave &&
+                FarmGuard.AfterFight(FightExit.TimedOut, cleared, 1) == FollowUp.Leave,
+                "leash and timeout end this S search even if a previous fight cleared");
+        Check(FarmGuard.AfterFight(FightExit.Cleared, 1, 0) == FollowUp.Residual &&
+            FarmGuard.AfterFight(FightExit.NoTarget, 1, 2) == FollowUp.Residual &&
+            FarmGuard.AfterFight(FightExit.LostTarget, 1, 1) == FollowUp.Residual,
+            "after a clear S checks residual locks instead of starting another full turn");
+        Check(FarmGuard.SlotWidth(64, 9) == 204 && FarmGuard.SlotWidth(7, 5) == 123 &&
+            FarmGuard.SlotWidth(7, 5) >= FarmGuard.CloseWidth && FarmGuard.SlotWidth(90, 4) < FarmGuard.CloseWidth &&
+            FarmGuard.SlotWidth(150, 5) == 150, "red fill is not the approach distance");
+        Check(FarmGuard.Strafe(1260, 120, null, false) == 0 && FarmGuard.Strafe(965, 555, null, true) == 0 &&
+            FarmGuard.Strafe(30, 555, null, true) == -440 && FarmGuard.Strafe(1890, 555, null, false) == 480 &&
+            FarmGuard.Strafe(1140, 555, null, true) > 0 && FarmGuard.Strafe(1140, 555, null, false) == 0,
+            "centering has a horizontal dead band, separate opening tolerance and bounded left/right pulses");
+        Check(FarmGuard.Strafe(1140, 555, Bar(100, 455), true) == 0 &&
+            FarmGuard.Strafe(1110, 555, Bar(180, 455), true) > 0 &&
+            FarmGuard.Strafe(810, 555, Bar(-180, 455), true) < 0,
+            "matched slot centre overrides star offset, including the direction of the sidestep");
+        Check(FarmGuard.Centred(-1, 900) && FarmGuard.Centred(-1, 1200) && !FarmGuard.Centred(-1, 865) &&
+            FarmGuard.Centred(1, 1030) && FarmGuard.Centred(1, 800) && !FarmGuard.Centred(1, 1055),
+            "stop a strafe inside the horizontal dead band or after crossing centre in either direction");
+        Check(FarmGuard.PullStepMs(0, false, false, false, false) == 0 &&
+            FarmGuard.PullStepMs(1, false, false, false, false) == 440 &&
+            FarmGuard.PullStepMs(2, false, false, false, false) == 480 &&
+            FarmGuard.PullStepMs(1, true, false, false, false) == 0 &&
+            FarmGuard.PullStepMs(1, false, true, false, false) == 0 &&
+            FarmGuard.PullStepMs(1, false, false, true, false) == 0 &&
+            FarmGuard.PullStepMs(1, false, false, false, true) == 0 &&
+            FarmGuard.PullStepMs(4, false, false, false, false) == 0,
+            "stationary first shot and at most one step per retry, never high, circling or at a fence");
+        Check(!FarmGuard.PullComplete(80, true, 0, 1000, 0, null, null) &&
+            !FarmGuard.PullComplete(80, true, 1, 1239, 1240, null, null) &&
+            FarmGuard.PullComplete(80, true, 1, 1240, 1240, null, null),
+            "a distant bar cannot skip a ranged opener or use a frame from before its observation window");
+        Check(FarmGuard.PullComplete(0, true, 1, 1400, 1240, null, null) &&
+            FarmGuard.PullComplete(100, false, 0, 1000, 1240, null, null) &&
+            !FarmGuard.PullComplete(null, true, 4, 2000, 1240, null, null),
+            "a fresh bar stops a pull step immediately, no shot count can stand in for a bar");
+        Check(!FarmGuard.PullComplete(100, true, 1, 1400, 1240, .5, Bar(0, 450)) &&
+            FarmGuard.PullComplete(100, true, 1, 1400, 1240, .52, Bar(0, 450)) &&
+            FarmGuard.PullComplete(112, true, 1, 1400, 1240, .5, Bar(0, 450, 112)) &&
+            FarmGuard.PullComplete(100, true, 2, 1400, 1240, .5, Bar(0, 450)),
+            "an existing distant bar needs damage, closer range or one more shot before handoff");
+        Check(FarmGuard.Melee(true, false, 3600, false) == MeleeOpening.Approach &&
+            FarmGuard.Melee(true, false, 2450, true) == MeleeOpening.Probe &&
+            FarmGuard.Melee(true, true, 1900, false) == MeleeOpening.Finish &&
+            FarmGuard.Melee(true, false, 280, true) == MeleeOpening.Finish &&
+            FarmGuard.Melee(false, true, 180, true) == MeleeOpening.Leave,
+            "melee walks before probing and saves one final hit for an orbit or the end of the approach");
+        Check(FarmGuard.Melee(true, false, 590, false) == MeleeOpening.Finish &&
+            FarmGuard.Melee(true, false, 591, false) == MeleeOpening.Approach,
+            "leave enough time for the longest approach sidestep and a stationary final hit");
+        Check(FarmGuard.HighTarget(960, 159) && !FarmGuard.HighTarget(960, 160) &&
+            !FarmGuard.HighTarget(1105, 100) && !FarmGuard.HighTarget(960, 951) && !FarmGuard.HighTarget(1700, 400),
+            "jump only for a high star beyond the ellipse after horizontal centering");
+        Check(FarmGuard.AboveView(1105, 100) && FarmGuard.AboveView(960, 159) &&
+            !FarmGuard.AboveView(960, 160) && !FarmGuard.AboveView(1800, 420) && !FarmGuard.AboveView(960, 951),
+            "high stars stop forward steps even outside the narrower jump window");
+        static Target Bar(int dx, int y, int total = 100) => new(960 + dx, y, 1, 1, 50, total);
+        Check(Target.LockedBar([Bar(0, 563)], 960, 550) == null &&
+            Target.LockedBar([Bar(3, 562)], 960, 550) == Bar(3, 562) &&
+            Target.LockedBar([Bar(0, 800), Bar(6, 472)], 960, 550) == Bar(6, 472),
+            "only allow 12 pixels below the star even if another bar is exactly in column");
+        Check(Target.LockedBar([Bar(-3, 502, 82), Bar(3, 478, 120)], 960, 550) == Bar(3, 478, 120) &&
+            Target.LockedBar([Bar(3, 478, 120), Bar(-3, 502, 82)], 960, 550) == Bar(3, 478, 120) &&
+            Target.LockedBar([Bar(71, 460), Bar(-3, 499)], 960, 550) == Bar(-3, 499),
+            "match the nearest column, favouring the larger complete slot on ties");
+        Check(Target.LockedBar([Bar(0, 90) with { FixedBar = true }, Bar(130, 445, 114)], 960, 550) == null,
+            "neither a fixed strip nor a distant column belongs to the star");
+        var slot = Bar(39, 402, 162) with { Width = 0 };
+        var sliver = slot with { Width = 3 };
+        var tail = new LastSliver();
+        tail.Remember(100, sliver, 999, 512);
+        Check(!tail.TryHit(100, 999, 512, [slot]) && tail.TryHit(220, 1000, 514, [slot]) &&
+            !tail.TryHit(460, 999, 512, [slot]) && tail.TryHit(520, 999, 512, [slot]) &&
+            !tail.TryHit(840, 999, 512, [slot]), "two spaced stationary probes at most after a measured low bar");
+        tail.Remember(100, slot, 999, 512);
+        Check(!tail.Pending(200), "an unknown fill cannot authorize its own follow-up");
+        tail.Remember(100, sliver with { Width = 17 }, 999, 512);
+        Check(!tail.Pending(200), "no cap probe above the last tenth of the bar");
+        tail.Remember(100, sliver, 999, 512);
+        Check(!tail.TryHit(220, 1099, 512, [slot with { CenterX = 1099 }]) &&
+            !tail.TryHit(340, 999, 512, [slot]), "a lock jump clears the old evidence even if the next slot fits");
+        tail.Remember(100, sliver, 999, 512);
+        Check(!tail.TryHit(220, 999, 512, [slot with { CenterY = 340 }]), "a different star-to-slot offset is not a cap");
+        tail.Remember(100, sliver, 999, 512);
+        Check(!tail.TryHit(220, 999, 512, [slot with { TotalWidth = 100 }]), "a different slot scale is not a cap");
+        tail.Remember(100, sliver, 999, 512);
+        Check(!tail.TryHit(220, 999, 512, []) && !tail.Pending(380), "a star without a track cannot extend combat");
+        tail.Remember(100, sliver, 999, 512);
+        Check(!tail.TryHit(951, 999, 512, [slot]), "the last measured sliver expires");
+        Check(Target.LockedBar([slot], 999, 512) == slot &&
+            Target.LockedBar([slot], 1050, 512) == null && Target.LockedBar([slot], 999, 750) == null &&
+            Target.LockedBar([sliver], 999, 512) == sliver && Target.LockedBar([sliver], 999, 370) == null,
+            "an inferred slot needs a star close to its column and below the bar");
+        Check(slot.FillText == "?/162" && !FarmGuard.LowMob(999, 512, 0, 162) &&
+            !FarmGuard.ShinyStep(slot, true) && !FarmGuard.ShinyStep(sliver, true) &&
+            FarmGuard.Strafe(1420, 512, slot with { CenterX = 1420 }, true) == 0,
+            "a slot alone is neither a measured kill candidate nor a movement target");
+        Check(!FarmGuard.PullComplete(null, true, 2, 1400, 1240, .5, null) &&
+            FarmGuard.PullComplete(90, true, 1, 1400, 1240, .5, slot with { TotalWidth = 90 }),
+            "resume the rotation on a matching sliver after a stationary probe");
+        var near = Bar(-11, 210, 252);
+        var far = Bar(98, 387, 100);
+        Check(FarmGuard.ShinyStep(far, false) &&
+            !FarmGuard.ShinyStep(Target.LockedBar([far, near], 960, 393), false) &&
+            FarmGuard.ShinyStep(near, true) && !FarmGuard.ShinyStep(null, true) &&
+            !FarmGuard.ShinyStep(far with { FixedBar = true }, true),
+            "S keeps its combo step but cannot close on a different bar while locked");
+        Check(FarmGuard.OpeningWidth(true, true, null) == null &&
+            FarmGuard.OpeningWidth(true, true, 73) == 73 &&
+            FarmGuard.OpeningWidth(true, false, null) == 0 &&
+            FarmGuard.OpeningWidth(false, true, null) == null && FarmGuard.OpeningWidth(false, false, null) == null,
+            "a pull needs its lock even when the broad contour or another bar survives");
+        Check(FarmGuard.IgnoreReleasedBar(false, null, 73, false) &&
+            !FarmGuard.IgnoreReleasedBar(false, null, 123, true) &&
+            FarmGuard.IgnoreReleasedBar(true, null, 123, true) &&
+            !FarmGuard.IgnoreReleasedBar(true, 123, 73, true) &&
+            FarmGuard.IgnoreReleasedBar(true, 73, 123, true) &&
+            !FarmGuard.IgnoreReleasedBar(true, 73, 123, false),
+            "a released distant bar cannot restart combat or mask a newly locked nearby mob");
+        Check(FarmGuard.DistantAtEdge(true, FarmGuard.SlotWidth(71, 3)) &&
+            FarmGuard.DistantAtEdge(true, 81) && !FarmGuard.DistantAtEdge(true, 82) &&
+            !FarmGuard.DistantAtEdge(true, FarmGuard.SlotWidth(7, 5)) &&
+            !FarmGuard.DistantAtEdge(false, 73) && !FarmGuard.DistantAtEdge(true, 0),
+            "use the entire slot to release distant edge targets, never an unknown or a short red remainder");
+        Check(FarmGuard.CanFollowLock(3, 860, 1000, false) &&
+            !FarmGuard.CanFollowLock(2, 1000, 1000, false) && !FarmGuard.CanFollowLock(4, 859, 1000, false) &&
+            !FarmGuard.CanFollowLock(4, 1000, 1000, true) && !FarmGuard.CanFollowLock(5, null, 1000, false),
+            "only a recent central low bar allows early follow-up on a visible lock after three misses");
+        var area = new FarmStation(0, 8, 12);
+        SweepMath();
+        Apap.Core.WorldPoint[][] walls = [[new(2,-1),new(2.1,-1),new(2.1,1),new(2,1)]];
+        Check(area.Limit(default, new(8,0), walls) == StationLimit.Inside &&
+            area.Limit(default, new(9,0), walls) == StationLimit.Soft &&
+            area.Limit(default, new(13,0), walls) == StationLimit.Hard &&
+            area.Limit(default, new(2,0), walls) == StationLimit.Hard, "hard exclusion takes precedence");
+        Check(!area.CanStep(default, default, new(4,0), walls) &&
+            area.CanStep(default, default, new(0,4), walls) &&
+            !area.CanStep(default, new(0,7), new(0,9), walls), "test the entire proposed step before moving");
+        var concave = area with { Inner = [new(-1,-1),new(5,-1),new(5,2),new(3,2),new(3,0),new(2,0),new(2,2),new(-1,2)] };
+        Check(!concave.CanStep(default, new(0,1), new(4,1), null) &&
+            concave.CanStep(default, new(0,-.5), new(4,-.5), null), "both endpoints can be inside a concave fence");
+        var damage = new DamageFeedback();
+        damage.Attack(0);
+        Check(!damage.Missed(0, 90, 100), "first health ratio is a baseline");
+        damage.Attack(1200);
+        damage.Attack(2400);
+        Check(!damage.Missed(3199, 180, 200) && damage.Missed(3200, 180, 200) &&
+            !damage.Missed(3300, 176, 200),
+            "damage ends the miss even when the bar size changes");
+        Check(!damage.Missed(4300, 176, 200), "a long attack gap resets damage feedback");
+        damage.Attack(7500);
+        Check(!damage.Missed(7501, 176, 200), "a long wait is not a series of missed attacks");
+
         Check(LandingScan.Approaching(default, new(9, 0), new(12, 0), 100, 6.5) &&
             !LandingScan.Approaching(default, new(9, 0), new(12, 0), 0, 6.5), "release lead includes frame age");
         Check(!LandingScan.Approaching(default, new(9, 0), new(-20, 0), 100, 6.5) &&
             !LandingScan.Approaching(default, new(9, 0), new(0, 20), 100, 6.5) &&
             !LandingScan.Approaching(default, new(9, 0), new(20, 0), 301, 6.5) &&
             !LandingScan.Approaching(default, new(11, 0), new(30, 0), 200, 6.5), "ignore receding, lateral, stale and excessive lead");
+        var stopped = new LandingScan(1000, 1000, 3, stopped: true);
+        stopped.ObserveStop(default, 1020);
+        Check(!stopped.TakeBrake(1100) && !stopped.Settled, "the shared controller already braked, still require rest");
+        stopped.ObserveStop(default, 1250);
+        Check(stopped.Settled && stopped.NextSlot(2499) == null && stopped.NextSlot(2500) == 0,
+            "one fresh stop check, then the landing party scan");
         var stop = new LandingScan(0, 1000, 3);
         stop.TakeBrake(1100);
         stop.ObserveStop(default, 1150);
@@ -44,6 +273,17 @@ internal static partial class Program
             "resume keeps the slot sequence and restores an observation interval");
         Check(!landing.Complete(13499) && landing.Complete(13500) && landing.NextSlot(15000) == null,
             "observe the last slot before dismounting and never cycle twice");
+        var delayed = new LandingScan(0, 0, 3, stopped: true);
+        Check(delayed.NextSlot(1500, 2) == 0, "default S still begins on the first party key");
+        delayed.Requested(1500, 2, 1);
+        Check(delayed.Observe(2700, 2) == ChangeResult.Missed && delayed.NextSlot(3000, 2) == null &&
+            delayed.NextSlot(3500, 2) == 0, "a visible miss delays a single retry to two seconds");
+        delayed.Requested(3500, 2, 1);
+        Check(delayed.Observe(4700, 2) == ChangeResult.Missed && delayed.NextSlot(5000, 2) == 1 &&
+            delayed.NextSlot(6500, 2) == 2, "failed retry cannot trap S at the same party slot");
+        delayed.Requested(6500, 2, 3);
+        Check(delayed.Observe(7700, 2) == ChangeResult.Missed && delayed.NextSlot(8500, 3) == 0,
+            "a late change cancels the retry without restarting the whole party scan");
         Check(!FarmGuard.LaunchFix(1100, 999, 1000) && FarmGuard.LaunchFix(1500, 1000, 1000) &&
             !FarmGuard.LaunchFix(1501, 1000, 1000) && !FarmGuard.LaunchFix(1000, 1001, 1000),
             "launch requires a recent position from this mount attempt, never the previous leg");
@@ -55,6 +295,14 @@ internal static partial class Program
         settle.Reset();
         Check(!settle.Ready(9000, false), "A pause or unavailable view cannot finish the landing delay");
         var search = new LockSearch();
+        Check(FarmGuard.StarRadiusSquared(960, 555) == 0 && FarmGuard.StarRadiusSquared(1620, 555) == 1 &&
+            FarmGuard.StarRadiusSquared(960, 159) > 1, "v92 edge loss uses a 660 by 395 ellipse");
+        Check(FarmGuard.LowMob(960, 555, 15, 228) && FarmGuard.LowMob(1620, 555, 25, 100) &&
+            !FarmGuard.LowMob(1621, 555, 15, 228) && !FarmGuard.LowMob(960, 555, 64, 204) &&
+            !FarmGuard.LowMob(960, 555, 0, 0), "only a measured low slot inside the lock ellipse is eligible");
+        Check(Enumerable.Range(0, 4).Select(i => FarmGuard.ProbeOffset(false, i, 3.2)).SequenceEqual([0, 140, -280, 0]) &&
+            Enumerable.Range(0, 4).Select(i => FarmGuard.ProbeOffset(true, i, 3.2)).SequenceEqual([192, -384, 576, 0]),
+            "nearby probes use pixels, wide probes use calibrated relative angles");
         LockAction Probe(long ms, bool star = false, bool target = false, bool exhausted = false) =>
             search.Observe(ms, star, target, exhausted);
         Check(Probe(0) == LockAction.Probe && Probe(999, target: true) == LockAction.Wait &&
@@ -95,9 +343,21 @@ internal static partial class Program
             Probe(17999) == LockAction.Wait && Probe(18000) == LockAction.Scan,
             "Landing retries use absolute offsets even when the first frame arrives late");
         search.Start(opening: true, landingAt: 0);
-        Check(Probe(2500) == LockAction.Probe && Probe(5000, true) == LockAction.Wait &&
+        Check(Probe(2500) == LockAction.Probe && search.CanCheckOpener(3700) && !search.CanCheckOpener(4351) &&
+              Probe(5000, true) == LockAction.Wait && !search.CanCheckOpener(5100) &&
             Probe(7000) == LockAction.Wait && Probe(9000, true, true) == LockAction.Engage && search.Attempts == 1,
             "A star cancels all remaining landing probes, including a probe due this frame");
+        search.Start(opening: true, landingAt: 0);
+        Check(Probe(2630) == LockAction.Probe && !search.CanCheckOpener(4500) &&
+            Probe(5000) == LockAction.Probe && search.CanCheckOpener(5100) && !search.CanCheckOpener(6351) &&
+            Probe(7000) == LockAction.Probe && !search.CanCheckOpener(7100),
+            "a two-second opener retry fits after probe two without moving any landing probe");
+        search.Start(opening: true);
+        Check(Probe(0) == LockAction.Probe && !search.CanCheckOpener(100) && Probe(1000) == LockAction.Scan,
+            "a walking S entry does not delay its scan to recheck the opener");
+        search.Start();
+        Check(Probe(0) == LockAction.Probe && !search.CanCheckOpener(100),
+            "residual searches never request a party switch");
         search.Start(opening: true, landingAt: 0);
         Probe(2500);
         search.Delay(3000);
@@ -262,11 +522,8 @@ internal static partial class Program
         var points = new Route("line", "line", "map", "1", 1,
             [new(0, 0, WaypointKind.Pass), new(30, 0, WaypointKind.Pass), new(60, 0), new(90, 0, WaypointKind.Pass), new(95, 0)],
             Flight: true, Purpose: RoutePurpose.FarmShiny, SpatialVersion: 1);
-        Check(FarmPath.NearestCombatZone(points, 1, new(20, 0), 48) == 2, "nearest combat point inside the early engage radius");
-        Check(FarmPath.NearestCombatZone(points, 1, new(20, 0), 35) == -1, "a combat point beyond the radius is not engaged early");
-        Check(FarmPath.NearestCombatZone(points, 4, new(95, 0), 48) == 4, "the combat point being approached counts");
-        var longer = points with { Points = [.. points.Points, new(120, 0, WaypointKind.Pass), new(130, 0)] };
-        Check(FarmPath.NearestCombatZone(longer, 6, new(60, 0), 48) == 4, "a combat point more than three behind is not engaged");
+        Check(points.Points.Select(points.CombatStop).SequenceEqual([false, false, true, false, true]),
+            "only native S combat stops authorize landing, never a pass beside a combat stop");
         Check(FarmPath.ChainEnd(points, 0) == 2 && FarmPath.ChainEnd(points, 2) == 2 && FarmPath.ChainEnd(points, 3) == 4, "flight chain ends at a combat point");
         Close(FarmPath.EffectiveTimeout(25, 100), 16 + 100 / 6.5, "timeout grows with distance");
         Close(FarmPath.EffectiveTimeout(40, 0), 40, "a longer point limit is kept");
@@ -305,5 +562,121 @@ internal static partial class Program
             "three of four frames confirm");
         confirm.Reset();
         Check(!confirm.Push(true) && !confirm.Push(true), "reset empties the window");
+    }
+
+    private static void CheckSpecialConfirmation()
+    {
+        var check = new SpecialConfirmation();
+        SpecialProof See(long at, bool dual = true, bool aligned = false, double x = 12) =>
+            check.Observe(at, x, 22, dual, aligned);
+        Check(See(100) == SpecialProof.None && See(100) == SpecialProof.None && See(249) == SpecialProof.None &&
+            See(250) == SpecialProof.World, "two separate dual observations at least 150 ms apart");
+        check.Reset();
+        Check(See(100) == SpecialProof.None && See(250, false) == SpecialProof.None &&
+            See(400) == SpecialProof.World, "allow a brief obstruction before the next paired sighting");
+        check.Reset();
+        Check(See(0) == SpecialProof.None && See(200, x: 34) == SpecialProof.None &&
+            See(1400, x: 34) == SpecialProof.None, "do not pool different pins or old sightings");
+        check.Reset();
+        Check(Enumerable.Range(0, 9).All(i => See(i * 200, false) == SpecialProof.None),
+            "repeated single-detector hits cannot hold a line");
+        check.Reset();
+        Check(See(100, false, true) == SpecialProof.None && See(280, false, true) == SpecialProof.None &&
+            See(460, false, true) == SpecialProof.None && See(640, false) == SpecialProof.None &&
+            See(820, false, true) == SpecialProof.Templates, "both minimap detectors agree on four of five samples");
+        check.Reset();
+        var strict = new FarmPreset(true, null, 140, 0, 1, RequireWorld: true);
+        Check(Enumerable.Range(0, 7).All(i => check.Observe(200 * i, 12, 22, false, true, strict) == SpecialProof.None) &&
+            check.Observe(1500, 12, 22, true, false, strict) == SpecialProof.None &&
+            check.Observe(1650, 12, 22, true, false, strict) == SpecialProof.World,
+            "world-only corroboration never accepts a minimap-only streak");
+        check.Reset();
+        var scored = strict with { RequireWorld = false, MinimapScore = .73 };
+        Check(Enumerable.Range(0, 6).All(i =>
+            check.Observe(200 * i, 12, 22, true, true, scored, .729) == SpecialProof.None) &&
+            check.Observe(1200, 12, 22, true, false, scored, .73) == SpecialProof.None &&
+            check.Observe(1400, 12, 22, true, false, scored, .74) == SpecialProof.World,
+            "weak pins cannot vote through either channel and the score floor is inclusive");
+        check.Reset();
+        Check(Enumerable.Range(0, 3).All(i =>
+            check.Observe(200 * i, 12, 22, false, true, scored, .75) == SpecialProof.None) &&
+            check.Observe(600, 12, 22, false, true, scored, .7) == SpecialProof.None &&
+            check.Observe(800, 12, 22, false, true, scored, .73) == SpecialProof.Templates,
+            "an optional score floor preserves the four-of-five template rule");
+    }
+
+    private static void CheckWalkingLock()
+    {
+        var walk = new WalkingLock();
+        WalkDecision See(long time, bool star = true) => walk.Observe(time, time, star, 90000);
+        Check(See(0, false) == WalkDecision.Walk && See(100) == WalkDecision.Hold &&
+            See(100) == WalkDecision.Hold && See(200) == WalkDecision.Unlock,
+            "stop at the first marker and toggle only on fresh confirmation");
+        walk.Pressed(200);
+        Check(See(549, false) == WalkDecision.Hold && See(550, false) == WalkDecision.Hold &&
+            See(650, false) == WalkDecision.Clear && !walk.Pending && walk.Attempts == 0,
+            "two fresh negatives after settling clear this lock and restore attempts");
+        Check(See(3700) == WalkDecision.Hold && See(3800) == WalkDecision.Unlock,
+            "a new lock on the same return can be released independently");
+        walk.Pressed(3800);
+        Check(See(4150) == WalkDecision.Hold && See(4250) == WalkDecision.Unlock, "first retry");
+        walk.Pressed(4250);
+        Check(See(4600) == WalkDecision.Hold && See(4700) == WalkDecision.Backoff &&
+            See(4800) == WalkDecision.Hold && See(5700, false) == WalkDecision.Hold &&
+            See(5800) == WalkDecision.Hold && See(5900) == WalkDecision.Unlock,
+            "a persistent star or a single dropout must not resume W during backoff");
+        walk.Pressed(5900);
+        Check(See(94000) == WalkDecision.Timeout, "a persistent lock obeys the fight timeout");
+        walk.Reset();
+        Check(!walk.Pending && See(95000, false) == WalkDecision.Walk, "leave no pending toggle after reset");
+        walk.Begin(96000);
+        Check(See(95999, false) == WalkDecision.Hold && See(96000, false) == WalkDecision.Hold &&
+            See(96100, false) == WalkDecision.Clear && walk.Attempts == 0,
+            "S exits without toggling when two fresh frames show no lock");
+        walk.Begin(97000);
+        Check(See(97000) == WalkDecision.Hold && See(97100) == WalkDecision.Unlock, "S exit detects residual lock");
+        walk.Pressed(97100);
+        Check(See(97450, false) == WalkDecision.Hold && See(97550) == WalkDecision.Hold &&
+            See(97650, false) == WalkDecision.Hold && See(97750, false) == WalkDecision.Clear,
+            "S exit waits through a one-frame marker dropout before navigation");
+    }
+
+    private static void CheckWalkingDirection()
+    {
+        var drift = new ForwardDrift();
+        const StuckSeverity ok = StuckSeverity.None;
+        // Real displacements translated to the origin of the return leg.
+        drift.Aim(new(0, 0));
+        Check(drift.Measure(new(-1.061, 16.726), new(-4.155, 19.415)) == ok &&
+            drift.Measure(new(-4.155, 19.415), new(-7.170, 22.066)) == StuckSeverity.Mild,
+            "two backwards displacements interrupt a return even at full walking speed");
+        drift.Reset(newLeg: false);
+        drift.Aim(new(0, 0));
+        Check(drift.Measure(new(-7.170, 22.066), new(-10.599, 25.055)) == ok &&
+            drift.Measure(new(-10.599, 25.055), new(-13.636, 27.769)) == StuckSeverity.Moderate,
+            "continued drift after local steering reset goes to existing relocation");
+        Check(drift.Measure(new(0, 12), new(0, 10)) == ok &&
+            drift.Measure(new(0, 10), new(0, 12)) == ok &&
+            drift.Measure(new(0, 12), new(0, 14)) == StuckSeverity.Mild,
+            "clear forward progress restores the local correction opportunity");
+        drift.Reset(newLeg: true);
+        Check(drift.Measure(new(0, 14), new(0, 16)) == ok, "a new leg forgets the preceding aim");
+        drift.Aim(new(8, 0));
+        Check(drift.Measure(new(0, 0), new(0, 2)) == ok &&
+            drift.Measure(new(0, 2), new(3, 2)) == ok, "an isolated sideways sample is not an orbit");
+        drift.Aim(new(3, 9));
+        Check(drift.Measure(new(3, 2), new(3, 5)) == ok, "a local detour may lead away from the destination");
+        drift.Aim(new(12, 5));
+        Check(drift.Measure(new(3, 5), new(6, 5)) == ok &&
+            drift.Measure(new(6, 5), new(6, 7)) == ok &&
+            drift.Measure(new(6, 7), new(6, 17)) == ok &&
+            drift.Measure(new(6, 17), new(6, 19)) == ok, "a turn or a jump in position breaks a drift streak");
+        drift.Aim(new(1, 0));
+        Check(drift.Measure(new(0, 0), new(-2, 0)) == ok, "an aim inside the sample radius is inconclusive");
+        drift.Aim(new(10, 0));
+        Check(drift.Measure(new(0, 0), new(-1.39, 0)) == ok &&
+            drift.Measure(new(0, 0), new(-1.4, 0)) == ok &&
+            drift.Measure(new(-1.4, 0), new(-10.4, 0)) == StuckSeverity.Mild,
+            "a new leg starts with a local correction, including both distance limits");
     }
 }

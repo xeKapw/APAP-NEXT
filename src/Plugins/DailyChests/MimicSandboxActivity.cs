@@ -88,7 +88,7 @@ internal sealed class MimicSandboxActivity : IActivity
             return StepResult.Continue;
         _lastSeq = frame.Sequence;
 
-        var snap = _vision.Inspect(frame, scene, now, detectObjects: true);
+        var snap = await _vision.InspectAsync(frame, scene, now, detectObjects: true, cancel).ConfigureAwait(false);
         cancel.ThrowIfCancellationRequested();
         run.Status("dailyChests.sandbox");
 

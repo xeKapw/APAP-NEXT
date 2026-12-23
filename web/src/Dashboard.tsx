@@ -34,6 +34,7 @@ export default function Dashboard() {
   const local = routesFor(home?.routes, 'patrol').filter(r => r.source === 'local')
   const eggs = today.marks.filter(m => m.kind === 'discovery.egg').length
   const specials = today.marks.filter(m => m.kind === 'discovery.special').length
+  const suspects = today.marks.filter(m => markerType(m) === 'suspect').length
   const finished = [...today.results.values()].filter(s => s === 'success').length
   const pending = checked.filter(row => today.results.get(row.id) !== 'success')
   const ready = !!home && !busy && !starting && !switchingMap
@@ -73,8 +74,8 @@ export default function Dashboard() {
       </section>
 
       <div className="overview-stats">
-        <Metric glyph={Sparkles} title={t('home.findings')} value={today.ready ? today.marks.length : '—'}
-          info={t('home.kinds', { specials, eggs })} tone="garden" click={() => setHistory('discoveries')}/>
+        <Metric glyph={Sparkles} title={t('home.findings')} value={today.ready ? today.marks.length - suspects : '—'}
+          info={t('home.kinds', { specials, eggs, suspects })} tone="garden" click={() => setHistory('discoveries')}/>
         <Metric glyph={Route} title={t('home.local')} value={local.length}
           info={t('home.localMap', { name: mapName(currentMap), n: local.filter(r => r.mapId === currentMap).length })}
           tone="lagoon" click={() => go(disabledPlugins.includes('editor') ? 'map' : 'editor')}/>

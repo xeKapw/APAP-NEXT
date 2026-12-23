@@ -33,16 +33,20 @@ public sealed record ChestHandoffOptions
     public int CombatTurnSettleMs { get; init; } = 90;
     public double SweepStepDeg { get; init; } = 45;
     public bool SweepFullCircle { get; init; } = false;
-    public int MaxSweepTurnsPerAngle { get; init; } = 5;
+    public int InitialSweepMaxTurns { get; init; } = 6;
+    public int MaxSweepTurnsPerAngle { get; init; } = 2;
     public double AimToleranceDeg { get; init; } = 5;
+    public double SweepAimToleranceDeg { get; init; } = 12.0;
     public double DashAimToleranceDeg { get; init; } = 3.0;
     public int ConfirmedBearingTtlMs { get; init; } = 2500;
     public double PreDashDropMeters { get; init; } = 0.0;
     public double PreDashMinViewpointAltMeters { get; init; } = 1.2;
     public int PreDashSettleMs { get; init; } = 150;
     public double OverheadDropRadiusMeters { get; init; } = 2.0;
-    public double OverheadRepositionClimbMeters { get; init; } = 1.0;
+    public double OverheadRepositionClimbMeters { get; init; } = 1.8;
     public int OverheadRepositionMaxHops { get; init; } = 3;
+    public int OverheadRepositionMaxTurns { get; init; } = 6;
+    public double OverheadRepositionAimToleranceDeg { get; init; } = 10.0;
     public int OverheadRepositionMinHopMs { get; init; } = 140;
     public int OverheadRepositionMaxHopMs { get; init; } = 800;
     public int OverheadRepositionBudgetMs { get; init; } = 4500;
@@ -56,6 +60,7 @@ public sealed record ChestHandoffOptions
     public int MinForwardMs { get; init; } = 0;
     public int MaxForwardMs { get; init; } = 520;
     public int BrakeMs { get; init; } = 55;
+    public int PromptBrakeMs { get; init; } = 140;
     public int BrakeSettleMs { get; init; } = 400;
     public int PromptBrakeSettleMs { get; init; } = 220;
     public int DashMaxMs { get; init; } = 1200;
@@ -77,6 +82,10 @@ public sealed record ChestHandoffOptions
     public int WalkVisualMaxSteps { get; init; } = 6;
     public int WalkVisualMinStepMs { get; init; } = 220;
     public int WalkVisualMaxStepMs { get; init; } = 450;
+    public int WalkVisualBlindFollowMaxSteps { get; init; } = 1;
+    public double WalkBearingFilterMinDistMeters { get; init; } = 2.0;
+    public double WalkBearingMaxOffsetDeg { get; init; } = 95.0;
+    public double WalkMapStopRadiusMeters { get; init; } = 1.2;
     public int DismountRetryMs { get; init; } = 1200;
     public int ApproachBudgetMs { get; init; } = 8000;
     public double ApproachStallProgressMeters { get; init; } = 0.5;
@@ -88,7 +97,9 @@ public sealed record ChestHandoffOptions
     public int TouchdownLimitMs { get; init; } = 1800;
     public int DismountSettleMs { get; init; } = 450;
     public int AirInteractFallbackMs { get; init; } = 2000;
-    public int AirInteractPromptGoneFallbackMs { get; init; } = 4500;
+    public int AirInteractOvershootFallbackMs { get; init; } = 2500;
+    public double AirInteractOvershootMeters { get; init; } = 3.5;
+    public int AirInteractPromptGoneFallbackMs { get; init; } = 7500;
     public int RewardMinYuni { get; init; } = 200;
     public string DismountKey { get; init; } = "T";
     public string SkillEKey { get; init; } = "E";
@@ -116,7 +127,6 @@ public sealed record ChestHandoffOptions
             !double.IsFinite(MaxStandingSlopeRatio) || MaxStandingSlopeRatio is < 0 or > 2.0 ||
             MaxStandingSlopeDeltaMeters < SurfaceToleranceMeters || MaxStandingSlopeDeltaMeters > 20.0 ||
             MaxVerticalHoldMs is < 500 or > 2000 ||
-            MaxVerticalHoldMs <= (int)Math.Ceiling(Math.Max(Flight.AscendDeadSeconds, Flight.DescendDeadSeconds) * 1000) + 100 ||
             !double.IsFinite(EmptyTouchdownDepthMeters) || EmptyTouchdownDepthMeters is < 1.0 or > 20.0 ||
             EmptyTouchdownMaxHoldMs is < 500 or > 2500 ||
             EmptyTouchdownSettleMs is < 100 or > 1500 ||
@@ -128,6 +138,8 @@ public sealed record ChestHandoffOptions
             !double.IsFinite(SafeDismountMaxProbeMeters) || SafeDismountMaxProbeMeters is < 2.0 or > 20.0 ||
             !double.IsFinite(SafeDismountMarginMeters) || SafeDismountMarginMeters is < 0.0 or > 3.0 ||
             !double.IsFinite(DashAimToleranceDeg) || DashAimToleranceDeg <= 0 || DashAimToleranceDeg > AimToleranceDeg ||
+            !double.IsFinite(SweepAimToleranceDeg) || SweepAimToleranceDeg < AimToleranceDeg ||
+            SweepAimToleranceDeg * 2 >= SweepStepDeg || SweepStepDeg + 2 * SweepAimToleranceDeg > HorizontalFovDeg ||
             ConfirmedBearingTtlMs is < 500 or > 10000 ||
             !double.IsFinite(PreDashDropMeters) || PreDashDropMeters is < 0 or > 4.0 ||
             !double.IsFinite(PreDashMinViewpointAltMeters) || PreDashMinViewpointAltMeters is < 0.2 or > 8.0 ||
@@ -135,6 +147,8 @@ public sealed record ChestHandoffOptions
             !double.IsFinite(OverheadDropRadiusMeters) || OverheadDropRadiusMeters is < 0.8 or > 4.0 ||
             !double.IsFinite(OverheadRepositionClimbMeters) || OverheadRepositionClimbMeters is < 0 or > 3.0 ||
             OverheadRepositionMaxHops is < 1 or > 6 ||
+            OverheadRepositionMaxTurns is < 2 or > 10 ||
+            !double.IsFinite(OverheadRepositionAimToleranceDeg) || OverheadRepositionAimToleranceDeg is < 3.0 or > 25.0 ||
             OverheadRepositionMinHopMs is < 60 or > 500 ||
             OverheadRepositionMaxHopMs < OverheadRepositionMinHopMs || OverheadRepositionMaxHopMs > 1500 ||
             OverheadRepositionBudgetMs is < 1000 or > 12000 ||
@@ -150,14 +164,23 @@ public sealed record ChestHandoffOptions
             SettleMs is < 500 or > 1000 ||
             NudgeRounds is < 1 or > 4 || LaunchRetries is < 1 or > 2 ||
             ApproachBudgetMs is <= 0 or > 30000 || ApproachStallLimit is < 1 or > 10 ||
+            InitialSweepMaxTurns is < 2 or > 10 ||
             MaxSweepTurnsPerAngle is < 1 or > 8 || MaxWalkTurns is < 1 or > 12 ||
             !double.IsFinite(WalkVisualStepDeg) || WalkVisualStepDeg is <= 0 or > 90 ||
             WalkVisualMaxTurns is < 1 or > 16 || WalkVisualMaxSteps is < 1 or > 12 ||
             WalkVisualMinStepMs is < 80 or > 1500 || WalkVisualMaxStepMs < WalkVisualMinStepMs || WalkVisualMaxStepMs > 2000 ||
+            WalkVisualBlindFollowMaxSteps is < 0 or > 3 ||
+            !double.IsFinite(WalkBearingFilterMinDistMeters) || WalkBearingFilterMinDistMeters is < 0.5 or > 8.0 ||
+            !double.IsFinite(WalkBearingMaxOffsetDeg) || WalkBearingMaxOffsetDeg is < 45.0 or > 180.0 ||
+            !double.IsFinite(WalkMapStopRadiusMeters) || WalkMapStopRadiusMeters is < 0.5 or > 3.0 ||
             DashMaxMs is < 500 or > 10000 || DashPulseMs is < 100 or > 1000 || DashMinOvershootMs < 0 ||
             WalkMaxStepMs is < 100 or > 2000 || WalkSettleMs <= 0 || WalkApproachBudgetMs is < 500 or > 20000 ||
             DismountRetryMs is < 300 or > 5000 ||
+            PromptBrakeMs is < 0 or > 500 ||
             AirInteractFallbackMs is < 500 or > 8000 ||
+            AirInteractOvershootFallbackMs < AirInteractFallbackMs ||
+            AirInteractOvershootFallbackMs > AirInteractPromptGoneFallbackMs ||
+            !double.IsFinite(AirInteractOvershootMeters) || AirInteractOvershootMeters is < 1.5 or > 10.0 ||
             AirInteractPromptGoneFallbackMs < AirInteractFallbackMs || AirInteractPromptGoneFallbackMs > 10000 ||
             RewardMinYuni is < 1 or > 100000 ||
             CameraMissingFallbackMs is <= 0 or > 10000 || MountUnknownLimitMs is <= 0 or > 10000 ||
@@ -199,21 +222,22 @@ public static class ChestFlightMath
         return validGround ?? chestZ;
     }
 
-    public static double AfterPulse(double altitude, double seconds, ChestPlannerOptions flight) =>
-        altitude + seconds * (seconds > 0 ? flight.AscendMetersPerSecond : flight.DescendMetersPerSecond);
+    // Legacy pulses represent steady motion. Only a complete hold pays startup time.
+    private static double PulseRate(double signedValue) =>
+        FlightSpeed.PredictVerticalSpeed(FlightSpeed.ReferencePanel,
+            signedValue > 0 ? VerticalDirection.Up : VerticalDirection.Down, AltitudeMode.Stop)!.Value;
 
-    // Stop-mode vertical holds include FlightSpeed's measured startup dead time before steady-state rate applies.
-    public static double AfterHold(double altitude, double seconds, ChestPlannerOptions flight, double? effectiveSpeed = null)
+    public static double AfterPulse(double altitude, double seconds, ChestPlannerOptions flight) =>
+        altitude + Math.Abs(seconds) * PulseRate(seconds);
+
+    public static int VerticalMs(double delta, ChestHandoffOptions options)
     {
-        if (seconds == 0) return altitude;
-        bool up = seconds > 0;
-        double dead = up ? flight.AscendDeadSeconds : flight.DescendDeadSeconds;
-        double effective = Math.Max(0, Math.Abs(seconds) - dead);
-        double speedScale = effectiveSpeed is { } s && double.IsFinite(s) && s is > 300 and < 2500
-            ? Math.Clamp(s / 900.0, 0.55, 1.85) : 1.0;
-        double rate = (up ? flight.AscendMetersPerSecond : flight.DescendMetersPerSecond) * speedScale;
-        return altitude + Math.CopySign(effective * rate, seconds);
+        if (!double.IsFinite(delta) || Math.Abs(delta) <= options.AltitudeToleranceMeters) return 0;
+        return Math.Sign(delta) * (int)Math.Clamp(Math.Round(1000 * delta / PulseRate(delta)), 1, options.VerticalPulseMs);
     }
+
+    public static double AfterHold(double altitude, double seconds, ChestPlannerOptions flight, double? effectiveSpeed = null) =>
+        altitude + FlightSpeed.Meters(seconds, AltitudeMode.Stop) * FlightSpeed.Scale(effectiveSpeed);
 
     // GroundTravel has already consumed the arrival waypoint's signed AltitudeSeconds.
     public static double ArrivalZ(double takeoffGroundZ, ReadOnlySpan<Waypoint> throughArrival, ChestHandoffOptions options,
@@ -229,36 +253,18 @@ public static class ChestFlightMath
         return z;
     }
 
-    public static int VerticalMs(double delta, ChestHandoffOptions options)
-    {
-        if (Math.Abs(delta) <= options.AltitudeToleranceMeters) return 0;
-        double speed = delta > 0 ? options.Flight.AscendMetersPerSecond : options.Flight.DescendMetersPerSecond;
-        return Math.Sign(delta) * (int)Math.Clamp(Math.Round(1000 * Math.Abs(delta) / speed), 1, options.VerticalPulseMs);
-    }
-
-    // Computes a single continuous hold duration matching AfterHold startup dead time and steady-state speed.
     public static int VerticalHoldMs(double delta, ChestHandoffOptions options, double? effectiveSpeed = null)
     {
         if (!double.IsFinite(delta) || Math.Abs(delta) <= options.AltitudeToleranceMeters) return 0;
-        bool up = delta > 0;
-        double speedScale = effectiveSpeed is { } s && double.IsFinite(s) && s is > 300 and < 2500
-            ? Math.Clamp(s / 900.0, 0.55, 1.85) : 1.0;
-        double rate = (up ? options.Flight.AscendMetersPerSecond : options.Flight.DescendMetersPerSecond) * speedScale;
-        double dead = up ? options.Flight.AscendDeadSeconds : options.Flight.DescendDeadSeconds;
-        int rawMs = (int)Math.Round(1000 * (dead + Math.Abs(delta) / rate));
-        return Math.Sign(delta) * Math.Clamp(rawMs, 1, options.MaxVerticalHoldMs);
+        return Math.Sign(delta) * HoldMs(delta, effectiveSpeed, 1, options.MaxVerticalHoldMs);
     }
 
-    public static int TouchdownHoldMs(double depthMeters, double? effectiveSpeed, ChestHandoffOptions options)
-    {
-        if (!double.IsFinite(depthMeters) || depthMeters <= 0) return 0;
-        double speedScale = effectiveSpeed is { } s && double.IsFinite(s) && s is > 300 and < 2500
-            ? Math.Clamp(s / 900.0, 0.55, 1.85) : 1.0;
-        double rate = options.Flight.DescendMetersPerSecond * speedScale;
-        double dead = options.Flight.DescendDeadSeconds;
-        int rawMs = (int)Math.Round(1000 * (dead + depthMeters / rate));
-        return Math.Clamp(rawMs, 200, options.EmptyTouchdownMaxHoldMs);
-    }
+    public static int TouchdownHoldMs(double depthMeters, double? effectiveSpeed, ChestHandoffOptions options) =>
+        !double.IsFinite(depthMeters) || depthMeters <= 0 ? 0 :
+            HoldMs(-depthMeters, effectiveSpeed, 200, options.EmptyTouchdownMaxHoldMs);
+
+    private static int HoldMs(double delta, double? speed, int min, int max) =>
+        (int)Math.Clamp(Math.Round(1000 * Math.Abs(FlightSpeed.Seconds(delta / FlightSpeed.Scale(speed)))), min, max);
 
     // Dense 7x7 (49-point, +-1.5m at 0.5m step) walkability, ground-obstacle, and flatness audit within 4.0m drop.
     // Ignores overhead roofs/canopies above viewpointZ so open ground beneath high trees remains eligible.
@@ -416,14 +422,22 @@ public static class ChestFlightMath
     {
         double delta = clearLaunchLiftMeters - flight.TakeoffInitialLiftMeters;
         if (!double.IsFinite(delta) || Math.Abs(delta) <= 0.25) return 0;
-        bool up = delta > 0;
-        double rate = up ? flight.AscendMetersPerSecond : flight.DescendMetersPerSecond;
-        double dead = up ? flight.AscendDeadSeconds : flight.DescendDeadSeconds;
-        return Math.CopySign(Math.Round(dead + Math.Abs(delta) / rate, 2), delta);
+        return Math.Round(FlightSpeed.Seconds(delta), 2);
+    }
+
+    public static bool MatchesWalkBearing(WorldPoint position, WorldPoint chest, double? heading,
+        ChestDetectionBox box, ChestHandoffOptions options)
+    {
+        if (heading is not double cam || !double.IsFinite(cam)) return true;
+        double dist = position.DistanceTo(chest);
+        if (dist < options.WalkBearingFilterMinDistMeters) return true;
+        double bearing = cam + (box.CenterX - .5) * options.HorizontalFovDeg;
+        return Math.Abs(Geometry.Turn(bearing, Geometry.Bearing(position, chest))) <= options.WalkBearingMaxOffsetDeg;
     }
 
     public static WalkVisualPlan PlanWalkVisual(
-        ChestDetectionBox? box, int scanTurns, int visualSteps, int aimTurns, ChestHandoffOptions options)
+        ChestDetectionBox? box, int scanTurns, int visualSteps, int aimTurns, ChestHandoffOptions options,
+        int blindSteps = 0, double distanceMeters = double.PositiveInfinity)
     {
         if (box != null)
         {
@@ -437,6 +451,10 @@ public static class ChestFlightMath
                 farFactor * (options.WalkVisualMaxStepMs - options.WalkVisualMinStepMs));
             return new("forward", 0, ms);
         }
+        if (visualSteps > 0 && visualSteps < options.WalkVisualMaxSteps &&
+            blindSteps < options.WalkVisualBlindFollowMaxSteps &&
+            double.IsFinite(distanceMeters) && distanceMeters <= 3.5)
+            return new("blind_forward", 0, options.WalkVisualMinStepMs);
         if (scanTurns < options.WalkVisualMaxTurns)
             return new("turn", options.WalkVisualStepDeg, 0);
         return new("done", 0, 0);
@@ -517,20 +535,46 @@ public static class ChestFlightMath
 
     // If pressing F while still airborne leaves the mount flying past the grace window without
     // reward or combat signals, drop out of AwaitReward and dismount to retry from the ground.
-    // Wait longer when the F prompt already disappeared (the game likely accepted the open animation).
+    // Wait longer when the F prompt already disappeared (the game likely accepted the open animation),
+    // unless the mount already overshot past AirInteractOvershootMeters (indicating a missed press).
     public static bool ShouldFallbackAirInteract(
         bool flying, bool awaitingReward, bool hasReward, bool hasThreat, bool alreadyUsed, long elapsedMs,
-        int fallbackMs, bool promptVisible = true, int? promptGoneFallbackMs = null)
+        int fallbackMs, bool promptVisible = true, int? promptGoneFallbackMs = null,
+        double? distanceToChestMeters = null, double overshootMeters = double.PositiveInfinity, int? overshootFallbackMs = null)
     {
-        int limit = promptVisible ? fallbackMs : Math.Max(fallbackMs, promptGoneFallbackMs ?? fallbackMs);
+        int limit;
+        if (promptVisible)
+            limit = fallbackMs;
+        else if (distanceToChestMeters is { } dist && double.IsFinite(dist) && dist > overshootMeters && overshootFallbackMs is { } overMs)
+            limit = Math.Max(fallbackMs, Math.Min(overMs, promptGoneFallbackMs ?? overMs));
+        else
+            limit = Math.Max(fallbackMs, promptGoneFallbackMs ?? fallbackMs);
         return flying && awaitingReward && !hasReward && !hasThreat && !alreadyUsed && elapsedMs >= limit;
     }
+
+    public static ChestCheckpointSpec ResolveEffectiveExitPolicy(ChestCheckpointSpec spec, int remainingUncompletedAfter) =>
+        remainingUncompletedAfter <= 0 && spec.ExitPolicy != ChestExitPolicy.SegmentEndTeleport
+            ? spec with { ExitPolicy = ChestExitPolicy.SegmentEndTeleport }
+            : spec;
+
+    public static bool IsAboveBottomHud(ChestDetectionBox box, double excludeY) =>
+        double.IsFinite(box.CenterY) && box.CenterY < excludeY;
+
+    public static bool MatchesCheckpointIdentity(ChestCheckpointSpec planned, ChestCheckpointSpec active) =>
+        planned.WaypointIndex == active.WaypointIndex &&
+        planned.ChestId == active.ChestId &&
+        planned.WaypointId == active.WaypointId;
 
     public static bool ShouldCompleteOnLateReward(bool everPressedInteract, RewardEvidence reward, int minYuni) =>
         everPressedInteract && reward.MeetsThreshold(minYuni);
 
     public static bool ShouldAbortDismount(int dismountTries, long elapsedSinceDismountMs, int retryMs, int maxTries = 3) =>
         dismountTries >= maxTries && elapsedSinceDismountMs >= retryMs;
+
+    public static bool CanDashOnFreshVisualCenter(
+        long visualCenteredAtMs, long nowMs, int ttlMs, bool hasCamera, long lostElapsedMs, int cameraMissingFallbackMs) =>
+        !hasCamera && visualCenteredAtMs > 0 && nowMs >= visualCenteredAtMs && nowMs - visualCenteredAtMs <= ttlMs &&
+        lostElapsedMs >= cameraMissingFallbackMs;
 
     public static bool MatchesSearchBearing(WorldPoint position, WorldPoint chest, double heading,
         ChestDetectionBox box, ChestHandoffOptions options)

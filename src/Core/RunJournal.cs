@@ -96,7 +96,7 @@ public sealed partial class RunJournal : IAsyncDisposable
             UPDATE discoveries SET note='farmShiny.hit.' || substr(note, 10) WHERE note LIKE 'farm.hit.%';
             """);
         // Existing installations keep their runs and samples. New rows carry stable route and map identities.
-        foreach (var column in new[] { "route_id", "map_id", "reason", "timing_key" })
+        foreach (var column in new[] { "route_id", "map_id", "reason", "timing_key", "profile" })
         {
             using var check = Query(db, "SELECT count(*) FROM pragma_table_info('runs') WHERE name=$0", column);
             if ((long)check.ExecuteScalar()! == 0)
@@ -178,13 +178,17 @@ public sealed partial class RunJournal : IAsyncDisposable
         "INSERT OR REPLACE INTO module_log VALUES ($0,$1,$2)", entry.AttemptId, entry.FlowId?.ToString(),
         System.Text.Json.JsonSerializer.Serialize(entry, JsonFile.Options)));
 
+    public Func<string>? CurrentProfile { get; init; }
+    private string Profile => CurrentProfile?.Invoke() ?? "";
+
     public void Begin(long id, string plugin, string name, int count, string routeId = "", string mapId = "", RunSlot slot = default)
     {
         long stamp = DateTimeOffset.Now.ToUnixTimeMilliseconds();
+        string profile = Profile;
         Enqueue(db => Execute(db, """
-            INSERT INTO runs (id,started,plugin,label,status,total,route_id,map_id,batch,slot,iteration,retry)
-            VALUES ($0,$1,$2,$3,'task.running',$4,$5,$6,$7,$8,$9,$10)
-            """, id, stamp, plugin, name, count, routeId, mapId, slot.Batch, slot.Index, slot.Round, slot.Retry));
+            INSERT INTO runs (id,started,plugin,label,status,total,route_id,map_id,batch,slot,iteration,retry,profile)
+            VALUES ($0,$1,$2,$3,'task.running',$4,$5,$6,$7,$8,$9,$10,$11)
+            """, id, stamp, plugin, name, count, routeId, mapId, slot.Batch, slot.Index, slot.Round, slot.Retry, profile));
     }
 
     public void Finish(long id, string status, int next, long durationMs, string reason = "", string? timingKey = null) => Enqueue(db =>
@@ -214,9 +218,9 @@ public sealed partial class RunJournal : IAsyncDisposable
         using var db = Open();
         using var cmd = Query(db, """
             SELECT route_id, status, goal, total FROM runs
-            WHERE plugin=$1 AND route_id<>'' AND status<>'task.running' AND started >= $0
+            WHERE plugin=$1 AND profile=$2 AND route_id<>'' AND status<>'task.running' AND started >= $0
             ORDER BY started DESC, id DESC
-            """, new DateTimeOffset(start).ToUnixTimeMilliseconds(), plugin);
+            """, new DateTimeOffset(start).ToUnixTimeMilliseconds(), plugin, Profile);
         using var rows = cmd.ExecuteReader();
         var results = new Dictionary<string, bool>();
         while (rows.Read())
@@ -226,26 +230,31 @@ public sealed partial class RunJournal : IAsyncDisposable
 
     public (int Count, long LastMs) Completions(string subject, DateOnly day)
     {
-        var prior = _completed.GetValueOrDefault(subject);
+        var prior = _completed.GetValueOrDefault(ProgressKeys.Store(Profile, subject));
         return (prior.Day == day ? prior.Count : 0, prior.LastMs);
     }
 
     public int Complete(long run, int goal, string subject, DateTimeOffset at)
     {
         var day = DateOnly.FromDateTime(at.LocalDateTime);
-        int count = Completions(subject, day).Count + 1;
+        string key = ProgressKeys.Store(Profile, subject);
+        var prior = _completed.GetValueOrDefault(key);
+        int count = prior.Day == day ? prior.Count + 1 : 1;
         long ms = at.ToUnixTimeMilliseconds();
-        _completed[subject] = (day, count, ms);
+        _completed[key] = (day, count, ms);
         Enqueue(db => Execute(db, "INSERT INTO completions VALUES ($0,$1,$2,$3,$4)",
-            run, goal, subject, day.ToString("O"), ms));
+            run, goal, key, day.ToString("O"), ms));
         return count;
     }
 
-    public void RecordCycle(string name, DateOnly day, string result, bool replaceExisting) => Enqueue(db =>
-        Execute(db, """
+    public void RecordCycle(string name, DateOnly day, string result, bool replaceExisting)
+    {
+        string key = ProgressKeys.Store(Profile, name);
+        Enqueue(db => Execute(db, """
             INSERT INTO cycles VALUES($0,$1,$2)
             ON CONFLICT(name,day) DO UPDATE SET result=excluded.result WHERE $3
-            """, name, day.ToString("O"), result, replaceExisting));
+            """, key, day.ToString("O"), result, replaceExisting));
+    }
 
     public Dictionary<string, string> Cycles(DateOnly day)
     {
@@ -253,7 +262,9 @@ public sealed partial class RunJournal : IAsyncDisposable
         using var command = Query(db, "SELECT name,result FROM cycles WHERE day=$0", day.ToString("O"));
         using var rows = command.ExecuteReader();
         var result = new Dictionary<string, string>();
-        while (rows.Read()) result[rows.GetString(0)] = rows.GetString(1);
+        string profile = Profile;
+        while (rows.Read())
+            if (ProgressKeys.Read(profile, rows.GetString(0)) is { } name) result[name] = rows.GetString(1);
         return result;
     }
 
@@ -363,8 +374,10 @@ public sealed partial class RunJournal : IAsyncDisposable
     private const string RunsWithCounts =
         "(SELECT runs.*, (SELECT count(*) FROM completions WHERE run=runs.id) AS completed FROM runs)";
 
-    public ResultPage<HistoryRow> History(int page, int size, string? plugin = null) =>
-        plugin == null ? Page(RunsWithCounts, page, size, HistoryItem)
+    public ResultPage<HistoryRow> History(int page, int size, string? plugin = null, string? profile = null) =>
+        plugin != null && profile != null
+            ? Page(RunsWithCounts + " WHERE plugin=$0 AND profile=$1", page, size, HistoryItem, plugin, profile)
+            : plugin == null ? Page(RunsWithCounts, page, size, HistoryItem)
             : Page(RunsWithCounts + " WHERE plugin=$0", page, size, HistoryItem, plugin);
 
     public ResultPage<HistoryRow> OtherHistory(int page, int size, string first, string second) =>
@@ -374,9 +387,9 @@ public sealed partial class RunJournal : IAsyncDisposable
     {
         using var db = Open();
         using var cmd = Query(db, $"""
-            SELECT * FROM {RunsWithCounts} WHERE plugin=$0 AND status<>'task.running'
+            SELECT * FROM {RunsWithCounts} WHERE plugin=$0 AND profile=$1 AND status<>'task.running'
             ORDER BY started DESC, id DESC LIMIT 1
-            """, plugin);
+            """, plugin, Profile);
         using var reader = cmd.ExecuteReader();
         return reader.Read() ? HistoryItem(reader) : null;
     }

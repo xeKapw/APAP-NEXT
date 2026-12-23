@@ -36,8 +36,8 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
   }
   if (r.kind === 'shutdown') return <>{number('seconds', 15, 300, 'wf.powerDelay')}<small>{t('wf.powerHint')}</small></>
   const schedule = <>
-    {!direct && number('repeats', 1, loop ? 999 : 99, loop ? 'wf.loopRounds' : 'wf.repeats')}
-    {!direct && number('gap', 0, 3600, loop ? 'wf.loopGap' : 'wf.gap')}
+    {number('repeats', 1, loop ? 999 : 99, loop ? 'wf.loopRounds' : 'wf.repeats')}
+    {number('gap', 0, 3600, loop ? 'wf.loopGap' : 'wf.gap')}
     {!loop && check('skip', 'wf.skip')}
   </>
   return <>
@@ -60,6 +60,8 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
         { n: lines.length })}</small>}
     </>}
     {r.kind === 'farm' && <>
+      {!direct && <label><input type="checkbox" checked={!!r.sharedFarm}
+        onChange={e => patch({ sharedFarm: e.target.checked })}/>{t('farm.sharedFarm')}</label>}
       <FarmOptions direct={direct} r={r} patch={patch} />
       {number('seconds', 1, 600, 'farm.limit')}{number('rounds', 1, 999, 'task.rounds')}
       <small>{t('farm.help')}</small>
@@ -125,7 +127,7 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
     {r.kind === 'dailyChests' && check('resume', 'dailyChests.resume')}
     {!r.millUntilEmpty && utilityKinds.some(kind => kind === r.kind) && number('rounds', 1, 999, 'task.rounds')}
     {r.kind === 'wait' && number('seconds', 1, 86400)}
-    {compact ? <details>
+    {direct ? null : compact ? <details>
       <summary>{r.repeats === 1 && !r.gap && !r.skip ? t('tools.advanced') :
         [t('wf.times', { n: r.repeats }), r.gap ? t('wf.interval', { n: r.gap }) : '', r.skip ? t('wf.skip') : ''].filter(Boolean).join(' · ')}</summary>
       {schedule}

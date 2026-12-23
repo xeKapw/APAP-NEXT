@@ -3,11 +3,11 @@
   "name": "010 花林幽境山洞补探",
   "mapId": "felis",
   "mapVersion": "1",
-  "revision": 2,
+  "revision": 3,
   "points": [
     {
-      "x": 424.9224448,
-      "y": 1479.1535948,
+      "x": 428.17550092,
+      "y": 1479.39456192,
       "kind": "takeoff",
       "radius": 16,
       "layer": 0,
@@ -17,10 +17,8 @@
         "x": 424.9224448,
         "y": 1479.1535948
       },
-      "vertical": {
-        "z": 262.03,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 1.23816934,
+      "altitudeMode": "stop"
     },
     {
       "x": 438.81196849,
@@ -29,10 +27,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 262.03,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 433.85302681,
@@ -41,10 +37,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 262.03,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 438.52959271,
@@ -53,18 +47,16 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 262.03,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     }
   ],
   "fences": [],
   "roads": [],
   "loop": false,
   "flight": true,
-  "previewOnly": true,
   "sourceId": "felis-010",
   "spatialVersion": 1,
-  "purpose": "patrol"
+  "purpose": "patrol",
+  "flightReference": 900
 }

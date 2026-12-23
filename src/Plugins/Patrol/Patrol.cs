@@ -9,7 +9,7 @@ public sealed class Patrol : IActivity
     public static bool Accepts(Job job) => !string.IsNullOrWhiteSpace(job.RouteId);
     private readonly GameSession _game;
     private readonly Route _route;
-    private readonly GroundTravel _travel;
+    private readonly IRouteTravel _travel;
     private readonly bool _levelFlight;
     private int _next;
     private int _skipped;
@@ -28,13 +28,13 @@ public sealed class Patrol : IActivity
         _game = game;
         _levelFlight = levelFlight;
         _route = route;
-        _travel = new GroundTravel(game, atlas, route);
+        _travel = RouteMovement.Open(game, atlas, route);
     }
 
     public void Reset(long releasedAt)
     {
         _game.Reset();
-        _travel.Reobserve(releasedAt);
+        _travel.Resume(releasedAt, _hint, _targetSet);
         _continuous = false;
     }
 
@@ -65,6 +65,7 @@ public sealed class Patrol : IActivity
         var arrival = await _travel.AdvanceAsync(frame, run, cancel).ConfigureAwait(false);
         cancel.ThrowIfCancellationRequested();
         if (arrival == Arrival.Approaching) return StepResult.Continue;
+        if (arrival == Arrival.Review) return StepResult.Review;
         if (arrival == Arrival.Unavailable) return StepResult.Unavailable;
         // A flight point the ladder could not pass is left out and the route goes on. Losing the mount,
         // a failed takeoff and a lost position still end the route.

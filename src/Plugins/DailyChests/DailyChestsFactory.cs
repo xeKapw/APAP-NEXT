@@ -21,7 +21,8 @@ public static class DailyChestsFactory
     public static bool HasBakedStaticNav(string mapId, string contentRoot, string userDataRoot) =>
         BakedPath(ChestCoordinateTransform.NormalizeMapId(mapId), contentRoot, userDataRoot) != null;
 
-    public static Plan ReadPlan(AtlasInfo atlas, NavMeshPack? mesh, string contentRoot, string userDataRoot)
+    public static Plan ReadPlan(AtlasInfo atlas, NavMeshPack? mesh, string contentRoot, string userDataRoot,
+        Func<string, string>? translateBoss = null, string locale = "zh-CN")
     {
         string mapId = ChestCoordinateTransform.NormalizeMapId(atlas.Id);
         string? configPath = FirstExisting(
@@ -38,6 +39,7 @@ public static class DailyChestsFactory
             ?? throw new DataError("dailyChests.templatesMissing");
         string json = File.ReadAllText(configPath);
         var (config, options) = ChestCoordinateTransform.ParseMapPlanConfigJson(json);
+        if (translateBoss != null) config = config.TranslateBosses(translateBoss, locale);
         Dictionary<string, ChestBakedStaticNav>? baked = null;
         if (mesh == null && BakedPath(mapId, contentRoot, userDataRoot) is { } path)
             baked = new() { [mapId] = ChestBakedStaticNav.ParseJson(File.ReadAllText(path), mapId) };
@@ -69,7 +71,7 @@ public static class DailyChestsFactory
         string? segmentId = null,
         Plan? plan = null,
         ReadText? readText = null,
-        string locale = "zh-CN")
+        string locale = "zh-CN", ReadChestLabels? labels = null)
     {
         plan ??= ReadPlan(atlas, game.NavMesh, contentRoot, userDataRoot);
 
@@ -99,10 +101,10 @@ public static class DailyChestsFactory
         {
             if (Environment.GetEnvironmentVariable("APAP_MIMIC_SANDBOX") == "1")
             {
-                vision = new ChestPerceptionEngine(new ChestVisionOptions(modelPath, templateDir) { MimicConfidence = 0.45 }, readText, locale);
+                vision = new ChestPerceptionEngine(new ChestVisionOptions(modelPath, templateDir) { MimicConfidence = 0.45 }, readText, locale, labels);
                 return new MimicSandboxActivity(game, atlas, vision, new ChestHandoffOptions { Flight = plannerOptions }, turnCalibration, combatBridge);
             }
-            vision = new ChestPerceptionEngine(new ChestVisionOptions(modelPath, templateDir), readText, locale);
+            vision = new ChestPerceptionEngine(new ChestVisionOptions(modelPath, templateDir), readText, locale, labels);
             var policy = new ChestCheckpointPolicy();
             var handoffOptions = new ChestHandoffOptions
             {

@@ -20,6 +20,8 @@ internal static partial class Program
         var generic = new InteractionRow("星脉节点", city.Bounds, Node: true, Generic: true);
         var wrong = new InteractionRow("迷迹森林·星脉节点", default, Node: true);
         const string name = "弗利斯城";
+        var traditional = new InteractionRow("迷跡森林·星脈節點", city.Bounds, Node: true);
+        Check(InteractionRows.Node([traditional, other], "迷迹森林", true) == traditional, "traditional node keeps original label and bounds");
         Check(InteractionRows.Node([city], name, false) == null, "lone map name is not a list");
         Check(InteractionRows.Node([boss, city], name, false) == null, "unrelated map labels");
         Check(InteractionRows.Node([boss], name, true) == null, "known pin does not authorize boss text");

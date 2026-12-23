@@ -33,6 +33,15 @@ public sealed record DiscoverySnapshot(IReadOnlyList<Discovery> Rows,
 
 public sealed partial class KiboResources
 {
+    internal const string SuspectSpecial = "discovery.suspectSpecial", SuspectEgg = "discovery.suspectEgg";
+
+    private static string? ConfirmedKind(string kind) => kind switch
+    {
+        SuspectSpecial => "discovery.special",
+        SuspectEgg => "discovery.egg",
+        _ => null
+    };
+
     private readonly Lock _gate = new();
     private long _revision = -1;
     private DiscoverySnapshot? _snapshot;
@@ -79,7 +88,8 @@ public sealed partial class KiboResources
     {
         var anchor = group[0];
         double meters = item.Item.Position.DistanceTo(anchor.Item.Position);
-        if (meters > 8 && !unresolved.Contains(item.Item.Id)) return false;
+        bool suspect = ConfirmedKind(item.Item.Kind) != null;
+        if (meters > 8 && !unresolved.Contains(item.Item.Id) && !(suspect && unresolved.Contains(anchor.Item.Id))) return false;
         if (item.Proof?.Unlocated == true || anchor.Proof?.Unlocated == true) return false;
         foreach (var prior in group)
         {
@@ -88,6 +98,18 @@ public sealed partial class KiboResources
         }
         if (unresolved.Contains(item.Item.Id) || unresolved.Contains(anchor.Item.Id))
         {
+            // Adjacent replay frames of a stationary rim marker can share a hint. Do not
+            // infer identity from two intersecting bearings or a common midpoint.
+            if (suspect && item.Item.Source == anchor.Item.Source &&
+                item.Proof is { Estimate: { } one } x && anchor.Proof is { } y &&
+                x.FirstMs - y.FirstMs is >= -8000 and <= 8000)
+            {
+                if (unresolved.Contains(item.Item.Id) && unresolved.Contains(anchor.Item.Id))
+                    return y.Estimate is { } two && one.Start.DistanceTo(two.Start) <= 4 && one.End.DistanceTo(two.End) <= 4;
+                return unresolved.Contains(item.Item.Id)
+                    ? Geometry.Distance(anchor.Item.Position, one.Start, one.End) <= 3
+                    : y.Estimate is { } ray && Geometry.Distance(item.Item.Position, ray.Start, ray.End) <= 3;
+            }
             // Midpoints are display hints. Their proximity alone cannot identify a target.
             return item.Proof is { Estimate: { } span } preview && anchor.Proof is { Estimate: null } measured &&
                 item.Item.Source == anchor.Item.Source &&
@@ -152,7 +174,7 @@ public sealed partial class KiboResources
         }
         string? Site(DiscoveryMeasurement obs) => Index(obs.Item.MapId)?.Match(obs).Habitat?.Id;
         var estimates = ranked.Where(r => r.Proof is { Estimate: not null, Unlocated: false })
-            .ToLookup(r => (DiscoverySnapshot.ScanDay(r.Item.Time), r.Item.MapId, r.Item.Source), r => r.Proof!);
+            .ToLookup(r => (DiscoverySnapshot.ScanDay(r.Item.Time), r.Item.MapId, r.Item.Source, r.Item.Kind), r => r.Proof!);
         var unresolved = new HashSet<long>();
         var days = new Dictionary<(DateTime, string, string, bool), List<List<DiscoveryMeasurement>>>();
         var visible = new List<Discovery>();
@@ -164,7 +186,7 @@ public sealed partial class KiboResources
             var obs = reading;
             var d = obs.Item;
             if (Encounter(d) || RunId(d) == null ||
-                d.Kind is not ("discovery.egg" or "discovery.special"))
+                d.Kind is not ("discovery.egg" or "discovery.special" or SuspectSpecial or SuspectEgg))
             {
                 visible.Add(d);
                 first.Add(d.Id);
@@ -180,7 +202,8 @@ public sealed partial class KiboResources
             var key = (day, d.MapId, d.Kind, FarmSource(d));
             if (obs.Proof is { Estimate: { } span, Unlocated: false } preview)
             {
-                if (Index(d.MapId)?.UniqueSite(preview, estimates[(day, d.MapId, d.Source)]) is { } site)
+                if (d.Kind is ("discovery.special" or SuspectSpecial) &&
+                    Index(d.MapId)?.UniqueSite(preview, estimates[(day, d.MapId, d.Source, d.Kind)]) is { } site)
                     obs = obs with { Item = d with { Position = site } };
                 else if (span.Start != span.End) unresolved.Add(d.Id);
             }
@@ -210,13 +233,22 @@ public sealed partial class KiboResources
                 candidate.Clear();
             }
         }
-        foreach (var group in days.Values.SelectMany(groups => groups).Where(g => g.Count > 0))
+        foreach (var ((day, map, kind, farm), groups) in days)
+        foreach (var group in groups.Where(g => g.Count > 0))
         {
-            first.Add(group.Min(m => m.Item.Id));
+            // Confirmations win regardless of insertion order. Never attach a suspect's
+            // review state, quality or evidence to an independently confirmed record.
+            if (ConfirmedKind(kind) is { } confirmed)
+            {
+                if (days.TryGetValue((day, map, confirmed, farm), out var known) &&
+                    known.Any(g => g.Count > 0 && group.All(m => Compatible(m, g, Site, unresolved)))) continue;
+            }
+            else first.Add(group.Min(m => m.Item.Id));
             // Preserve the review target (including an explicit undo) when a better fix arrives.
-            var chosen = group.FirstOrDefault(m => m.Item.Review != null) ?? group[0];
+            var chosen = group.FirstOrDefault(m => m.Item.Review != null) ??
+                (ConfirmedKind(kind) == null ? null : group.FirstOrDefault(m => !unresolved.Contains(m.Item.Id))) ?? group[0];
             visible.Add(chosen.Item);
-            if (chosen.Item.Kind == "discovery.special") locations[chosen.Item.Id] = chosen;
+            if (kind != "discovery.egg") locations[chosen.Item.Id] = chosen;
         }
         var rows = visible.OrderByDescending(x => x.Time).ThenByDescending(x => x.Id).ToArray();
         return new(Array.AsReadOnly(rows), locations.AsReadOnly()) { FirstSightings = first };

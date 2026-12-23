@@ -205,7 +205,7 @@ public sealed partial class KiboResources
         {
             try
             {
-                if (Allowed(root, path) && ReadPng(path) is { } cached && SpriteSheet(cached)) return cached;
+                if (Allowed(root, path) && ReadPicture(path) is { } cached && SpriteSheet(cached)) return cached;
             }
             catch (Exception ex) when (Missing(ex)) { /* An absent cache entry can be fetched again. */ }
             // An equipped character can be drawn before the picker opens.

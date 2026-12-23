@@ -1,0 +1,184 @@
+using Apap.Core;
+using Apap.Games.AzurPromilia.Vision;
+
+namespace Apap.Games.AzurPromilia;
+
+internal sealed class FlightTerrain(AtlasInfo atlas, NavMeshPack mesh, LayerGrid grid)
+{
+    internal WorldPoint World(double x, double z) => mesh.SceneToWorld(atlas, new(x, z));
+    internal WorldPoint SceneAt(WorldPoint p) => mesh.WorldToScene(atlas, p);
+    internal double Distance(WorldPoint a, WorldPoint b) => SceneAt(a).DistanceTo(SceneAt(b));
+
+    internal WorldPoint[]? Bypass(WorldPoint from, WorldPoint to, double altitude)
+    {
+        var start = CellAt(from);
+        var end = CellAt(to);
+        double distance = start.Distance(end);
+        if (distance < 4) return null;
+        // Missing surfaces never trigger an evasive manoeuvre, nor can a new path cross them.
+        bool knownBlock = false;
+        int span = Math.Min(24, (int)distance);
+        for (int i = 1; i <= span; i++)
+        {
+            var p = CellAt(Geometry.Lerp(from, to, i / distance));
+            var t = mesh.TerrainAt(atlas, World(p.X, p.Z), grid);
+            if (t.BlocksCruise(altitude)) { knownBlock = true; break; }
+        }
+        if (!knownBlock) return null;
+        var path = FlightClearance.Preview(start, end, altitude,
+            c => FlightClearance.Top(atlas, mesh, grid, c), levelOnly: true);
+        if (path == null) return null;
+        List<WorldPoint> line = [from];
+        // Follow the farthest visible bend. Check the actual fractional endpoints too.
+        WorldPoint Point(int i) => i == path.Count - 1 && path[i].Point == end
+            ? to : World(path[i].Point.X, path[i].Point.Z);
+        for (int i = 0; i < path.Count - 1;)
+        {
+            int next = path.Count - 1;
+            while (next > i && !ClearChord(line[^1], Point(next), altitude)) next--;
+            if (next == i || i == 0 && next == path.Count - 1) return null;
+            line.Add(Point(next));
+            i = next;
+        }
+        if (path[^1].Point != end) line.Add(to);
+        return line.ToArray();
+    }
+
+    private bool ClearChord(WorldPoint a, WorldPoint b, double altitude)
+    {
+        int count = Math.Max(1, (int)Math.Ceiling(Distance(a, b) * 2));
+        Cell? last = null;
+        for (int i = 0; i <= count; i++)
+        {
+            var p = Geometry.Lerp(a, b, i / (double)count);
+            if (!(mesh.TerrainAt(atlas, p, grid).FlightTop <= altitude - 6)) return false;
+            var cell = CellAt(p);
+            if (last == cell) continue;
+            last = cell;
+            for (int x = -1; x <= 1; x++)
+                for (int y = -1; y <= 1; y++)
+                    if (!(FlightClearance.Top(atlas, mesh, grid, cell + new Cell(x, y)) <= altitude - 6))
+                        return false;
+        }
+        return true;
+    }
+
+    internal Cell CellAt(WorldPoint p)
+    {
+        var s = SceneAt(p);
+        return Cell.Nearest(s);
+    }
+
+    internal double? Floor(WorldPoint p) => grid.At(CellAt(p)) is [{ } first, ..] ? first.Height : null;
+
+    internal double? Origin(WorldPoint p, double? marker)
+    {
+        var cell = CellAt(p);
+        if (marker is { } z)
+            return grid.At(cell).Any(l => Math.Abs(l.Height - z) <= 2) ? z : null;
+        return Landing(cell)?.Height;
+    }
+
+    internal bool SeekingPad(WorldPoint obstacle, WorldPoint here, double altitude)
+    {
+        var d = Distance(obstacle, here);
+        return d < 12 || d < 35 && (!CanAdjust(here, altitude + 1, altitude) || !PinCandidates(here, altitude).Any());
+    }
+
+    internal bool CanAdjust(WorldPoint p, double from, double to)
+    {
+        var sample = mesh.TerrainAt(atlas, p, grid);
+        if (!double.IsFinite(from + to) || sample.Layers is not [{ } only] ||
+            (!sample.FullRange && sample.Obstacle == null) || sample.FlightTop is not double top) return false;
+        if (from < only.Height - 1 || to < only.Height + 3) return false;
+        // On a verified pad the ground model includes the landing surface itself.
+        return top <= Math.Min(from, to) - 2 || to >= from && Landing(CellAt(p)) != null;
+    }
+
+    internal bool Walk(WorldPoint from, WorldPoint to)
+    {
+        var a = CellAt(from);
+        var b = CellAt(to);
+        List<Node> steps = [];
+        if (grid.At(a).Length != 1 || grid.At(b).Length != 1 ||
+            grid.Trace(new(a, 0), b, steps) is not { Level: 0 } ||
+            steps.Any(step => grid.At(step.Point).Length != 1)) return false;
+        return mesh.SegmentWalkable(atlas, from, to);
+    }
+
+    // Only take a new approach over a known single surface. Do not flatten a stack to its roof.
+    internal bool Approach(WorldPoint from, WorldPoint to, double height)
+    {
+        int count = Math.Max(1, (int)Math.Ceiling(from.DistanceTo(to)));
+        for (int i = 0; i <= count; i++)
+        {
+            var p = Geometry.Lerp(from, to, (double)i / count);
+            var sample = mesh.TerrainAt(atlas, p, grid);
+            if (sample.Layers is not [{ Kind: >= 3 }] || (!sample.FullRange && sample.Obstacle == null) ||
+                sample.FlightTop is not double top || top > height - 3) return false;
+        }
+        return true;
+    }
+
+    // Screen only the footprint. Neither the approach nor the sky is certified clear.
+    internal record Pad(int X, int Z, double Height, double Spread);
+    internal Pad? Landing(Cell center)
+    {
+        int min = int.MaxValue, max = int.MinValue;
+        for (int z = -2; z <= 2; z++)
+            for (int x = -2; x <= 2; x++)
+            {
+                var p = center + new Cell(x, z);
+                var w = World(p.X, p.Z);
+                var sample = mesh.TerrainAt(atlas, w, grid);
+                if (sample.TreeTop != null || sample.Layers is not [{ Kind: >= 3, Links: 0x11111111 } l]
+                    || sample.Ground is not float ground || Math.Abs(ground - l.Height) > 1
+                    || (!sample.FullRange && sample.Obstacle == null) || sample.FlightTop is not double top || top - l.Height > 2) return null;
+                min = Math.Min(min, l.Dm); max = Math.Max(max, l.Dm);
+                if (max - min > 6) return null;
+            }
+        return new(center.X, center.Z, grid.At(center)[0].Height, (max - min) / 10d);
+    }
+
+    // Opening the map usually centres the player, but a panned or edge-clamped map may not.
+    // The HUD fix is measured before opening. The large-map arrow can be obscured by the pin itself.
+    internal Pixel PinPixel(MapFix map, Pixel center, WorldPoint candidate, bool inPlace) =>
+        inPlace && Distance(map.Unproject(center), candidate) <= 1 ? center : map.Project(candidate);
+
+    internal bool SamePin(MapFix? map, Pixel picked, WorldPoint pin, out double? offset)
+    {
+        offset = map == null ? null : Distance(map.Unproject(picked), pin);
+        return map is { Inliers: >= 10 } && offset is <= 2;
+    }
+
+    internal IEnumerable<(WorldPoint Point, Pad Pad, bool InPlace)> PinCandidates(WorldPoint player, double? desired)
+    {
+        if (Floor(player) is not { } floor) yield break;
+        // Preserve the fractional player position. A rounded cell centre adds avoidable horizontal error.
+        if (Landing(CellAt(player)) is { } underfoot) yield return (player, underfoot, true);
+        var s = SceneAt(player);
+        foreach (var pad in Candidates(s.X, s.Y, 24, 6)
+            .OrderBy(p => p.Height > (desired ?? floor) - 5)
+            .ThenBy(p => p.Height > floor - 8))
+            yield return (World(pad.X, pad.Z), pad, false);
+    }
+
+    internal List<Pad> Candidates(double x, double z, int limit = 3, double minimum = 0)
+    {
+        List<Pad> result = [];
+        double Distance(Cell c) => Math.Pow(x - c.X, 2) + Math.Pow(z - c.Z, 2);
+        var nearby = from i in Enumerable.Range((int)Math.Round(x) - 35, 71)
+                     from j in Enumerable.Range((int)Math.Round(z) - 35, 71)
+                     let p = new Cell(i, j)
+                     where Distance(p) <= 35 * 35 && Distance(p) >= minimum * minimum
+                     orderby Distance(p)
+                     select p;
+        foreach (var p in nearby)
+        {
+            if (result.Any(a => p.Distance(new(a.X, a.Z)) < 6)) continue;
+            if (Landing(p) is { } pad) result.Add(pad);
+            if (result.Count >= limit) break;
+        }
+        return result;
+    }
+}

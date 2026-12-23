@@ -1,4 +1,17 @@
+using Microsoft.VisualBasic;
+using System.Text;
+
 namespace Apap.Core;
+
+public static class ChineseText
+{
+    // StrConv checks that the Chinese code page is available even for Unicode input.
+    static ChineseText() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+
+    // Use a fixed LCID rather than the user's Windows display language.
+    public static string Simplify(string text) => text.Length == 0 ? text :
+        Strings.StrConv(text, VbStrConv.SimplifiedChinese, 0x0804) ?? text;
+}
 
 public static class TextMatch
 {

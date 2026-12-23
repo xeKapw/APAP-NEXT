@@ -244,10 +244,11 @@ internal sealed class Diagnostics(RecentLog log)
         }
         var body = new
         {
-            version, log.SessionId, when = DateTimeOffset.Now, atlas, task.RunId, task.State, task.Plugin, task.RouteId,
+            version, japaneseClient = settings.GameLocale == "ja-JP" ? Apap.Plugins.JapaneseClient.JapaneseClient.Version : null,
+            log.SessionId, when = DateTimeOffset.Now, atlas, task.RunId, task.State, task.Plugin, task.RouteId,
             task.RouteName, task.GoalCount, task.Live, settings.GameLocale, settings.OcrEngine, settings.Device.Capture,
             settings.Device.Input, settings.MiniPixelsPerMeter, settings.MoveMetersPerSecond,
-            settings.TurnPixelsPerDegree, settings.PreciseFlight, settings.TakeoffRise, settings.AirTeleportRise,
+            settings.TurnPixelsPerDegree, settings.CalibrateFlight, settings.RejoinFlight,
             settings.SwitchParty, settings.SwitchSeconds, task.Round, task.Rounds, task.Workflow, task.MeasuredCount,
             task.Measured, markedAt, device, packs, lines
         };

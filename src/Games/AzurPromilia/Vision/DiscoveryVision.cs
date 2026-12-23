@@ -75,7 +75,27 @@ public sealed class DiscoveryVision : IDisposable
             if (special ? pix.Item0 > pix.Item2 + 10 && pix.Item0 > pix.Item1 + 8 && pix.Item2 > 89 && pix.Item0 > 135
                         : pix.Item2 > pix.Item0 + 40 && pix.Item2 > pix.Item1 + 12 && pix.Item2 > 140) count++;
         }
-        return count >= tile.Total() * (world ? .13 : special ? .15 : .10);
+        return count >= tile.Total() * (world ? .13 : special ? .15 : .10) &&
+            (!special || world || SpecialColours(tile));
+    }
+
+    // Blue mushroom caps can match both the silhouette and the cool centre.
+    // Look for the violet upper body and gold foot inside the same icon, not
+    // the player arrow or a neighbouring quest pin elsewhere in the crop.
+    internal static bool SpecialColours(Mat tile)
+    {
+        int foot = 0, violet = 0, height = tile.Height, width = tile.Width;
+        int split = height * 2 / 3;
+        for (int y = 0; y < height; y++)
+        for (int x = width / 8; x < width * 7 / 8; x++)
+        {
+            var pixel = tile.At<Vec3b>(y, x);
+            int b = pixel.Item0, g = pixel.Item1, r = pixel.Item2;
+            if (y < split && b >= 195 && b - g >= 30 && r - g >= 9) violet++;
+            if (y >= split && r > 160 && r - b > 38 && g - b > 12) foot++;
+        }
+        int minimum = Math.Max(4, width * height / 100);
+        return foot >= minimum && violet >= minimum;
     }
 
     private static void FindMini(Mat map, Mat pattern, bool special, List<IconHit> hits)
@@ -94,26 +114,31 @@ public sealed class DiscoveryVision : IDisposable
         }
     }
 
+    // Only the independent diagnostic reader supplies a sink. Normal scans retain their
+    // minimap-first budget and never claim a world-only candidate as a discovery.
+    internal List<(string Kind, Rect Bounds, double Score)>? WorldBoxes { get; set; }
+    internal bool InspectUnpaired { get; set; }
+
     // Require a distinct world icon for every same-kind minimap candidate. A single world icon
     // cannot identify which of two candidates is real. Focused icons are drawn 22% larger.
-    private static bool WorldMatch(Mat field, Mat coarse, Mat pattern, Mat probe, bool special, Rect exclude,
+    private bool WorldMatch(Mat field, Mat coarse, Mat pattern, Mat probe, bool special, Rect exclude,
         int needed, out Point? unique)
     {
         unique = null;
-        if (needed == 0) return false;
+        if (needed == 0 && !InspectUnpaired) return false;
         var matches = new List<Point>();
         int limit = Math.Max(2, needed);
-        if (MatchSize(field, coarse, pattern, probe, special, exclude, limit, matches)) return true;
+        if (MatchSize(field, coarse, pattern, probe, special, exclude, limit, matches)) return needed > 0;
         using var enlarged = new Mat();
         using var enlargedProbe = new Mat();
         Cv2.Resize(pattern, enlarged, default, 1.22, 1.22);
         Cv2.Resize(enlarged, enlargedProbe, default, .25, .25, InterpolationFlags.Area);
         MatchSize(field, coarse, enlarged, enlargedProbe, special, exclude, limit, matches);
         if (matches.Count == 1 && needed == 1) unique = matches[0];
-        return matches.Count >= needed;
+        return needed > 0 && matches.Count >= needed;
     }
 
-    private static bool MatchSize(Mat field, Mat coarse, Mat pattern, Mat probe, bool special, Rect exclude,
+    private bool MatchSize(Mat field, Mat coarse, Mat pattern, Mat probe, bool special, Rect exclude,
         int needed, List<Point> matches)
     {
         using var scores = new Mat();
@@ -134,6 +159,8 @@ public sealed class DiscoveryVision : IDisposable
             var center = new Point(box.X + fine.X + pattern.Width / 2, box.Y + fine.Y + pattern.Height / 2);
             if (matches.Any(m => Math.Abs(center.X - m.X) < 15 && Math.Abs(center.Y - m.Y) < 15)) continue;
             matches.Add(center);
+            WorldBoxes?.Add((special ? Special : Egg,
+                new Rect(box.X + fine.X, box.Y + fine.Y, pattern.Width, pattern.Height), peak));
             if (matches.Count >= needed) return true;
         }
         return false;
@@ -142,6 +169,7 @@ public sealed class DiscoveryVision : IDisposable
     /// <summary>Offsets are in the same 184-pixel reference diameter as terrain matching.</summary>
     public IconHit[] Observe(Frame frame, PixelRect region, bool miniOnly = false, bool specialOnly = false)
     {
+        WorldBoxes?.Clear();
         if (region.Width <= 1 || region.Height <= 1 || region.Intersect(frame.Content) != region) return [];
         using var pixels = frame.View();
         using var crop = pixels.Crop(region);
@@ -159,7 +187,7 @@ public sealed class DiscoveryVision : IDisposable
         if (hits.Count != 0 && map.GetArray(out Vec3b[] data))
             Fingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
                 System.Runtime.InteropServices.MemoryMarshal.AsBytes(data.AsSpan())));
-        if (miniOnly || hits.Count == 0) return [.. hits];
+        if (miniOnly || hits.Count == 0 && !InspectUnpaired) return [.. hits];
         using var area = pixels.Crop(frame.Content);
         double ratio = 1080d / area.Height;
         int width = (int)Math.Round(ratio * area.Width / 4) * 4;

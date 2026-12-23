@@ -1,0 +1,57 @@
+--- a/EnvironmentService.cs
++++ b/EnvironmentService.cs
+@@ -29,13 +29,12 @@
+         if (version.Build >= 22000 && name.StartsWith("Windows 10", StringComparison.Ordinal))
+             name = "Windows 11" + name[10..];
+         bool x64 = Environment.Is64BitOperatingSystem;
+-        bool editionAllowsRdp = SLGetWindowsInformationDWORD(
++        int? remoteAllowed = SLGetWindowsInformationDWORD(
+             "TerminalServices-RemoteConnectionManager-AllowRemoteConnections", out uint allowed) == 0
+-            ? allowed != 0
+-            : !new[] { "Core", "Home", "Starter", "Cloud" }.Any(
+-                prefix => edition.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+-        bool supported = x64 && version >= new Version(6, 2) && editionAllowsRdp
+-            && policy?.GetValue("fDenyTSConnections") is not 1;
++            ? (int)allowed : null;
++        bool supported = Apap.Windows.SessionCompatibility.Evaluate(version,
++            System.Runtime.InteropServices.RuntimeInformation.OSArchitecture, edition,
++            policy?.GetValue("fDenyTSConnections"), remoteAllowed).Ok;
+
+         var diagnostics = new List<string>();
+         bool Check(bool condition, string message)
+--- a/Program.cs
++++ b/Program.cs
+@@ -16,8 +16,6 @@
+                 return WorkerProcess.Diagnose(args);
+             case "--self-test-worker":
+                 return WorkerProcess.RunPureSelfTests();
+-            case "--repair-env-worker":
+-                return RunWorker(args, EnvironmentService.RepairInProcess, ex => new RepairResult(false, ex.Message), r => r.Ok);
+             case "--launch-in-session":
+                 return RunWorker(args, () => SessionProcessLauncher.LaunchDirectInSession(ParseLaunch(args), waitForDesktop: true),
+                     ex => new LaunchResult(false, 0, ex.Message), r => r.Ok);
+--- a/StdioController.cs
++++ b/StdioController.cs
+@@ -32,12 +32,6 @@
+                 case "check_env":
+                     data = EnvironmentService.CheckEnvironment();
+                     break;
+-                case "repair_env":
+-                    var repair = await EnvironmentService.RepairWithElevationAsync(Environment.ProcessPath!, lifetime);
+-                    data = EnvironmentService.CheckEnvironment();
+-                    Respond(id, repair.Ok, data, repair.Ok ? null : repair.Message);
+-                    if (repair.Ok) Program.Log("info", repair.Message);
+-                    return false;
+                 case "connect":
+                     data = await ConnectAsync(command);
+                     break;
+@@ -107,6 +101,9 @@
+             return _state;
+         }
+
++        if (!EnvironmentService.CheckEnvironment().IsSystemSupported)
++            throw new InvalidOperationException("session.system.unsupported");
++
+         _rdp ??= new RdpThread(form =>
+         {
+             form.Warning += message => Program.Log("warning", message);

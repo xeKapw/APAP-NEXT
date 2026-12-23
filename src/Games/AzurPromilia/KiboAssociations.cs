@@ -6,7 +6,8 @@ namespace Apap.Games.AzurPromilia;
 public sealed record KiboSpecies(string Id, string Name, int? Number, double? Probability, string Time,
     string? Portrait = null);
 public sealed record KiboSite(string Id, string Kind, string Category, string Label, double X, double Y,
-    int Capacity, bool Teleportable, double? Altitude, KiboSpecies[] Species);
+    int Capacity, bool Teleportable, double? Altitude, KiboSpecies[] Species,
+    WorldPoint? Landing = null, double? LandingAltitude = null);
 public sealed record KiboMap(string MapId, string Version, KiboSite[] Sites);
 
 internal static class PatrolEstimate
@@ -53,7 +54,7 @@ public sealed record DiscoveryCounts(string Key, int Mini, int World, bool Revie
     {
         if (KiboResources.RunId(item) == null) return null;
         var parts = item.Detail.Split('|');
-        if (parts is not [("discovery.near" or "discovery.bearings" or "discovery.estimate"), _, _, ..] ||
+        if (parts is not [("discovery.near" or "discovery.bearings" or "discovery.estimate" or "discovery.reviewCandidate"), _, _, ..] ||
             parts.Length > 4 || parts.Length == 4 && parts[3] != "review" ||
             !int.TryParse(parts[1], out int mini) || !int.TryParse(parts[2], out int world)) return null;
         return new(parts[0], mini, world, parts.Length == 4);
@@ -73,7 +74,7 @@ public sealed partial class KiboResources
 
     public KiboAssociation Association(KiboMap catalog, DiscoverySnapshot snapshot, Discovery item)
     {
-        if (catalog.MapId != item.MapId || !snapshot.Measurements.ContainsKey(item.Id))
+        if (catalog.MapId != item.MapId || ConfirmedKind(item.Kind) != null || !snapshot.Measurements.ContainsKey(item.Id))
             return KiboAssociation.None;
         return _indexes.GetValue(catalog, static map => new HabitatIndex(map)).Find(snapshot, item.Id);
     }
@@ -150,7 +151,7 @@ public sealed partial class KiboResources
             foreach (var (id, reading) in batch.Measurements)
             {
                 var item = reading.Item;
-                if (item.MapId != _map) continue;
+                if (item.MapId != _map || ConfirmedKind(item.Kind) != null) continue;
                 var match = Match(reading);
                 decisions[id] = match;
                 if (match.Habitat is not { } site) continue;

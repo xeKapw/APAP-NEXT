@@ -9,10 +9,6 @@
     "safe_obstacle_clearance_meters": 3.0,
     "takeoff_initial_lift_meters": 8.0,
     "horizontal_cruise_meters_per_second": 12.5,
-    "ascend_meters_per_second": 9.0,
-    "descend_meters_per_second": 9.0,
-    "ascend_dead_seconds": 0.06,
-    "descend_dead_seconds": 0.03,
     "teleport_overhead_seconds": 10.5,
     "climb_time_penalty_multiplier": 1.25,
     "descend_time_penalty_multiplier": 1.15,
@@ -49,7 +45,7 @@
         { "chest_id": "chest-100-101007", "before_transit_map_xy": [],
           "viewpoint_map_xy": [2286.0, -395.8], "viewpoint_altitude_above_chest_meters": 2.2 },
         { "chest_id": "chest-100-101008", "before_transit_map_xy": [[2212.9, -166.0], [2403.7, -83.8], [2501.6, -274.9]],
-          "viewpoint_map_xy": [2451.4, -345.2], "viewpoint_altitude_above_chest_meters": 4.1 }
+          "viewpoint_map_xy": [2451.4, -345.2], "viewpoint_altitude_above_chest_meters": 2.0 }
       ]
     }
   ],
@@ -175,6 +171,15 @@
   ],
   "overrides": [
     {
+      "chest_id": "chest-100-101102",
+      "viewpoint_override_map_xy": [
+        -1221.8,
+        2320.1
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
       "chest_id": "chest-100-100703",
       "viewpoint_override_map_xy": [
         -514.3,
@@ -235,15 +240,17 @@
     {
       "chest_id": "chest-100-100804",
       "viewpoint_override_map_xy": [
-        898.0,
-        -997.0
+        894.9,
+        -1065.4
       ],
       "viewpoint_altitude_above_chest_meters": 1.6,
       "force_approach": false,
       "exit_policy": "SegmentEndTeleport",
       "preferred_teleport": "tp-02",
       "solo_segment": true,
-      "before_transit_map_xy": [],
+      "before_transit_map_xy": [[1222.4, -1078.7], [964.6, -999.9]],
+      "descend_at_last_transit": true,
+      "under_canopy": true,
       "is_review_flagged": false,
       "review_reason": "manual_f11_ruins_wall_front_clear_viewpoint_solo_from_tp02"
     },
@@ -351,8 +358,8 @@
     {
       "chest_id": "chest-100-100906",
       "viewpoint_override_map_xy": [
-        -1624.5,
-        35.5
+        -1673.8,
+        31.4
       ],
       "viewpoint_altitude_above_chest_meters": 1.6,
       "exit_policy": "InPlaceTakeoff",

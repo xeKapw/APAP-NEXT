@@ -4,7 +4,7 @@ namespace Apap.Games.AzurPromilia;
 
 public readonly record struct PlanarMotion(double? HorizontalSpeed, double? Course, bool? IsMoving);
 
-internal sealed class MotionTrack
+internal sealed class MotionTrack(double unitsPerMeter = 1)
 {
     // FarmMath's travel bearing floor and Movement's upper speed bound.
     private const double CourseDistanceM = 1.1, MaxSpeedMps = 60;
@@ -37,7 +37,7 @@ internal sealed class MotionTrack
         }
 
         // Test each step, not just the average: a jump after a pause can look slow.
-        double stepM = previous.DistanceTo(point);
+        double stepM = previous.DistanceTo(point) / unitsPerMeter;
         if (stepM >= CourseDistanceM && stepM * 1000 >= MaxSpeedMps * stepMs)
         {
             _last = null;
@@ -47,7 +47,7 @@ internal sealed class MotionTrack
 
         // Accumulate net displacement, never the path length of stationary jitter.
         long elapsedMs = capturedMs - _anchorMs;
-        double distanceM = _anchor.DistanceTo(point);
+        double distanceM = _anchor.DistanceTo(point) / unitsPerMeter;
         if (distanceM < CourseDistanceM && elapsedMs < 500) return default;
 
         var from = _anchor;

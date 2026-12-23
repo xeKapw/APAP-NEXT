@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { BookMarked, ChevronLeft, ChevronRight, RefreshCw, Route } from 'lucide-react'
-import { desktop, request } from './bridge'
+import { desktop, request, useRetentionRevision } from './bridge'
 import type { Batch, PageResult, SavedPlan } from './model'
 import { t, message } from './text'
 import { readRoute, savedPreview } from './map/usePlan'
@@ -22,6 +22,7 @@ export default function History({ review, setReview }: { review: Selection; setR
   const { group, id } = historyTarget
   const [page, setPage] = useState(1)
   const [version, reload] = useState(0)
+  const retentionRevision = useRetentionRevision()
   const [error, setError] = useState('')
   const [data, setData] = useState<PageResult<Batch>>()
   const [selected, select] = useState(id)
@@ -47,12 +48,14 @@ export default function History({ review, setReview }: { review: Selection; setR
     })) : request('batches', { page, size, plugin: group })
     query.then(result => {
       if (!live) return
+      const lastPage = Math.max(1, Math.ceil(result.total / size))
+      if (page > lastPage) { setPage(lastPage); return }
       setData(result)
       select(prev => result.items.find(row => row.id === prev || row.attempts.some(a => a.run.id === prev))?.id ?? result.items[0]?.id)
       setReview({})
     }, err => { if (live) setError(message(err)) })
     return () => { live = false }
-  }, [page, group, version, setHighlight, setReview])
+  }, [page, group, version, retentionRevision, setHighlight, setReview])
 
   const batch = data?.items.find(item => item.id === selected)
   const mapId = map || batch?.jobs.find(j => j.index === slot)?.mapId || batch?.jobs.find(j => j.mapId)?.mapId || ''

@@ -1,5 +1,6 @@
 using Apap.Games.AzurPromilia;
 using Apap.Plugins.DailyChests;
+using Apap.Plugins.JapaneseClient;
 
 namespace Apap.Desktop;
 
@@ -57,6 +58,7 @@ internal sealed partial class Workbench
 
         string? reason = entry.Key switch
         {
+            "nav.regionPause" => "region_pause",
             "nav.reanchor" or "nav.flightLost" or "nav.stallDetected" => "nav_anomaly",
             "dailyChests.bossEscape" => "boss_escape",
             "dailyChests.result" when entry.Detail.Contains(" Review ", StringComparison.Ordinal) => "chest_review",
@@ -77,7 +79,7 @@ internal sealed partial class Workbench
         var now = DateTimeOffset.UtcNow;
         var cycle = _chestLedger.ResolveCycleDate(now);
         string[] completed;
-        lock (_chestLedger)
+        lock (_progress)
         {
             if (_loadedChestLedgerCycle != cycle) LoadChestLedger(cycle);
             completed = _chestLedger.CompletedChestIds(cycle).OrderBy(id => id, StringComparer.Ordinal).ToArray();
@@ -113,7 +115,7 @@ internal sealed partial class Workbench
         var latest = new Dictionary<string, string>(StringComparer.Ordinal);
         for (int page = 1; ; page++)
         {
-            var history = _journal.History(page, 100, DailyChestsActivity.Spec.Id);
+            var history = _journal.History(page, 100, DailyChestsActivity.Spec.Id, ProgressProfile);
             foreach (var row in history.Items)
             {
                 if (_chestLedger.ResolveCycleDate(row.Time) < cycle) return latest;
@@ -138,7 +140,7 @@ internal sealed partial class Workbench
         {
             var target = _library.AssetsFor(mapId);
             if (target.MapPath == null || target.NavMesh == null && !DailyChestsFactory.HasBakedStaticNav(target.Atlas.Id, _content, _root)) return Empty();
-            plan = DailyChestsFactory.ReadPlan(target.Atlas, target.NavMesh, _content, _root);
+            plan = ReadChestPlan(target);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError or JsonException or KeyNotFoundException)
         {
@@ -146,7 +148,7 @@ internal sealed partial class Workbench
         }
 
         var runs = ChestRuns(mapId, cycleDate);
-        lock (_chestLedger)
+        lock (_progress)
         {
             if (_loadedChestLedgerCycle != cycleDate) LoadChestLedger(cycleDate);
             var segments = plan.Segments.Select((segment, index) =>
@@ -175,21 +177,28 @@ internal sealed partial class Workbench
         }
     }
 
+    private DailyChestsFactory.Plan ReadChestPlan(GameAssets target)
+    {
+        var names = IsJapanese ? ReadJapaneseNames() : null;
+        return DailyChestsFactory.ReadPlan(target.Atlas, target.NavMesh, _content, _root,
+            names == null ? null : name => JapaneseClient.BossName(name, names), _settings.GameLocale);
+    }
+
     private DailyChestsFactory.Plan PrepareChests(Job job, GameAssets target, DateOnly cycle)
     {
         _chestDisplay = null;
-        lock (_chestLedger)
+        lock (_progress)
         {
             LoadChestLedger(cycle);
             if (_loadedChestLedgerCycle != cycle && File.Exists(ChestLedgerFile(cycle)))
                 throw new DataError("dailyChests.corruptLedger");
         }
         if (target.NavMesh == null && !DailyChestsFactory.HasBakedStaticNav(target.Atlas.Id, _content, _root) && !string.IsNullOrWhiteSpace(job.RouteId)) throw new DataError("atlas.required");
-        var plan = DailyChestsFactory.ReadPlan(target.Atlas, target.NavMesh, _content, _root);
+        var plan = ReadChestPlan(target);
         var selected = string.IsNullOrWhiteSpace(job.RouteId) ? null : DailyChestSelection.Find(plan.Segments, job.RouteId);
         if (!job.Resume)
         {
-            lock (_chestLedger)
+            lock (_progress)
             {
                 if (selected == null) _chestLedger.ClearCycle(cycle);
                 else _chestLedger.ClearChests(cycle, DailyChestSelection.ChestIds(selected));

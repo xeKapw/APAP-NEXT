@@ -17,130 +17,27 @@ internal static partial class Program
     private static void Close(double actual, double expected, string test) =>
         Check(Math.Abs(actual - expected) < 1e-7, test);
 
-    private static void OverlayPins()
-    {
-        Check(OverlayEdge.Project(20, 40, 320, 16, 24) == null && OverlayEdge.Project(0, 0, 320, 16, 24) == null, "visible pins stay in place");
-        Check(OverlayEdge.Project(0, -288, 320, 16, 24) == (0, -144), "north edge relative to player");
-        Check(OverlayEdge.Project(-288, 144, 320, 16, 24) == (-144, 72), "preserve bearing at west edge");
-        var diagonal = OverlayEdge.Project(500, 500, 320, 16, 24)!.Value;
-        Close(diagonal.X, 136 + 8 / Math.Sqrt(2), "icon inside rounded corner");
-        Close(diagonal.X, diagonal.Y, "corner preserves diagonal bearing");
-        string? Region(params string[] keys) => OverlayRegion.Read(keys, false);
-        Check(Region("mapSwitch", "mapName.sprout-valley") == "sprout-valley", "browse valley over selected city");
-        Check(Region("mapSwitch", "mapName.felis") == "felis", "browse city over selected valley");
-        Check(Region("worldTitle", "felisCard", "mapName.felis") == null, "world card is not a region title");
-        Check(Region("mapSwitch", "mapName.felis", "mapName.sprout-valley") == null, "conflicting regions suppress pins");
-        Check(Region("mapSwitch", "mapTools") == "", "missing title requires terrain verification");
-        var trail = new PatrolTrail();
-        var first = trail.Read(1, 1, 2, [new(1, 1), new(2, 2)]);
-        Check(first == trail.Read(1, 1, 2, []), "unchanged trail reuses snapshot");
-        Check(first == trail.Read(1, 1, 3, [new(2, 2, true)]), "stationary pulse keeps the same rendered path");
-        Check(trail.Read(1, 1, 4, [new(2, 2), new(2, 2, true), new(3, 3)]).Length == 3 && first.Length == 2,
-            "rolling samples append without duplicating pulse or mutating published trail");
-        Check(trail.Read(1, 1, 9, [new(4, 4)]).Length == 1, "missing history breaks trail");
-        Check(trail.Read(1, 2, 1, [new(5, 5)]).Single().X == 5, "next patrol round clears trail");
-        Check(trail.Read(2, 2, 1, [new(6, 6)]).Single().X == 6, "next run clears trail");
-        var segmentTrail = new PatrolTrail();
-        Check(segmentTrail.Read(2, 2, 2, [new(6, 6), new(80, 90), new(81, 90)])
-            .SequenceEqual([new WorldPoint(80, 90), new WorldPoint(81, 90)]),
-            "new chest segment excludes the previous departure from the rolling track");
-        Discovery Pin(long id, string kind, string? review = null) => new(id, DateTimeOffset.UnixEpoch,
-            kind, new(250, 400), "felis", "mini", "", review);
-        var found = new DiscoverySnapshot([
-            Pin(1, "discovery.egg"), Pin(2, "discovery.special"), Pin(3, "discovery.egg", "caught"),
-            Pin(4, "discovery.special", "falsePositive"), Pin(5, "discovery.special") with { Detail = "encounter|unknown" },
-            Pin(6, "discovery.egg") with { MapId = "sprout-valley" }, Pin(7, "discovery.egg") with { Position = new(-1, 25) }
-        ], new Dictionary<long, DiscoveryMeasurement>());
-        var atlas = new AtlasInfo("felis");
-        var day = DiscoverySnapshot.ScanDay(DateTimeOffset.UnixEpoch);
-        Check(found.OverlayPins(atlas, true, true, day).Select(d => d.Id).SequenceEqual([1L, 2L]), "overlay filters reviews and locations");
-        Check(found.OverlayPins(atlas, true, false, day).Single().Id == 1, "only eggs");
-        Check(found.OverlayPins(atlas, false, true, day).Single().Id == 2, "only specials");
-        Check(found.OverlayPins(atlas, true, true, day, includeCaught: true).Select(d => d.Id).SequenceEqual([1L, 2L, 3L]),
-            "capture toggle includes caught points and excludes false positives and other maps");
-        Check(found.OverlayPins(new(), true, true, day).Single().Id == 6, "overlay switches atlas");
-        Check(found.OverlayPins(atlas, true, true, day.AddDays(1)).Length == 0, "both scan layers expire");
-        var scanPins = found with { Rows = [.. found.Rows, Pin(8, "discovery.special") with { Source = "farm_shiny:A:8" }] };
-        Check(scanPins.OverlayPins(atlas, false, true, day).Length == 2 &&
-            scanPins.OverlayPins(atlas, false, true, day, OverlaySource.Shiny).Single().Id == 8 &&
-            scanPins.OverlayPins(atlas, false, true, day, OverlaySource.Patrol).Single().Id == 2, "special pins follow active task");
-        var reset = new DateTimeOffset(2026, 12, 20, 4, 0, 0, TimeSpan.FromHours(8));
-        Check(DiscoverySnapshot.ScanStartMs(reset) == reset.ToUnixTimeMilliseconds() &&
-            DiscoverySnapshot.ScanStartMs(reset.AddMilliseconds(-1)) == reset.AddDays(-1).ToUnixTimeMilliseconds(), "line holds reset at 04:00");
-        var pose = new OverlayPose();
-        Check(pose.Read(1499, 1000, new(1, 2)) == (new WorldPoint(1, 2), false) &&
-            pose.Read(1500, 0, null) == (new WorldPoint(1, 2), true) && pose.Read(2000, 1000, new(1, 2)).Point == null,
-            "overlay fades from measurement time and stale samples never extend it");
-        pose.Read(2100, 2100, new(1, 2));
-        pose.Reset();
-        Check(pose.Read(2150, 0, null).Point == null, "overlay clears on transition");
-        var node = new WikiPoint("test", "felis", "kibo", "ABC", 3541.572, 6129.9524);
-        var pos = node.Position(atlas);
-        Check(Math.Abs(pos.X / atlas.MetersPerPixel - 3541.57) < .01 && Math.Abs(pos.Y / atlas.MetersPerPixel - 2062.05) < .01, "wiki to atlas orientation");
-        var wiki = new WikiMap("1", default, [node, node with { Id = "2", Layer = "chest" }, node with { Map = "sprout-valley" }]);
-        Check(wiki.Select(atlas, ["kibo"], null, [], true).Single() == node, "all species on active atlas");
-        Check(!wiki.Select(atlas, ["kibo"], null, ["test"], true).Any(), "hide completed wiki point");
-        Check(wiki.Select(atlas, ["kibo", "chest"], [], ["2"], false).Single().Id == "2", "empty slots keep non-species layers");
-        var mixed = wiki with { Points = [node, node with { Id = "group", Name = "小浮蝶、幻蝶", Pets = ["1", "2"] }, node with { Id = "single", Name = "浮蝶" }] };
-        var slots = WikiMap.Slots([" ABC ", "", "abc", "浮蝶"]);
-        Check(slots.Length == 8 && slots[2] == "" && slots[3] == "浮蝶", "dedup keeps slot numbers");
-        Check(mixed.Select(atlas, ["kibo"], slots, [], true).Select(p => p.Id).SequenceEqual(["test", "single"]), "union without partial matches");
-        Check(mixed.Select(atlas, ["kibo"], ["幻蝶", "小浮蝶"], [], true).Single().Id == "group", "shared spawn once");
-        Check(mixed.Select(atlas, ["kibo"], ["幻蝶"], [], true).Single().Pets is ["2"], "only selected portrait on shared spawn");
-        Check(mixed.SpeciesNames().Length == 4 && WikiMap.Suggestions(["小浮蝶", "浮云", "浮", "浮蝶"], "浮", ["浮云"]).SequenceEqual(["浮", "浮蝶", "小浮蝶"]), "exact prefix substring and exclude taken");
-        var rows = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>("""
-            [{"id":"a","category":"capturable_kibo","displayName":"A","map":{"lng":5,"lat":1}},
-             {"id":"a:path:0","category":"kibo_spawn","displayName":"A","map":{"lng":4,"lat":1},
-              "capture":{"entries":[{"petId":"500313"},{"petId":500313},{"petId":"../bad"},{"petId":"500123"}]}},
-             {"id":"b","category":"egg","displayName":"story","map":{"lng":4,"lat":1}},
-             {"id":"c","category":"chest","displayName":"invalid","map":{"lng":-1,"lat":1}}]
-            """);
-        var spawn = WikiDownload.Parse("felis", rows, default, default, default).Single();
-        Check(spawn.Id == "felis/a:path:0", "exclude parent, story eggs and invalid coordinates");
-        Check(spawn.Pets!.SequenceEqual(["500313", "500123"]), "unique valid portrait IDs in source order");
-        Check(WikiMap.Icon("daily_chest") == "chest" && WikiMap.Icon("fixed_egg") == WikiMap.Icon("refresh_egg") &&
-            WikiMap.Icon("kibo_puzzle") == "kibo-puzzle", "shared and hyphenated wiki markers");
-        var here = new WorldPoint(100, 100);
-        var egg = new OverlayPin(new(145, 160), "discovery.egg");
-        var special = new OverlayPin(new(180, 100), "discovery.special");
-        var caught = egg with { Position = new(130, 100), Done = true };
-        var ordinary = new OverlayPin(new(110, 100), "kibo");
-        OverlayPin[] targets = [new(new(101, 100), "chest"), caught, ordinary, special, egg];
-        Check(OverlayPin.Nearest(targets, here, maxMeters: 75) == ordinary, "capture chooses nearest capturable kind");
-        Check(OverlayPin.Nearest([special, egg], here, maxMeters: 75) == egg, "capture includes exactly 75 meters");
-        Check(OverlayPin.Nearest([special, egg], here, maxMeters: 74.99) == null, "capture excludes beyond range");
-        Check(OverlayPin.Nearest([caught], here, maxMeters: 75) == caught, "caught target remains available for undo");
-        Check(OverlayPin.Nearest(targets, here, "special") == special, "special mode excludes ordinary kibo");
-        Check(OverlayPin.Nearest(targets, here, "egg") == egg, "egg mode excludes caught targets");
-        Check(OverlayPin.Nearest(targets, here, "both") == egg, "combined mode chooses nearest across both kinds");
-        foreach (string layer in new[] { "refresh_egg", "fixed_egg" })
-        {
-            var resourceEgg = egg with { Layer = layer, Position = new(140, 100) };
-            Check(OverlayPin.Nearest([egg, resourceEgg], here, "egg") == resourceEgg, "resource eggs can be tracked");
-        }
-        Check(OverlayPin.Nearest(targets, here, "none") == null && OverlayPin.Nearest([], here, "both") == null,
-            "disabled tracking and missing targets produce no target");
-        Check(OverlayPin.NextMode("special") == "egg" && OverlayPin.NextMode("egg") == "both" &&
-            OverlayPin.NextMode("both") == "none" && OverlayPin.NextMode("none") == "special", "four tracking modes cycle in order");
-        var distant = special with { Position = new(300, 100) };
-        KiboSite teleport = new("tp", "tp", "", "", 1100, 400, 0, true, null, []);
-        Check(distant.PreferTeleport(here, [teleport], .25), "teleport comparison converts atlas pixels to meters");
-        Check(!distant.PreferTeleport(here, [teleport], .5), "teleport comparison uses the current map scale");
-        Check(!distant.PreferTeleport(here, [teleport with { X = 800 }], .25), "saving exactly 100 meters gives no teleport hint");
-        Check(!distant.PreferTeleport(here, [teleport with { X = 799.96 }], .25) &&
-            distant.PreferTeleport(here, [teleport with { X = 800.04 }], .25), "teleport must save more than 100 meters");
-        Check(!special.PreferTeleport(here, [teleport with { X = 720 }], .25), "nearby targets stay direct even beside a teleport");
-        Check(!distant.PreferTeleport(here, [], .25) &&
-            !distant.PreferTeleport(here, [teleport with { Teleportable = false }], .25), "missing or nonteleportable sites give no hint");
-    }
-
     public static void Main()
     {
+        var local = new OcrReadiness("zh-CN", "onnx", false, true, false);
+        var japanese = local with { Locale = "ja-JP" };
+        Check(!japanese.Blocked && (japanese with { Windows = true, Model = false }).Blocked, "Japanese plugin requires local model");
+        Check(!local.Blocked && (local with { Model = false }).Blocked, "simplified model can run without Windows only when present");
+        foreach (string engine in new[] { "windows", "hybrid", "onnx" })
+        {
+            var tw = new OcrReadiness("zh-TW", engine, false, true, false);
+            Check(tw.Blocked && !(tw with { Windows = true, Model = false }).Blocked, "traditional requires native reader: " + engine);
+            Check((tw with { Locale = "zh-CN" }).Blocked == (engine != "onnx"), "Windows primary reader: " + engine);
+        }
+        Check(TextMatch.Accepts(ChineseText.Simplify("世界 地圖"), ["世界地图"], exact: true) &&
+            !TextMatch.Accepts(ChineseText.Simplify("已領取"), ["领取"], ["已领取"]), "traditional OCR exact and excluded terms");
         DailyChestsLogic();
         ChestPerceptionAndFlightChecks();
         MotionChecks();
         TerrainChecks();
         OverlayPins();
+        SessionEditions();
+        FlightTurnExpiry();
         var course = new MouseCourse();
         Check(!CameraQuality.Allows(CameraQuality.Score(35, 1)) && !CameraQuality.Allows(CameraQuality.Score(18, 0)) &&
             CameraQuality.Allows(CameraQuality.Score(19, 0)) && CameraQuality.Allows(null),
@@ -168,6 +65,35 @@ internal static partial class Program
             course.Observe(null, null, null, 11500, true) == null, "capture gap cannot revive a stale bearing");
         course.Reset(false);
         Check(course.Observe(null, null, 180, 11600, true) == null, "stationary arrows cannot seed a bearing after reset");
+        Check(course.Observe(new(66, .88, .58), null, 152, 12000) == 152 && course.InitialArrow,
+            "weak camera leaves the body arrow unverified");
+        course.Turn(40, 4, flight: true);
+        Check(course.Observe(new(76, .88, 1), null, 152, 12200) == 162 && course.RecheckFlight &&
+            course.Observe(new(78, .88, 1), null, 152, 12300) == 78 && course.Visual && !course.InitialArrow,
+            "one extra capture resolves a disputed flight heading without accepting a single outlier");
+        Check(course.Observe(new(103, .88, 1), null, null, 12400) == 78 && !course.RecheckFlight,
+            "moderate disagreement with a measured course does not interrupt cruising");
+        course.Turn(40, 4, flight: true);
+        Check(course.Observe(new(113, .88, 1), null, null, 12600) == 113 && course.Visual,
+            "transit flight compensates the candidate for an intervening turn");
+        course.Observe(new(355, .88, 1), null, null, 12700);
+        Check(course.RecheckFlight && course.Observe(new(330, .88, 1), null, null, 12800) == 113 &&
+            !course.RecheckFlight, "inconsistent observations cannot keep deferring flight inputs");
+        course.Turn(140, 4, flight: true);
+        Check(course.Observe(new(5, .88, 1), null, null, 13000) == 5, "turn compensation wraps across north");
+        course.Observe(new(90, .88, 1), null, null, 13100);
+        course.Turn(40, 4);
+        Check(course.Observe(new(100, .88, 1), null, null, 13300) == 15 && !course.Visual,
+            "ground and chest handoff turns still discard their previous candidate");
+        course.Reset(false);
+        course.Observe(new(252, .9, .26), null, 130, 14000);
+        for (int i = 0; i < 4; i++) course.Turn(200, 4, flight: true);
+        Check(course.Observe(null, null, 130, 14800) == 330 && !course.RecheckFlight && course.InitialArrow,
+            "weak vision does not impose an extra turn limit");
+        course.Reset(false);
+        Check(course.Observe(new(252, .9, .26), null, 130, 15000) == 130 &&
+            course.Observe(new(252, .9, 1), 132, 130, 15100) == 132 && !course.InitialArrow && !course.RecheckFlight,
+            "relocalization can reuse the arrow and displacement can verify it without a pause");
         Check(CameraBearing.Visibility(90, 92, out int cutoff) == 3 && cutoff > 95 &&
             CameraBearing.Visibility(252, 254, out _) == 0 && CameraBearing.Visibility(90, 145, out _) == 0,
             "uniform white overlay distinguishes flat background from saturation and sharp edges");
@@ -177,6 +103,9 @@ internal static partial class Program
         CpuScheduling();
         InteractionMatching();
         ConvertRoutes();
+        PlaylistRoundTrip();
+        MixedRoutes();
+        BattleRotations();
         BossCamping();
         var partyEvidence = new PartyEvidence();
         Check(!PartyEvidence.Recovered(0,.20,.19), "revival needs health above threshold");
@@ -214,10 +143,12 @@ internal static partial class Program
         Check(reviewClock.ClearMs == 200, "clear interval resumes after combo");
         Check(!BossOutcome.MayReview(2,.7,true,true,false,3000), "high health loss requires checking lock");
         Check(!BossOutcome.MayReview(2,.7,true,true,false,2999,true), "relock cannot bypass three seconds");
-        Check(BossOutcome.MayReview(2,.7,true,true,false,3000,true), "rechecked high health loss permits review");
+        Check(!BossOutcome.MayReview(2,.7,true,true,false,3000,true), "a failed re-lock cannot consume extra bars");
+        Check(BossOutcome.MayReview(0,.7,true,true,false,3000,true), "rechecked single bar permits review");
+        Check(BossOutcome.MayReview(1,.7,true,true,false,3000,true), "rechecked final bar permits review");
         Check(!BossOutcome.MayReview(2,null,true,true,false,3500,true), "relock never invents missing health");
-        Check(!BossOutcome.MayReview(2,.7,true,true,false,6800,true), "late recheck cannot qualify");
-        Check(!BossOutcome.MayReview(2,.7,true,true,true,3600,true), "combat cancels rechecked candidate");
+        Check(!BossOutcome.MayReview(0,.7,true,true,false,6800,true), "late recheck cannot qualify");
+        Check(!BossOutcome.MayReview(1,.7,true,true,true,3600,true), "combat cancels rechecked candidate");
         Check(Geometry.TurnPixels(Geometry.Turn(10,350),3.2) == -64, "turn toward boss across north");
         CheckTurnLearning();
         Check(Geometry.TurnPixels(170,5) == 460, "limit turn before next observation");
@@ -496,6 +427,7 @@ internal static partial class Program
         DiscoveryGroups();
         FlightSpeeds();
         FlightHeights();
+        FlightPlanning();
         BossStart();
         KiboAssociations(new());
         PartyRotation();
@@ -546,7 +478,7 @@ internal static partial class Program
         Check(plan.Legs.Length == 2 && plan.Legs.All(x => !x.Gap && x.Travel == Travel.Air), "flight preview");
         Close(plan.Distance, Math.Sqrt(20), "flight length");
         foreach (var bad in new Route[] {sample with { Loop = true }, sample with { Flight = false },
-            sample with { Points = [air] }, sample with { Points = [takeoff, air with { AltitudeSeconds = 31 }] },
+            sample with { Points = [air] }, sample with { Points = [takeoff, air with { AltitudeSeconds = FlightSpeed.MaxReferenceSeconds + 1 }] },
             sample with { Points = [takeoff, air with { Travel = Travel.Ground }] }})
         {
             bool rejected = false;
@@ -656,6 +588,15 @@ internal static partial class Program
         Check(cursor.Aim(new(29, 29), 8, 2) == new WorldPoint(30,30), "stop lookahead at hard turn");
         cursor.Aim(new(29, 30), 7, 3);
         Check(cursor.Segment == 1, "contiguous advance");
+        var corner = new PathCursor([new(0, 0), new(10, 0), new(10, 12)]);
+        var after = new WorldPoint(10, 3);
+        corner.Aim(after, 5, .3, (_, _) => false);
+        Check(corner.Segment == 0, "do not cut a corner across blocked ground");
+        var aim = corner.Aim(after, 5, .3, (_, _) => true);
+        Check(corner.Segment == 1 && aim.Y > after.Y, "walk on after a measured bend instead of turning back");
+        Close(Geometry.PulseSeconds(true, 1.4, 1.4, true, 1, 5), .2, "short walking correction");
+        Close(Geometry.PulseSeconds(false, 1.4, 1.4, true, 1, 5), .5, "preserve airborne minimum pulse");
+        Close(Geometry.PulseSeconds(true, 8, 3, false, 7, 5), .6, "do not subtract the final tolerance from a bend");
     }
 
     private static void Routing()

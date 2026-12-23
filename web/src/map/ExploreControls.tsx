@@ -30,7 +30,7 @@ export function ExploreStatus() {
 export function ExploreControls({ menu, change, atlas, follow }: {
   menu?: string; change: (key?: 'cursor' | 'explore') => void; atlas?: Atlas; follow: () => void
 }) {
-  const { home, starting, switchingMap } = useWorkspace()
+  const { home, starting, switchingMap, resources } = useWorkspace()
   const { cursor, item, range } = usePlayer()
   const task = useTaskActive()
   const data = useSnapshot()
@@ -41,7 +41,8 @@ export function ExploreControls({ menu, change, atlas, follow }: {
   function toggle(key: keyof ExploreOptions, enabled: boolean) {
     if (!atlas || locked) return
     void action.run(async () => {
-      const next = await request('explore', { mapId: atlas.id, mode: { ...mode, [key]: enabled } })
+      const next = await request('explore', { mapId: atlas.id, mode: { ...mode, [key]: enabled } }).catch(resources.handleStartError)
+      if (!next) return
       receive(next)
       if (enabled && key !== 'rotate' && next.explore) follow()
     })

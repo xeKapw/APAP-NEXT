@@ -115,10 +115,10 @@
 .finding-item-body .kibo-evidence .evidence-photo { min-height: 140px; }
 .finding-item-body { border-top: 1px solid var(--stroke); background: var(--panel); }
 .finding-item-body .finding-detail { padding: 14px 16px 18px; gap: 10px; }
-@container (min-width: 1130px) {
+@container (min-width: 1250px) {
   .findings-filters { top: 12px; left: 365px; right: 190px; }
 }
-@container (max-width: 590px) {
+@container (max-width: 685px) {
   .finding-chips button span { display: none; }
   .finding-chips button { padding-inline: 8px; }
   .finding-search input:not([type=checkbox],[type=radio]) { width: 90px; }

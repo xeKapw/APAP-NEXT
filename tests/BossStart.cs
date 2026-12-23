@@ -1,4 +1,5 @@
 using Apap.Core;
+using Apap.Plugins.JapaneseClient;
 using Apap.Games.AzurPromilia;
 
 namespace Apap.Algorithms;
@@ -23,6 +24,16 @@ internal static partial class Program
         Check((derived with { Points = [derived.Points[0] with { BossLocale = null }] }).ClientLocale == "zh-CN",
             "untagged existing names retain their original language");
         Check(original.Points[0] == first && derived.Points[1] == original.Points[1], "source and next leg unchanged");
+        var names = new Dictionary<string, string> { [known.Name] = "テスト" };
+        var jp = JapaneseClient.ForPatrol(derived, names);
+        Check(jp.ClientLocale == "ja-JP" && jp.Points[0] == (derived.Points[0] with { BossName = "テスト", BossLocale = "ja-JP" }) &&
+            derived.Points[0].BossName == known.Name && jp.Points[1] == derived.Points[1], "Japanese execution copy preserves source and geometry");
+        Check(ReferenceEquals(jp, JapaneseClient.ForPatrol(jp, names)) && ReferenceEquals(original, JapaneseClient.ForPatrol(original, names)),
+            "native Japanese and unnamed starts need no translation");
+        names.Clear();
+        try { JapaneseClient.ForPatrol(derived, names); Check(false, "reject unmapped boss"); }
+        catch (DataError ex) { Check(ex.Key == "jp.bossUnknown", "reject unmapped boss"); }
+        JapaneseAdaptation();
         foreach (var other in new[] {
             original with { Id = "custom" }, original with { Revision = 2 }, original with { PreviewOnly = true },
             original with { MapId = "sprout-valley" }, original with { Points = [first with { Teleport = pin }] },
@@ -34,6 +45,7 @@ internal static partial class Program
             Check(ReferenceEquals(original, other.Resolve(original, atlas)), "no unverified origin");
 
         Check(DepartureCheck.LabelMatches(["测试首领"], "测试首领"), "exact boss label");
+        Check(DepartureCheck.LabelMatches(["測試首領"], "测试首领"), "traditional boss label on shared route");
         Check(DepartureCheck.LabelMatches(["0试首领"], "测试首领"), "boss label with icon-clipped first char");
         Check(DepartureCheck.LabelMatches(["0斗蜥"], "角斗蜥"), "3-char boss label with clipped first char");
         Check(!DepartureCheck.LabelMatches(["0鸡"], "菜鸡"), "2-char boss name never relaxes to single char");
