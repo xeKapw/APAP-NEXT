@@ -2,15 +2,13 @@ import { useFoundEvents } from '../FarmShinyRecords'
 import { TerrainMap } from './TerrainMap'
 import History from '../History'
 import { FarmPanel } from './FarmPanel'
-import { FarmShinyPanel } from './FarmShinyPanel'
 import { useEffect, useState } from 'react'
 import { useRunningMap, useRunningRoute } from '../bridge'
-import type { Atlas, Route, Summary } from '../model'
+import type { Atlas, Route, Summary, Point } from '../model'
 import { PatrolPanel } from './PatrolPanel'
 import { report, ViewBoundary } from '../ui'
 import { useWorkspace } from '../workspace'
 import { EditorDialog, EditorPanel } from './EditorPanel'
-import { FlightProfile } from './FlightProfile'
 import { routesFor } from '../routes'
 import { MapCanvas } from './MapCanvas'
 import { useEditor } from './useEditor'
@@ -24,6 +22,7 @@ export default function MapWorkspace({ visible }: { visible: boolean }) {
   const running = useRunningRoute()
   const liveMap = useRunningMap()
   const [view, setView] = useState<{ row: Summary; route: Route }>()
+  const [station, locateStation] = useState<Point>()
   const [hovered, hover] = useState('')
   const [panelOpen, setPanelOpen] = useState(true)
   const editing = page === 'editor'
@@ -57,10 +56,9 @@ export default function MapWorkspace({ visible }: { visible: boolean }) {
     return () => { live = false }
   }, [summary, editing, visible])
 
-  const profile = editing && route?.spatialVersion === 1
-  return <TerrainMap atlas={atlas}><div className={'map-workspace' + (editing ? profile ? ' with-profile' : '' : ' patrol-view') + (reviewing || panelOpen ? '' : ' panel-collapsed')}>
+  return <TerrainMap atlas={atlas}><div className={'map-workspace' + (editing ? '' : ' patrol-view') + (reviewing || panelOpen ? '' : ' panel-collapsed')}>
     <ViewBoundary>
-      <MapCanvas key={atlas?.id + '/' + atlas?.revision} atlas={atlas} visible={visible} reviewing={reviewing}
+      <MapCanvas station={station} key={atlas?.id + '/' + atlas?.revision} atlas={atlas} visible={visible} reviewing={reviewing}
         reviewMap={id => setReview({ map: id })} ed={editing ? ed : undefined}
         route={hidden || shiny ? undefined : route} preview={preview} records={records}
         hovered={page === 'map' && panelOpen ? hovered : ''}
@@ -68,8 +66,7 @@ export default function MapWorkspace({ visible }: { visible: boolean }) {
     </ViewBoundary>
     {reviewing ? <History key={historyTarget.group} review={review} setReview={setReview} /> : editing ? <>
       <EditorPanel ed={ed} preview={preview} />
-      {profile && <ViewBoundary><FlightProfile ed={ed}/></ViewBoundary>}
       <EditorDialog ed={ed} />
-    </> : page === 'farm' ? <FarmPanel route={route}/> : page === 'farm_shiny' ? <FarmShinyPanel records={records} atlas={atlas} route={route}/> : <PatrolPanel hover={hover} atlas={atlas} preview={preview} routeId={summary?.id ?? ''} />}
+    </> : page === 'farm' || shiny ? <FarmPanel locate={p => locateStation({ x: p.x, y: p.y })} records={records} atlas={atlas} route={route}/> : <PatrolPanel hover={hover} atlas={atlas} preview={preview} routeId={summary?.id ?? ''} />}
   </div></TerrainMap>
 }

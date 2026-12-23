@@ -8,11 +8,10 @@ public sealed record Settings(
     string CatalogUrl = "", double TurnPixelsPerDegree = 3.2, double MiniPixelsPerMeter = 1 / Vision.MiniSearch.DefaultScale,
     double MoveMetersPerSecond = 6.5, bool ShowPreview = true,
     bool SwitchParty = true, double SwitchSeconds = 3, string PartyKeys = "1,2,3",
-    bool AutoElevate = true, int RouteRetries = 2, int ReviewMeters = 50,
+    bool AutoElevate = true, int RouteRetries = 2, int ReviewMeters = 40,
     string OcrEngine = "windows", bool ExcludeFirstCore = false, string GamePriority = "original",
-    double? TakeoffRise = FlightHeight.GroundRise,
-    double? AirTeleportRise = FlightHeight.AirArrival,
-    bool PreciseFlight = false)
+    int PatrolRetentionDays = 7,
+    bool CalibrateFlight = false, bool RejoinFlight = false)
 {
     public TurnProfile TurnProfile() => new(Device.ProcessName.Trim().ToUpperInvariant(),
         Device.Input?.Turn ?? InputChannel.SendInput, TurnPixelsPerDegree);
@@ -23,7 +22,7 @@ public sealed record Settings(
         {
             ["forward"] = "W", ["backward"] = "S", ["left"] = "A", ["right"] = "D",
             ["interact"] = "F", ["map"] = "M", ["menu"] = "Escape", ["rewards"] = "F5", ["jump"] = "Space",
-            ["descend"] = "Ctrl", ["mount"] = "T", ["sprint"] = "Shift", ["skillE"] = "E", ["skillR"] = "R"
+            ["descend"] = "Ctrl", ["mount"] = "T", ["sprint"] = "Shift", ["skillQ"] = "Q", ["skillE"] = "E", ["skillR"] = "R"
         });
 
     public Settings Normalize()
@@ -51,16 +50,16 @@ public sealed record Settings(
                 StopKey = stop
             },
             Bindings = bindings, CatalogUrl = CatalogUrl?.Trim() ?? "", GameExe = GameExe?.Trim() ?? "",
-            GameLocale = System.Globalization.CultureInfo.GetCultureInfo(GameLocale ?? "zh-CN").Name,
+            GameLocale = GameLocale is "zh-CN" or "zh-TW" or "ja-JP" ? GameLocale : throw new DataError("settings.locale"),
             UiLocale = "zh-CN", TurnPixelsPerDegree = Math.Clamp(TurnPixelsPerDegree, .1, 100),
             MiniPixelsPerMeter = Math.Clamp(MiniPixelsPerMeter, .01, 100),
             MoveMetersPerSecond = Math.Clamp(MoveMetersPerSecond, .5, 100),
-            TakeoffRise = TakeoffRise is >= 0 and <= 100 ? TakeoffRise : FlightHeight.GroundRise,
-            AirTeleportRise = AirTeleportRise is >= 0 and <= 100 ? AirTeleportRise : FlightHeight.AirArrival,
             SwitchParty = SwitchParty && !conflict, PartyKeys = partyKeys,
             SwitchSeconds = PatrolRotation.NormalizeSeconds(SwitchSeconds),
             RouteRetries = Math.Clamp(RouteRetries, 0, 5), ReviewMeters = Math.Clamp(ReviewMeters, 10, 1000),
-            OcrEngine = OcrEngine is "windows" or "hybrid" or "onnx" ? OcrEngine : "windows",
+            PatrolRetentionDays = PatrolRetentionDays is 1 or 3 or 7 or 15 ? PatrolRetentionDays : 0,
+            OcrEngine = GameLocale == "ja-JP" ? "onnx" : GameLocale == "zh-TW" && OcrEngine == "onnx" ? "hybrid" :
+                OcrEngine is "windows" or "hybrid" or "onnx" ? OcrEngine : "windows",
             GamePriority = ProcessTuning.Priority(GamePriority) != 0 ? GamePriority : "original"
         };
     }

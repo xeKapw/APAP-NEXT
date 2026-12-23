@@ -5,3 +5,13 @@
 .farm-strip { display:flex; flex-wrap:wrap; gap:6px }
 .farm-options b + .farm-strip button { background:var(--active); color:var(--green-text) }
 .farm-options small { line-height:1.6 }
+.route-battle { font-size:12px; padding:8px 10px; background:var(--wash); border-radius:11px }
+.route-battle .farm-options { padding-top:8px; gap:7px }
+.route-battle label, .axis-wait label { display:inline-flex; gap:4px; align-items:center }
+.route-battle .farm-strip { gap:5px 9px; align-items:center }
+.route-battle .farm-strip button { padding:4px 8px; border-radius:8px }
+.route-battle input[type=number], .farm-options .axis-wait input { width:68px; padding-inline:5px }
+.route-battle select { width:auto }
+.route-battle .slot-times { margin-top:6px; justify-content:space-between }
+.route-battle .slot-times input[type=number] { width:52px }
+.route-battle small { color:var(--sub); font-size:12px }

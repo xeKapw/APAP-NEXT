@@ -1,5 +1,6 @@
 using Apap.Core;
 using Apap.Games.AzurPromilia.Base;
+using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Games.AzurPromilia.Farm;
 
@@ -180,26 +181,18 @@ public sealed partial class FarmEngine
         _landTries = 0;
     }
 
-    private void StartLand(RunContext run, long now, Next next, int zone)
+    private void StartLand(RunContext run, long now)
     {
         EndFlight(run, now);
-        (_mode, _landNext, _landZone) = (Mode.Land, next, zone);
+        (_mode, _landNext) = (Mode.Land, Next.FightHere);
         ResetLandingCheck();
         _keys.Stop(run);
         _script.Clear();
-        // Nearby nameplates can start landing before the waypoint's arrival test runs.
-        if (next == Next.FightHere || zone >= 0)
-        {
-            run.Release();
-            _landingScan = _approach ?? new LandingScan(_scanSwitchAt, now, _party.Length);
-            _approach = null;
-            _notFlyingStreak = 0;
-            run.Status("farmShiny.landingScan");
-            return;
-        }
-        FirstSlot(now);
-        // Everything else that is still down goes up before the mount is released.
-        _script.Add(new(InputKind.ReleaseAll), 50);
+        run.Release();
+        _landingScan = _approach ?? new LandingScan(_scanSwitchAt, now, _party.Length);
+        _approach = null;
+        _notFlyingStreak = 0;
+        run.Status("farmShiny.landingScan");
     }
 
     private FarmStep? ApproachStop(RunContext run, WorldPoint target, double arrival, bool reached)
@@ -260,14 +253,40 @@ public sealed partial class FarmEngine
             {
                 _notFlyingStreak = 0;
                 if (!scan.Settled && BrakeAndSettle(run, scan, run.NowMs) is { } waiting) return waiting;
-                if (scan.NextSlot(now) is { } slot)
+                if (_arrivalRotation != null && _picture is { } frame)
                 {
-                    run.Send(Slot(slot));
-                    run.Log.Add("farmShiny.landingScan", (slot + 1).ToString());
-                    _scanSwitchAt = now;
-                    _slotTwo = slot != 0;
+                    int active = PartyHealth.Active(frame);
+                    if (_arrivalRotation.Checking) _arrivalRotation.ObserveFlight(run, capturedMs, active);
+                    bool fresh = _scannedAt == frame.Sequence && FreshFix(now, 0) && _game.Foreground && !scene.InCombat;
+                    bool done = _arrivalRotation.Landing(now, capturedMs, frame.Sequence, active, fresh, out var tap);
+                    if (tap is { } action)
+                    {
+                        _arrivalRotation.SendFlight(run, action, active);
+                        _scanSwitchAt = now;
+                    }
+                    if (!done) return FarmStep.Running;
                 }
-                if (!scan.Complete(now)) return FarmStep.Running;
+                else if (_picture is { } sample && _game.IsCurrent(sample))
+                {
+                    int active = PartyHealth.Active(sample);
+                    var result = scan.Observe(capturedMs, active);
+                    if (result != ChangeResult.Wait) scan.Log(run, active, result);
+                    if (result == ChangeResult.Confirmed) run.MarkPulse();
+                    if (scan.NextSlot(now, active) is { } slot)
+                    {
+                        int wanted = _party[slot][0] - '0';
+                        if (active != wanted)
+                        {
+                            run.Send(Slot(slot));
+                            scan.Requested(now, active, wanted);
+                            _scanSwitchAt = now;
+                        }
+                        run.Log.Add("farmShiny.landingScan", $"wanted={wanted} active={active}");
+                        _slotTwo = slot != 0;
+                    }
+                }
+                else return FarmStep.Running;
+                if (_arrivalRotation == null && !scan.Complete(now)) return FarmStep.Running;
             }
             else if (now - _scanSwitchAt < 1500 || ++_notFlyingStreak < 4) return FarmStep.Running;
             _landingScan = null;
@@ -278,17 +297,19 @@ public sealed partial class FarmEngine
         if (_script.Tick(now, run)) return FarmStep.Running;
         _landingCheckAt ??= now;
         bool worldVisible = scene.Page == "ap.world" && scene.Overlay == null && scene.MiniMap != null;
+        if (Mixed && _walkingEntry && worldVisible && _located && !scene.Mounted && !scene.Flying)
+        {
+            StartFight(run, now);
+            return FarmStep.Running;
+        }
         if (!worldVisible)
             _settle.Reset();
-        else if (_settle.Ready(capturedMs, scene.Mounted))
+        else if (_settle.Ready(capturedMs, scene.Mounted || Mixed && scene.Flying))
         {
             _airborne = false;
-            if (_landNext == Next.FightHere)
-            {
-                _landed = true;
-                StartFight(run, now, _route.Points[_index].Position, null, false, _settle.Since);
-            }
-            else StartFight(run, now, _landZone >= 0 ? _route.Points[_landZone].Position : _here, null, true, _settle.Since);
+            if (_landNext == Next.Line) return EndStation(run);
+            _landed = true;
+            StartFight(run, now, _settle.Since);
             return FarmStep.Running;
         }
         if (now - _landingCheckAt >= 6000)
@@ -298,8 +319,9 @@ public sealed partial class FarmEngine
             return FarmStep.Review;
         }
         // Never treat an exhausted dismount retry budget as evidence of landing.
-        if (!worldVisible || !scene.Mounted || _landTries >= 3)
+        if (!worldVisible || !(scene.Mounted || Mixed && scene.Flying) || _landTries >= 3)
             return FarmStep.Running;
+        _walkingEntry = false;
         if (_landTries > 0 && now - _landAt < 650) return FarmStep.Running;
         _landTries++;
         run.Send(Tap("mount", 55));

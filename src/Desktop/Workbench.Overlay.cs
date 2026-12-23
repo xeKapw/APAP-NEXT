@@ -4,13 +4,15 @@ using Apap.Windows;
 
 namespace Apap.Desktop;
 
+internal sealed record CombatDisplay(bool Enabled = false, bool Regions = true, bool Names = false, bool Unpaired = false);
 internal sealed record OverlayOptions(bool Enabled = false, bool Mini = true, bool Large = true,
     bool Locked = true, bool Special = true, bool Egg = true, int Size = 320, int Range = 400,
     int Opacity = 95, int Icon = 32, int Left = 20, int Bottom = 20,
     string[]? MiniLayers = null, string[]? LargeLayers = null, string Species = "", bool HideCollected = true,
     bool Planned = true, bool Trail = true, bool? LargeSpecial = null, bool? LargeEgg = null,
     string[]? SpeciesSlots = null, bool ShowAllSpecies = true, string[]? TrackedLayers = null,
-    string CaptureKey = "Alt+V", string CycleTargetKey = "Alt+O", string TargetMode = "special")
+    string CaptureKey = "Alt+V", string CycleTargetKey = "Alt+O", string TargetMode = "special",
+    CombatDisplay? Combat = null)
 {
     public OverlayOptions Normalize() => this with { Size = Math.Clamp(Size, 160, 640), Range = Math.Clamp(Range, 100, 1200),
         Icon = Math.Clamp(Icon, 16, 48), Opacity = Math.Clamp(Opacity, 30, 100), Species = "", SpeciesSlots = WikiMap.Slots(SpeciesSlots),
@@ -105,11 +107,9 @@ internal sealed partial class Workbench
                         current?.Capture != capture || current.MapId != sample.MapId ||
                         current.View is not { Large: false, Player: not null, Located: true, Dim: false }) return;
                     if (action == 1) SaveOverlay(_overlayOptions with { TargetMode = OverlayPin.NextMode(_overlayOptions.TargetMode) });
-                    else if (OverlayPin.Nearest(current.CapturePins ?? [], current.View.Player.Value, maxMeters: 75) is { } pin)
+                    else if (OverlayPin.Nearest(current.CapturePins ?? [], current.View.Player.Value, maxMeters: 75) is { Scan: { } scan } pin)
                     {
-                        bool done = pin.Scan is { } scan
-                            ? Discoveries().Rows.FirstOrDefault(d => d.Id == scan.Id)?.Review == "caught"
-                            : pin.Wiki != null && _collected.Contains(pin.Wiki.Id);
+                        bool done = Discoveries().Rows.FirstOrDefault(d => d.Id == scan.Id)?.Review == "caught";
                         CollectPin(pin with { Done = done });
                     }
                 }
@@ -154,7 +154,8 @@ internal sealed partial class Workbench
         return icons;
     }
 
-    private void BindIdle() => _device.Configure(_overlayOptions.Enabled
+    private bool OverlayCapture => _overlayOptions.Enabled || _overlayOptions.Combat?.Enabled == true;
+    private void BindIdle() => _device.Configure(OverlayCapture
         ? _settings.Device : new DeviceOptions(StopKey: _settings.Device.StopKey));
 
     private void LoadOverlay()
@@ -168,7 +169,7 @@ internal sealed partial class Workbench
         catch (Exception e) when (e is IOException or DataError or JsonException or UnauthorizedAccessException or OpenCvSharp.OpenCVException) { NoteFault(e); }
         try
         {
-            if (File.Exists(OverlayFile))
+            if (!_child && File.Exists(OverlayFile))
             {
                 var saved = JsonFile.Read<OverlayOptions>(OverlayFile);
                 if (saved.SpeciesSlots == null && !string.IsNullOrWhiteSpace(saved.Species))
@@ -185,23 +186,26 @@ internal sealed partial class Workbench
         BindIdle();
         _device.ConfigureShortcuts(_overlayOptions.Enabled ? [_overlayOptions.CaptureKey, _overlayOptions.CycleTargetKey] : [], OverlayShortcut);
         if (_overlayOptions.Enabled) _overlayTask = Task.Run(ObserveOverlay);
+        if (_overlayOptions.Combat?.Enabled == true) _combatTask = Task.Run(ObserveCombat);
     }
 
-    internal void SaveOverlay(OverlayOptions options, bool reset = false, Pixel? offset = null)
+    internal void SaveOverlay(OverlayOptions options, bool reset = false, Pixel? offset = null, CombatDisplay? combat = null)
     {
+        if (_child) throw new DataError("session.guard.overlay");
         lock (_control)
         {
             if (_closed) return;
             var old = _overlayOptions;
-            if (offset.HasValue) options = old;
+            if (offset.HasValue || combat != null) options = old;
             var next = options.Normalize() with { Left = reset ? 20 : offset?.X ?? old.Left,
-                Bottom = reset ? 20 : offset?.Y ?? old.Bottom };
+                Bottom = reset ? 20 : offset?.Y ?? old.Bottom, Combat = combat ?? old.Combat };
             if (next.Enabled) GameDevice.CheckShortcuts([next.CaptureKey, next.CycleTargetKey], _settings.Device.StopKey);
             JsonFile.Save(OverlayFile, next);
             _overlayOptions = next;
             _device.ConfigureShortcuts(next.Enabled ? [next.CaptureKey, next.CycleTargetKey] : [], OverlayShortcut);
             if (!_engine.Active) BindIdle();
             if (next.Enabled && _overlayTask.IsCompleted) _overlayTask = Task.Run(ObserveOverlay);
+            if (next.Combat?.Enabled == true && _combatTask.IsCompleted) _combatTask = Task.Run(ObserveCombat);
         }
     }
 
@@ -349,10 +353,8 @@ internal sealed partial class Workbench
                     {
                         revision = _journal.DiscoveryRevision;
                         var discoveries = Discoveries();
-                        capturePins = [.. discoveries.OverlayPins(display.Atlas, true, true, scanDay, source, includeCaught: true)
-                                .Select(d => new OverlayPin(d.Position, d.Kind, d, Done: d.Review == "caught")),
-                            .. (map?.Select(display.Atlas, ["kibo", "refresh_egg", "fixed_egg"], null, done, false) ?? [])
-                                .Select(p => new OverlayPin(p.Position(display.Atlas), p.Layer, Wiki: p, Done: done.Contains(p.Id)))];
+                        capturePins = discoveries.OverlayPins(display.Atlas, true, true, scanDay, source, includeCaught: true)
+                            .Select(d => new OverlayPin(d.Position, d.Kind, d, Done: d.Review == "caught")).ToArray();
                         var scans = discoveries.OverlayPins(display.Atlas,
                             large ? options.LargeEgg ?? options.Egg : options.Egg,
                             large ? options.LargeSpecial ?? options.Special : options.Special, scanDay, source);

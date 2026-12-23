@@ -4,13 +4,14 @@ using OpenCvSharp;
 
 namespace Apap.Games.AzurPromilia.Farm;
 
-/// <summary>The five farm templates, scaled once for each detector that reads them.</summary>
+/// <summary>Shared farm templates, scaled once for each detector that reads them.</summary>
 internal sealed class FarmTemplates : IDisposable
 {
     private static readonly double[] NameplateScales = [0.58, 0.68, 0.78, 0.9, 1.02, 1.18];
     private readonly List<Mat> _owned = [];
 
-    public static string Folder => Path.Combine(AppContext.BaseDirectory, "content", "games", GameLibrary.GameId, "farm_shiny");
+    private static string Root => Path.Combine(AppContext.BaseDirectory, "content", "games", GameLibrary.GameId);
+    public static string Folder => Path.Combine(Root, "farm_shiny");
     private readonly string? _localized;
 
     /// <summary>The special kibo icon, shared with patrol.</summary>
@@ -20,6 +21,8 @@ internal sealed class FarmTemplates : IDisposable
     public Mat? WheelBadge { get; }
     public Mat? ComboEdge { get; }
     public Mat? ComboInk { get; }
+    public Mat? BreakInk { get; }
+    public Mat? BreakEdge { get; }
 
     /// <param name="locale">
     /// The game client's language. Templates that show words are looked up under it first;
@@ -28,7 +31,7 @@ internal sealed class FarmTemplates : IDisposable
     public FarmTemplates(string locale)
     {
         _localized = string.IsNullOrEmpty(locale) || locale.Length > 35 || locale.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-')
-            ? null : Path.Combine(AppContext.BaseDirectory, "content", "games", GameLibrary.GameId, "visual", locale, "farm_shiny");
+            ? null : Path.Combine(Root, "visual", GameLibrary.ResourceLocale(locale), "farm_shiny");
         var plates = new List<(Mat, double)>();
         if (Own(Read("enemy-level-badge.png", ImreadModes.Grayscale, localized: true)) is { } level)
         {
@@ -44,6 +47,19 @@ internal sealed class FarmTemplates : IDisposable
         Nameplates = [.. plates];
         WheelHeader = Own(Read("mount-wheel-title.png", ImreadModes.Grayscale, localized: true));
         WheelBadge = Own(Read("flying-mount-badge.png", ImreadModes.Color));
+        using var prompt = Read(Path.Combine(Root, "icons", "common", "break-prompt.png"), ImreadModes.Unchanged);
+        if (prompt != null)
+        {
+            // The v92 alpha is the white glyph itself. A normalized correlation on
+            // just those white pixels has zero variance, so keep its dark surround.
+            if (prompt.Channels() == 4)
+            {
+                BreakInk = Keep(new Mat());
+                Cv2.ExtractChannel(prompt, BreakInk, 3);
+            }
+            else BreakInk = Keep(BreakPrompt.Ink(prompt));
+            BreakEdge = Keep(ComboLabel.Edges(prompt));
+        }
         // The frame is already 1920 x 1080, so the label keeps its captured size.
         if (Own(Read("combo-counter.png", ImreadModes.Color, localized: true)) is { } combo)
         {

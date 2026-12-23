@@ -20,7 +20,7 @@ internal sealed class BossCamp(Waypoint anchor, WorldPoint site, string subject,
     public long Interval => (long)Math.Round(Area.BossRespawnS * 1000);
     public long ObserveAfter => Waiting ? Due - Interval + Math.Min(20000, Interval / 2) : 0;
     public bool Expired(long now) => Waiting && now >= Due + 10000;
-    public bool DailyFull(int today) => Area.BossDailyLimit > 0 && today >= Area.BossDailyLimit;
+    public bool DailyFull(int today) => Area.DailyFull(today);
     public bool Done(int today) => Kills >= Area.BossCampKills || DailyFull(today);
 
     public void ResumeWait(long now, long elapsed)

@@ -1,40 +1,5 @@
-@import '../plugins.css';
-.farm-shiny-panel { background: var(--panel) }
-.farm-shiny-panel .panel-scroll { gap: 16px; padding: 16px 14px; scrollbar-gutter: stable }
-.shiny-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px }
-.shiny-section + .shiny-section { border-top: 1px solid var(--stroke); padding-top: 14px }
-.shiny-count, .farm-shiny-order { color: var(--green-text); background: var(--active); font-size: 12px; font-variant-numeric: tabular-nums; border-radius: 12px }
-.shiny-count { padding: 3px 9px }
-.farm-shiny-lines { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; margin: 0; padding: 0; list-style: none }
-.farm-shiny-lines li { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 34px; padding: 2px 4px 2px 8px; border-radius: 8px }
-.farm-shiny-lines li.checked, .farm-shiny-lines li:hover { background: var(--wash) }
-.farm-shiny-lines li.running { background: var(--active); box-shadow: inset 3px 0 var(--green-text) }
-.shiny-line-name { display: flex; align-items: center; gap: 6px; min-width: 0 }
-.shiny-line-name .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left }
-.shiny-line-name .line:disabled { opacity: 1 }
-.farm-shiny-lines .line[aria-current='true'] { color: var(--green-text); font-weight: 600 }
-.farm-shiny-empty { color: var(--muted) }
-.farm-shiny-panel .wf-found img:not(.large) { max-width: 96px }
-.farm-shiny-tools { display: flex; align-items: center; gap: 2px; flex: none }
-.farm-shiny-tools .link { display: grid; place-items: center; width: 26px; height: 28px; border-radius: 6px }
-.farm-shiny-tools .link:hover:not(:disabled) { background: var(--active) }
-.farm-shiny-order { min-width: 20px; padding: 2px 4px; text-align: center }
-.farm-shiny-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 4fr)) minmax(0, 3fr); gap: 4px }
-.farm-shiny-actions .button { min-width: 0; padding: 4px 1px; min-height: 32px; height: auto; font-size: 12px; white-space: normal }
-.farm-shiny-actions .button:last-child { background: var(--active); color: var(--green-text) }
-.shiny-loop fieldset { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 12px; background: var(--wash); border: 0; border-radius: 10px }
-.shiny-loop .field { display: grid; grid-template-columns: 1fr 88px; align-items: center; gap: 0 8px }
-.shiny-loop .field input { grid-column: 2; grid-row: 1 / 3; text-align: right; background: var(--panel) }
-.shiny-loop .field small { grid-column: 1 }
-.shiny-records details summary { cursor: pointer; color: var(--green-text); font-size: 12px }
-.shiny-records .wf-found li { padding: 10px; border-radius: 8px; background: var(--wash); overflow-wrap: anywhere }
-.farm-shiny-panel .patrol-footer { display: grid; grid-template-columns: 1.4fr 1fr; gap: 8px; align-items: stretch }
-.farm-shiny-panel .patrol-footer .button { height: 40px; min-width: 0; padding-inline: 8px }
-.farm-shiny-panel .button.primary { height: 43px }
-/* The last events of the batch, under its progress. */
-.farm-shiny-panel .log-list { background: var(--wash); border-radius: 8px; font-size: 12px; }
-.farm-shiny-panel .log-list > li { padding: 5px 10px; }
-.farm-shiny-panel .log-list small { margin-top: 1px; }
+.shiny-records .wf-found img:not(.large) { max-width: 96px; }
+.shiny-records .wf-found li { padding: 10px; border-radius: 8px; background: var(--wash); overflow-wrap: anywhere; }
 /* A combat point of a line of the batch; amber when the line is checked. */
 .leaflet-container .farm-shiny-stop { width: 9px; height: 9px; border-radius: 50%; background: #d9892b; border: 2px solid white; box-shadow: 0 0 0 1px #0006 }
 .leaflet-container .farm-shiny-stop.found { background: #9245cf; box-shadow: 0 0 0 1px #59278b }

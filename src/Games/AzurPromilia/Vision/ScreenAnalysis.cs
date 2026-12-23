@@ -20,10 +20,12 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
     private double? heading, camera;
     private readonly HashSet<string> panelLabels = [];
     private bool isHomeTarget;
+    private string[] screenCardLines = [];
+    private string? cardReview;
     private InteractionRow[] interactions = [];
 
     public async ValueTask<Scene> RecognizeAsync(string? previous, string? target, CancellationToken token, TeleportRead detail,
-        bool probeRevive)
+        bool probeRevive, bool pendingCard = false)
     {
         if (content.Width < 2 || content.Height < 2) return Scene("ap.unknown");
         scanSmelt = target is "ap.smelt" or "ap.buildings";
@@ -69,7 +71,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
                 // The details crop already covers the teleport button and the region switch.
                 if (detail != TeleportRead.None)
                 {
-                    await RecognizeText("details", token, DetailsExtras).ConfigureAwait(false);
+                    await RecognizeText("details", token, DetailsExtras, marker: detail == TeleportRead.Marker).ConfigureAwait(false);
                     scannedDetails = true;
                     scannedTeleportArea = true;
                 }
@@ -125,8 +127,30 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         }
         if (!scannedTeleportArea && hits.ContainsKey("atlasTitle") && !hits.ContainsKey("mapSwitch") && !hits.ContainsKey("teleport"))
             await RecognizeText("changeWorld", token).ConfigureAwait(false);
+        bool regionProbe = rules.Words.TryGetValue("mapSwitch", out var entry) && entry.Fragment != null;
+        if (regionProbe && mini == null && !popup && !isHomeTarget && !hits.ContainsKey("teleport") && !hits.ContainsKey("danger") &&
+            !hits.ContainsKey("menuBadge"))
+        {
+            if ((hits.ContainsKey("adventureMap") || hits.ContainsKey("mapTools")) && !hits.ContainsKey("mapSwitch") &&
+                (scannedTeleportArea || !hits.ContainsKey("atlasTitle")))
+                await RecognizeText("changeWorld", token).ConfigureAwait(false);
+            if (!hits.ContainsKey("worldTitle") && !hits.ContainsKey("mapSwitch") && !hits.ContainsKey("adventureMap") &&
+                (hits.ContainsKey("atlasTitle") || hits.ContainsKey("mapTools") ||
+                    (previous == "ap.map" || target == "ap.map") && hits.ContainsKey("close") ||
+                    hits.ContainsKey("sproutCard") && hits.ContainsKey("felisCard")))
+            {
+                await RecognizeText("header", token).ConfigureAwait(false);
+                if (!hits.ContainsKey("worldTitle") && !hits.ContainsKey("adventureMap"))
+                {
+                    await RecognizeText("sproutLabel", token).ConfigureAwait(false);
+                    await RecognizeText("felisLabel", token).ConfigureAwait(false);
+                    if (hits.ContainsKey("sproutCard") && hits.ContainsKey("felisCard")) hits["worldTitle"] = Area("header");
+                }
+            }
+            if (hits.TryGetValue("worldTitle", out var title)) hits.TryAdd("atlasTitle", title);
+        }
         // Side arrows name the neighbouring region. Only the centred title identifies the current map.
-        if (hits.ContainsKey("mapSwitch") && !hits.ContainsKey("mapName.felis") &&
+        if ((hits.ContainsKey("mapSwitch") || regionProbe && hits.ContainsKey("adventureMap")) && !hits.ContainsKey("mapName.felis") &&
             !hits.ContainsKey("mapName.sprout-valley") && !hits.ContainsKey("teleport"))
             await RecognizeText("activeRegion", token).ConfigureAwait(false);
         if (hits.ContainsKey("worldTitle") && !hits.ContainsKey("mapSwitch") && !hits.ContainsKey("teleport"))
@@ -136,12 +160,17 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             if (hits.TryGetValue("sproutCard", out var first)) hits["mapName.sprout-valley"] = first;
             if (hits.TryGetValue("felisCard", out var second)) hits["mapName.felis"] = second;
         }
+        if (detail == TeleportRead.Marker && mini == null && !scannedDetails)
+        {
+            await RecognizeText("details", token, DetailsExtras, marker: true).ConfigureAwait(false);
+            scannedDetails = true;
+        }
         if (bossDetail && mini == null)
         {
             // A boss detail has the boss name instead of the ordinary teleport node title.
             // Re-read the right pane at its original scale, including costs and locked states.
             if (!scannedDetails)
-                await RecognizeText("details", token, DetailsExtras).ConfigureAwait(false);
+                await RecognizeText("details", token, DetailsExtras, marker: detail == TeleportRead.Marker).ConfigureAwait(false);
             if (!hits.ContainsKey("teleport"))
                 await RecognizeText("teleportButton", token).ConfigureAwait(false);
             if (mapFastPath && panelLabels.Count == 0)
@@ -154,7 +183,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             if (mapFastPath && !scannedDetails && !hits.ContainsKey("teleport") &&
                 target == "ap.map" && !hits.ContainsKey("mapSwitch"))
             {
-                await RecognizeText("details", token, DetailsExtras).ConfigureAwait(false);
+                await RecognizeText("details", token, DetailsExtras, marker: detail == TeleportRead.Marker).ConfigureAwait(false);
                 scannedDetails = true;
             }
             if (!hits.ContainsKey("teleport") && (hits.ContainsKey("teleportTitle") ||
@@ -163,7 +192,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             if (hits.ContainsKey("teleport"))
             {
                 if (mapFastPath && !scannedDetails)
-                    await RecognizeText("details", token, DetailsExtras).ConfigureAwait(false);
+                    await RecognizeText("details", token, DetailsExtras, marker: detail == TeleportRead.Marker).ConfigureAwait(false);
                 if (!hits.ContainsKey("teleportTitle"))
                     await RecognizeText("panelHeader", token, PanelHeaderExtras).ConfigureAwait(false);
             }
@@ -180,6 +209,8 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
 
         if (mini is null && isHomeTarget)
             await HomeControls(token).ConfigureAwait(false);
+        if (target == "ap.hatch" && (pendingCard || hits.ContainsKey("danger")))
+            await CheckHatchCard(token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         string page = ScreenSignature.Select(rules.Pages, hits, graph, previous, target) ?? "ap.unknown";
         if (page == "ap.loading")
@@ -187,6 +218,13 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             hits.Clear();
             return Scene(page);
         }
+        // The three narrow, centred search areas enforce order. Never combine hits from different frames.
+        if (page == "ap.unknown" && mini == null && Shape("monthDrop") is { } drop &&
+            Shape("monthGem") is { } gem && Shape("monthCoins") is { } coins &&
+            Math.Abs(gem.Center.Y - drop.Center.Y) <= 6 * scale &&
+            Math.Abs(coins.Center.Y - drop.Center.Y) <= 6 * scale &&
+            Math.Abs(gem.Center.X + coins.Center.X - 2 * drop.Center.X) <= 8 * scale)
+            hits["monthlyReward"] = drop;
         string[] layers = rules.Overlays.Where(rule => rule.Matches(hits)).Select(rule => rule.Id).ToArray();
         string? overlay = layers.FirstOrDefault();
         if (overlay == "ap.cost")
@@ -223,7 +261,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
 
     private Scene Scene(string page, params string[] layers) =>
         new(frame.Sequence, page, layers.FirstOrDefault(), hits, heading, camera) {
-            Layers = layers, PanelLabels = [.. panelLabels],
+            Layers = layers, PanelLabels = [.. panelLabels], CardReview = cardReview,
             Interactions = layers.Length == 0 ? interactions : []
         };
 
@@ -238,6 +276,8 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         return shapes[id] = found;
     }
 
+    private string MatchText(string text) => rules.Locale == "zh-TW" ? ChineseText.Simplify(text) : text;
+
     private InteractionRow[] MapRows(IReadOnlyList<TextHit> words)
     {
         int Rank(string key, string text) => rules.Words.TryGetValue(key, out var rule)
@@ -246,32 +286,35 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         var centers = Area("mapOptionCenters");
         return words.Where(line => centers.Contains(line.Bounds.Center)).Select(line =>
         {
-            int node = Rank("nodeOption", line.Text);
-            return new InteractionRow(line.Text, line.Bounds, node > 0, Rank("otherOption", line.Text) > 0, node == 2);
+            string text = MatchText(line.Text);
+            int node = Rank("nodeOption", text);
+            return new InteractionRow(line.Text, line.Bounds, node > 0, Rank("otherOption", text) > 0, node == 2);
         }).ToArray();
     }
 
-    private async ValueTask RecognizeText(string scope, CancellationToken token, string[]? extraAreas = null)
+    private async ValueTask<IReadOnlyList<TextHit>> ReadArea(Frame source, Mat image, PixelRect area,
+        bool allowFallback, CancellationToken token)
+    {
+        if (ocrEngine == "onnx")
+        {
+            var result = model?.Invoke()?.Read(image, area, token);
+            if (result is { Count: > 0 }) return result;
+        }
+        var words = await readText(source, area, rules.Locale, token).ConfigureAwait(false);
+        if (ocrEngine == "hybrid" && allowFallback && words.Count == 0)
+            return model?.Invoke()?.Read(image, area, token) ?? words;
+        return words;
+    }
+
+    private async ValueTask RecognizeText(string scope, CancellationToken token, string[]? extraAreas = null, bool marker = false)
     {
         var area = Area(scope);
         if (area.Width < 2 || area.Height < 2) return;
-        IReadOnlyList<TextHit>? words;
-        if (ocrEngine == "onnx")
-        {
-            words = model?.Invoke()?.Read(pixels, area, token);
-            if (words is null || words.Count == 0)
-                words = await readText(frame, area, rules.Locale, token).ConfigureAwait(false);
-        }
-        else
-        {
-            words = await readText(frame, area, rules.Locale, token).ConfigureAwait(false);
-            // Blank optional controls are common in home views; only fall back to the model on page/menu entries.
-            bool allowFallback = isHomeTarget
-                ? scope is "all" or "homeEntry"
-                : scope is not ("rideArea" or "interactArea");
-            if (ocrEngine == "hybrid" && words.Count == 0 && allowFallback)
-                words = model?.Invoke()?.Read(pixels, area, token) ?? words;
-        }
+        // Avoid model retries on blank optional controls; missing recipe cards are retried individually.
+        bool allowFallback = isHomeTarget
+            ? scope is "all" or "homeEntry"
+            : scope is not ("rideArea" or "interactArea");
+        var words = await ReadArea(frame, pixels, area, allowFallback, token).ConfigureAwait(false);
 
         if (scope is "interactArea" or "mapOptions")
         {
@@ -283,27 +326,50 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             }
             interactions = words.Select(line => new InteractionRow(line.Text, line.Bounds)).ToArray();
         }
+        // Keep the original hits (including cost warnings). Only join fragments for the flag controls.
+        if (marker)
+        {
+            var lines = InteractionRows.Lines(words, area);
+            foreach (string key in new[] { "pinCreate", "pinTracked", "pinDelete" })
+            {
+                if (!rules.Words.TryGetValue(key, out var rule)) continue;
+                var button = Area(rule.Area);
+                bool Matches(TextHit line) => button.Contains(line.Bounds.Center) &&
+                    TextMatch.Accepts(line.Text, rule.Positive, rule.Negative, exact: true);
+                var matches = lines.Where(Matches).ToArray();
+                // Windows OCR can omit the two-character caption in the full-height panel.
+                // Only re-read its button when this is the active marker's edit panel.
+                if (key == "pinDelete" && matches.Length == 0 && hits.ContainsKey("pinTracked") &&
+                    !hits.ContainsKey("pinCreate") && button.Width > 0 && button.Height > 0)
+                {
+                    var crop = await readText(frame, button, rules.Locale, token).ConfigureAwait(false);
+                    matches = InteractionRows.Lines(crop, button).Where(Matches).ToArray();
+                }
+                if (matches.Length == 1) hits[key] = matches[0].Bounds;
+                else hits.Remove(key);
+            }
+        }
         Dictionary<string, double> quality = [];
         if (scope is "duration" or "firstClock")
         {
             var joined = string.Concat(words.OrderBy(w => w.Bounds.Center.X).Select(w => w.Text));
-            HomeLine(TextMatch.Compact(joined), area, scope);
+            HomeLine(MatchText(TextMatch.Compact(joined)), area, scope);
             if (scope == "firstClock") return;
         }
-        if (scope == "cardPrompt" && rules.Words.TryGetValue(scope, out var prompt))
-        {
-            string sentence = string.Concat(words.OrderBy(w => w.Bounds.Center.X).Select(w => w.Text));
-            if (TextMatch.Accepts(sentence, prompt.Positive, exact: true)) hits[scope] = area;
-        }
+        if (scope == "all" && isHomeTarget && rules.Areas.ContainsKey("cardPrompt"))
+            screenCardLines = CardLines(words, Area("cardPrompt"));
         foreach (var line in words)
         {
-            string text = TextMatch.Compact(line.Text);
+            string original = TextMatch.Compact(line.Text);
+            string text = MatchText(original);
             if (scope is "all" or "amount" or "queue" or "recipes" or "smeltRecipes" or "product") HomeLine(text, line.Bounds, scope);
             if (text.Length == 0) continue;
             if (Area("panelHeader").Contains(line.Bounds.Center) && Area("details").Contains(line.Bounds.Center))
-                panelLabels.Add(text);
+                panelLabels.Add(original);
             foreach (var (name, condition) in rules.Words)
             {
+                if (name is "cardPrompt" or "confirmCard") continue; // Evaluate the whole dialog together.
+                if (name is "pinCreate" or "pinTracked" or "pinDelete") continue;
                 if (condition.Area == "mapOptions" || condition.Area == "interactArea" && scope != "interactArea") continue;
                 if (scope != "all" && condition.Area != scope && name != "danger" &&
                     !(scope == "revivePanel" && name == "purchaseOffer") &&
@@ -311,6 +377,11 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
                 if (!Area(condition.Area).Contains(line.Bounds.Center)) continue;
                 if (name == "teleportTitle" && Area("mapOptions").Contains(line.Bounds.Center)) continue;
                 int rank = TextMatch.Rank(text, condition.Positive, condition.Negative, condition.Exact);
+                if (rank == 0 && condition.Fragment is { Length: > 0 } fragment && line.Score >= .65 &&
+                    text.Contains(fragment, StringComparison.Ordinal) &&
+                    (name == "mapSwitch" && scope == "changeWorld" && hits.ContainsKey("adventureMap") ||
+                     name == "worldTitle" && scope == "header" && !hits.ContainsKey("adventureMap") && !hits.ContainsKey("mapSwitch")))
+                    rank = 1;
                 if (rank == 0) continue;
                 if (name is "idleSlot" or "readySlot") Slot(name, line.Bounds);
                 double score = line.Score + rank;
@@ -325,7 +396,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         }
     }
 
-    private PixelRect? DetectCompass(CancellationToken token)
+    internal PixelRect? DetectCompass(CancellationToken token = default)
     {
         var settings = rules.Hud;
         int cx = content.X + (int)Math.Round(settings.CenterX * scale);
@@ -339,7 +410,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             var candidate = Compass.Arrow(frame, x, y, r / settings.Radius);
             // Against bright scenery the translucent rim peaks inside its actual radius.
             // Verify the rim near a clear player arrow without rescaling the terrain crop.
-            if (ring < 2.7 && fixedHud && candidate.Score > .56)
+            if (ring < 2.7 && fixedHud && candidate.Score > Compass.HeadingThreshold)
             {
                 for (int inset = 1; inset <= Math.Ceiling(4 * scale); inset++)
                 {
@@ -351,7 +422,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             if (candidate.Score < .38 && ring < 8.2) return null;
             var mini = new PixelRect(x - r, y - r, 2 * r, 2 * r);
             heading = arrowTemplates?.Match(frame, mini, r / settings.Radius, token, fixedHud)?.Angle
-                ?? (candidate.Score > .56 ? candidate.Angle : (double?)null);
+                ?? (candidate.Score > Compass.HeadingThreshold ? candidate.Angle : (double?)null);
             return mini;
         }
 
@@ -377,7 +448,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         return null;
     }
 
-    private PixelRect? FlightKeys()
+    internal PixelRect? FlightKeys()
     {
         PixelRect zone = Area("keys");
         if (zone.Width < 2 || zone.Height < 2) return null;
@@ -394,7 +465,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         return null;
     }
 
-    private PixelRect? EnemyBar()
+    internal PixelRect? EnemyBar()
     {
         var area = Area("enemy");
         if (area.Width < 1 || area.Height < 1) return null;

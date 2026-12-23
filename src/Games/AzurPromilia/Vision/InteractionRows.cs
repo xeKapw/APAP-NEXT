@@ -35,15 +35,16 @@ public static class InteractionRows
     public static InteractionRow? Node(InteractionRow[] rows, string? name, bool knownOverlap)
     {
         if (rows.Length == 0) return null;
-        var target = TextMatch.Compact(name ?? "");
+        var target = ChineseText.Simplify(TextMatch.Compact(name ?? ""));
         if (!knownOverlap && !MultipleLines(rows)) return null;
         var candidates = rows.Where(r => !r.Other).ToArray();
-        var named = candidates.Where(r => r.Node && target.Length > 0 && r.Text.Contains(target, StringComparison.Ordinal)).ToArray();
+        var named = candidates.Where(r => r.Node && target.Length > 0 &&
+            ChineseText.Simplify(r.Text).Contains(target, StringComparison.Ordinal)).ToArray();
         if (named.Length > 0) return named.Length == 1 ? named[0] : null;
         var generic = candidates.Where(r => r.Generic).ToArray();
         if (generic.Length > 0) return generic.Length == 1 && !candidates.Any(r => r.Node && !r.Generic) ? generic[0] : null;
         if (target.Length == 0) return null;
-        static string Name(string text) => new(text.Where(char.IsLetterOrDigit).ToArray());
+        static string Name(string text) => new(ChineseText.Simplify(text).Where(char.IsLetterOrDigit).ToArray());
         var matches = candidates.Where(r => Name(r.Text) == target).ToArray();
         if (candidates.All(r => !r.Node) && matches.Length == 1 && (knownOverlap || rows.Any(r => r.Other)))
             return matches[0];

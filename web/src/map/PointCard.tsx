@@ -45,7 +45,7 @@ function DiscoveryPreview({ item, expanded }: { item: Discovery; expanded: boole
   const best = detail && pickBestEvidence(detail.evidence)
   const src = localImage(best?.url ?? null)
   const sites = detail?.sites.filter(site => site.species.length) ?? []
-  const egg = markerType(item) === 'egg'
+  const egg = markerType(item) === 'egg' || item.kind === 'discovery.suspectEgg'
   const candidates = egg ? [] : sites.flatMap(site => site.species).filter((candidate, index, all) =>
     all.findIndex(s => s.id === candidate.id && s.time === candidate.time && s.probability === candidate.probability) === index)
   const observations = item.counts && item.counts.mini + item.counts.world
@@ -56,7 +56,7 @@ function DiscoveryPreview({ item, expanded }: { item: Discovery; expanded: boole
           : <><ImageOff size={18}/><small>{t(detail || failure ? 'find.noShot' : 'common.loading')}</small></>}
       </div>
       <div className="point-summary">
-        <strong>{t(item.encounter ? 'find.playerPose' : item.counts?.key === 'discovery.estimate' ? 'find.estimate' : 'find.miniProof')}</strong>
+        <strong>{t(item.encounter ? 'find.playerPose' : markerType(item) === 'suspect' || item.counts?.key === 'discovery.estimate' ? 'find.estimate' : 'find.miniProof')}</strong>
         <small>{time(item.time, true)}</small>
         <code>{pointLabel(displayPoint(item), relief)}</code>
         <small>{[observations && t('find.observations', { n: observations }),

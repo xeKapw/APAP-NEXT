@@ -14,6 +14,7 @@ import { Blank, IconButton, notify, Segments, useAction } from '../ui'
 import { useWorkspace } from '../workspace'
 import { boundsOf, defaults, fitAtlas, fitPoints, latLng, LiveDrawing } from './Drawing'
 import { categories, DiscoveryIcon, fromFarmShiny, markerType, type Category } from './DiscoveryIcon'
+import { visibleFeature } from '../visibility'
 import { DiscoveryPins } from './DiscoveryPins'
 import { MarkDialog } from './MapCanvas'
 import { displayPoint, type KiboSite } from '../kibo'
@@ -25,14 +26,14 @@ import './discovery.css'
 
 const sources = [{ key: 'patrol', title: t('find.patrol') }] as const
 const scopes = [{ key: 'today', title: t('map.today') }, { key: 'all', title: t('history.all') }] as const
-const options = { special: true, egg: true, farmShiny: true, manual: true, image: true, player: true }
+const options = { special: true, egg: true, suspect: true, farmShiny: true, manual: true, image: true, player: true }
 const locatorLayers = { ...defaults, coverage: false, prediction: false, measured: false, rejoin: false, target: false }
 type CategoryFilter = 'all' | Category
-const filterTabs: readonly CategoryFilter[] = ['all', 'special', 'egg', 'manual']
+const filterTabs: readonly CategoryFilter[] = ['all', ...categories]
 
 function itemSubtitle(item: Discovery, kind: Category, relief: Relief, allDates: boolean) {
   const parts = [time(item.time, allDates), item.unlocated ? t('find.noFix') : pointLabel(displayPoint(item), relief)]
-  if (!item.unlocated && item.counts?.key === 'discovery.estimate') parts.splice(1, 0, t('find.estimate'))
+  if (!item.unlocated && (kind === 'suspect' || item.counts?.key === 'discovery.estimate')) parts.splice(1, 0, t('find.estimate'))
   if (kind === 'manual') {
     const note = item.detail.trim()
     if (note) parts.push(note.slice(0, 55))
@@ -83,7 +84,8 @@ function MapView({ atlas, switchTo, source, setSource }: {
   const showPlayer = active && liveMap === atlas.id && layers.player
   const data = allDates ? today.archive : today.marks
   const ready = today.ready && !!data
-  const local = useMemo(() => data?.filter(item => item.mapId === atlas.id && !!item.farm === (source === 'farm')) ?? [], [data, atlas.id, source])
+  const local = useMemo(() => data?.filter(item => item.mapId === atlas.id && !!item.farm === (source === 'farm') &&
+    (visibleFeature('farm_shiny') || !fromFarmShiny(item))) ?? [], [data, atlas.id, source])
   // 后端已经按自然日和目标证据合并。图层仅过滤，不再根据屏幕距离合并相邻目标。
   const visible = useMemo(() => local.filter(item => !item.unlocated && layers[markerType(item)] &&
     (!fromFarmShiny(item) || layers.farmShiny)), [local, layers])

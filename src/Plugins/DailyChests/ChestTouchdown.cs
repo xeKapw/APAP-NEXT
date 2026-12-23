@@ -60,8 +60,6 @@ public sealed partial class ChestHandoffController
 
         long now = run.NowMs;
         int holdMs = _game.StationaryAdjustment(now, -_options.EmptyTouchdownDepthMeters, _options.EmptyTouchdownMaxHoldMs).Milliseconds;
-        if (holdMs <= 0)
-            holdMs = ChestFlightMath.TouchdownHoldMs(_options.EmptyTouchdownDepthMeters, EffectiveFlightSpeed(now), _options);
         if (holdMs <= 0) return null;
 
         _touchdownCalibrated = true;
@@ -177,11 +175,6 @@ public sealed partial class ChestHandoffController
 
             double commandDelta = Math.Max(riseDelta, 0.5);
             var (ascendMs, riseMeters) = _game.StationaryAdjustment(now, commandDelta, _options.MaxVerticalHoldMs);
-            if (ascendMs <= 0)
-            {
-                ascendMs = Math.Abs(ChestFlightMath.VerticalHoldMs(commandDelta, _options, EffectiveFlightSpeed(now)));
-                riseMeters = Math.Max(0, ChestFlightMath.AfterHold(_z, ascendMs / 1000.0, _options.Flight, EffectiveFlightSpeed(now)) - _z);
-            }
             _touchdownPhase = TouchdownPhase.Ascending;
             _touchdownWasGrounded = grounded;
             _touchdownRelaunchRetried = false;
@@ -207,16 +200,15 @@ public sealed partial class ChestHandoffController
         if (snap.InteractPromptVisible || _ascendWindow.ConfirmedEarly)
         {
             run.Release();
-            double frac = Math.Clamp((double)(now - _touchdownAscendStartMs) /
-                Math.Max(1, _touchdownAscendEndMs - _touchdownAscendStartMs), 0.0, 1.0);
-            _z = _touchdownAscendBaseZ + _touchdownAscendTotalMeters * frac;
+            int held = (int)Math.Clamp(now - _touchdownAscendStartMs, 0, _touchdownAscendEndMs - _touchdownAscendStartMs);
+            _z = _touchdownAscendBaseZ + _game.StationaryRise(_touchdownAscendStartMs, held);
             _returnZ = TargetZ;
             if (_touchdownWasGrounded) _game.ConfirmLaunch(_touchdownAscendStartMs);
             if (_ascendWindow.Best is { } hit)
                 RememberChest(hit, _ascendWindow.BestHeading ?? scene.CameraDeg, now);
             string hitTag = _ascendWindow.Best is { } hb ? $"{hb.Confidence:F2}@({hb.CenterX:F2},{hb.CenterY:F2})" : "prompt";
             run.Log.Add("dailyChests.touchdown",
-                $"{_spec.ChestId} ascend_visual_hit={hitTag} z={_z:F2} targetZ={TargetZ:F2} frac={frac:F2}");
+                $"{_spec.ChestId} ascend_visual_hit={hitTag} z={_z:F2} targetZ={TargetZ:F2} held={held}ms");
             ResetTouchdownState();
             ClearWait();
             _stage = HandoffStage.ApproachAndInteract;
@@ -245,6 +237,7 @@ public sealed partial class ChestHandoffController
                 int retryMs = _options.JumpHoldMs;
                 _touchdownAscendStartMs = now;
                 _touchdownAscendEndMs = now + retryMs;
+                _touchdownAscendTotalMeters = _game.StationaryRise(now, retryMs);
                 run.Log.Add("dailyChests.touchdown", $"{_spec.ChestId} relaunch_retry ms={retryMs}");
                 run.Send(new(InputKind.Hold, _game.Settings.Bindings["jump"], retryMs));
                 _ready = now + Math.Min(120, retryMs);
@@ -302,6 +295,10 @@ public sealed partial class ChestHandoffController
         _overheadStartMs = run.NowMs;
         _overheadBestDist = dist;
         _noCameraSince = 0;
+        if (scene.CameraDeg is { } knownCam && double.IsFinite(knownCam))
+            _course.Seed(knownCam, _lastStamp);
+        else if (_course.Angle is { } prevCam && _course.Age(_lastStamp) <= 4500)
+            _course.Seed(prevCam, _lastStamp);
         ClearWait();
 
         double climb = _options.OverheadRepositionClimbMeters;
@@ -309,16 +306,6 @@ public sealed partial class ChestHandoffController
         {
             long now = run.NowMs;
             var (ms, meters) = _game.StationaryAdjustment(now, climb, _options.MaxVerticalHoldMs);
-            if (ms <= 0)
-            {
-                double? speed = EffectiveFlightSpeed(now);
-                int fallbackMs = ChestFlightMath.VerticalHoldMs(climb, _options, speed);
-                if (fallbackMs > 0)
-                {
-                    ms = fallbackMs;
-                    meters = ChestFlightMath.AfterHold(_z, fallbackMs / 1000.0, _options.Flight, speed) - _z;
-                }
-            }
             if (ms > 0)
             {
                 double before = _z;
@@ -376,9 +363,9 @@ public sealed partial class ChestHandoffController
         _noCameraSince = 0;
 
         double yaw = Geometry.Turn(cam, Geometry.Bearing(_position, Chest.ToWorld2D()));
-        if (Math.Abs(yaw) > _options.AimToleranceDeg)
+        if (Math.Abs(yaw) > _options.OverheadRepositionAimToleranceDeg)
         {
-            if (++_overheadTurns <= 4)
+            if (++_overheadTurns <= _options.OverheadRepositionMaxTurns)
             {
                 ClearWait();
                 return Turn(run, yaw);

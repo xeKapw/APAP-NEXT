@@ -2,6 +2,7 @@ using Apap.Games.AzurPromilia;
 using Apap.Games.AzurPromilia.Base;
 using Apap.Games.AzurPromilia.Farm;
 using Apap.Plugins.Patrol;
+using Apap.Plugins.JapaneseClient;
 using Apap.Plugins.Farm;
 using Apap.Plugins.Rewards;
 using Apap.Plugins.Home;
@@ -16,17 +17,19 @@ internal sealed partial class Workbench : IAsyncDisposable
     private static readonly Version Build = typeof(Workbench).Assembly.GetName().Version!;
     private static readonly string VersionText = Build.ToString(3);
     private readonly string _root;
+    private readonly bool _child;
     private readonly HomeSchedule _homeSchedule = new();
     private readonly HatchAlarm _hatchAlarm = new();
     private HomeIndex? _savedIndex;
-    private string IndexFile => Path.Combine(_root, "home-index.json");
-    private readonly DailyChestLedger _chestLedger = new();
+    private readonly Lock _progress = new();
+    private string IndexFile => ProfileFile(_root, IsJapanese, "home-index.json");
+    private DailyChestLedger _chestLedger = new();
     private DateOnly? _loadedChestLedgerCycle;
-    private string ChestLedgerFile(DateOnly cycle) => Path.Combine(_root, "daily-chests", $"ledger-{cycle:yyyy-MM-dd}.json");
-    private readonly string _settingsFile;
-    private string TurnFile => Path.Combine(_root, "turn-calibration.json");
-    private string FlightFile => Path.Combine(_root, "flight-speed.json");
-    private readonly FlightSpeed _flightSpeed;
+    private string ChestLedgerFile(DateOnly cycle) =>
+        ProfileFile(_root, IsJapanese, Path.Combine("daily-chests", $"ledger-{cycle:yyyy-MM-dd}.json"));
+    private string TurnFile => ProfileFile(_root, IsJapanese, "turn-calibration.json");
+    private string FlightFile => ProfileFile(_root, IsJapanese, "flight-speed.json");
+    private volatile FlightSpeed _flightSpeed;
     private FlightEstimate? _savedFlight;
     private volatile TurnCalibration _turn;
     private TurnEstimate? _savedTurn;
@@ -37,6 +40,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     private readonly Diagnostics _diagnostics;
     private readonly AtlasTiles _tiles = new();
     private readonly RunJournal _journal;
+    private readonly Task _recordCleanup;
     private readonly FarmShots _shots;
     private readonly List<(WorldPoint At, string MapId, long Until)> _cleared = [];
     private readonly GameDevice _device;
@@ -51,6 +55,40 @@ internal sealed partial class Workbench : IAsyncDisposable
     private int _intent;
     private bool _deviceBound;
     private bool _closed;
+    private bool _maintaining;
+
+    internal void SessionEmergency() => Emergency();
+
+    internal void LaunchSessionGame()
+    {
+        if (!_child) throw new DataError("error.command");
+        if (!_changes.Wait(0)) throw new DataError("session.guard.busy");
+        try
+        {
+            lock (_control)
+                if (!SessionIdle) throw new DataError("session.guard.busy");
+            var settings = _settings;
+            if (string.IsNullOrWhiteSpace(settings.GameExe)) throw new DataError("settings.exe");
+            GameDevice.StartClient(settings.GameExe, settings.Device.ProcessName);
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "device.clientRunning")
+        {
+            throw new DataError("device.clientRunning", ex);
+        }
+        finally { _changes.Release(); }
+    }
+
+    private bool SessionIdle => !_closed && !_updating && !_installingOcr && _hatchAlarm.Due == null &&
+        !_engine.Active && _engine.WhenStopped().IsCompleted;
+
+    internal bool CanSwitch
+    {
+        get
+        {
+            lock (_control)
+                return !_maintaining && _commands == 0 && _changes.CurrentCount != 0 && SessionIdle;
+        }
+    }
 
     public string? AtlasPath(string? id) => AtlasAsset(id)?.Path;
 
@@ -88,45 +126,42 @@ internal sealed partial class Workbench : IAsyncDisposable
         return File.Exists(bundled) ? bundled : null;
     }
 
-    public Workbench(string root, string content, Func<string, string> text)
+    public Workbench(string root, string content, Func<string, string> text, bool child = false)
     {
+        _child = child;
         _root = Directory.CreateDirectory(root).FullName;
-        _update = new AppUpdate(_root);
+        _update = child ? new AppUpdate() : new AppUpdate(_root);
+        if (child) _update.SetAutoCheck(false);
         _shots = new(root);
         _log = new RecentLog(Path.Combine(_root, "records", "logs"));
         _log.Add("diagnostics.started", $"{VersionText} session={_log.SessionId}");
-        if (!UpdateInstaller.SyncInstalledVersion(VersionText)) _log.Add("update.registryFailed");
+        if (!child && !UpdateInstaller.SyncInstalledVersion(VersionText)) _log.Add("update.registryFailed");
         LogRetention.Clean(_root, DateTimeOffset.UtcNow, _log.SessionId);
-        if (File.Exists(IndexFile))
+        bool japanese = JapaneseEnabled(root);
+        string settingsFile = ProfileFile(root, japanese, "settings.json");
+        _content = content;
+        _text = text;
+        _settings = japanese ? JapaneseClient.Defaults(Settings.Defaults()) : Settings.Defaults();
+        if (japanese || File.Exists(settingsFile))
         {
             try
             {
-                var index = JsonFile.Read<HomeIndex>(IndexFile);
-                var nests = index.Nests ?? [];
-                if (index.Mill is >= 0 and <= 400 && index.MillScroll is >= 0 and < 36 && nests.Length <= 3 &&
-                    nests.All(p => p != null && p.Number is > 0 and <= 400 && p.Scroll is >= 0 and < 36 &&
-                        p.Seconds is { Length: <= 4 } && p.Seconds.All(s => s is >= 0 and <= 86400)) &&
-                    nests.Select(p => p.Number).Distinct().Count() == nests.Length)
-                    _homeSchedule.Index = index;
+                if (File.Exists(settingsFile)) _settings = ReadProfile(settingsFile, japanese);
+                if (japanese)
+                {
+                    string primary = ProfileFile(root, false, "settings.json");
+                    var shared = File.Exists(primary) ? ReadProfile(primary, false) : Settings.Defaults();
+                    _settings = _settings with { PatrolRetentionDays = shared.PatrolRetentionDays };
+                }
             }
-            catch (Exception ex) when (ex is IOException or JsonException or DataError or UnauthorizedAccessException)
-            {
-                NoteFault(ex);
-            }
-        }
-        _savedIndex = _homeSchedule.Index;
-        _settingsFile = Path.Combine(root, "settings.json");
-        _content = content;
-        _text = text;
-        _settings = Settings.Defaults();
-        if (File.Exists(_settingsFile))
-        {
-            try { _settings = ReadSettings(JsonFile.Read<Settings>(_settingsFile)); }
             catch (Exception ex) when (ex is JsonException or DataError or IOException or ArgumentException)
             {
                 _log.Add("storage.settings");
+                _settings = _settings with { PatrolRetentionDays = 0 };
+                _log.Add("storage.retentionPaused");
             }
         }
+        _savedIndex = _homeSchedule.Index = ReadHomeIndex(IndexFile);
         if (File.Exists(TurnFile))
         {
             try { _savedTurn = JsonFile.Read<TurnEstimate>(TurnFile); }
@@ -150,10 +185,11 @@ internal sealed partial class Workbench : IAsyncDisposable
         _diagnostics = new(_log);
         _journal = new(Path.Combine(_root, "records"), _log)
         {
+            CurrentProfile = () => ProgressProfile,
             IsNewDiscovery = IsNewDiscovery,
             HoldSinceMs = scope => scope == FarmBatch.Id ? DiscoverySnapshot.ScanStartMs(DateTimeOffset.Now) : 0
         };
-        _device = new GameDevice(Emergency, ScreenshotShortcut, QuickCaptureShortcut);
+        _device = new GameDevice(Emergency, ScreenshotShortcut, QuickCaptureShortcut, globalHotkeys: !child);
         _processTuning = new(_log);
         _engine = new(_journal, _log, _device.Acquire, _device.Claim, _device.Revoke, _device.Send);
         _processTuning.Configure(_settings.Device, _settings.ExcludeFirstCore, _settings.GamePriority);
@@ -161,6 +197,24 @@ internal sealed partial class Workbench : IAsyncDisposable
         _log.OnAdded = OnLogAdded;
         StartQuickCaptureWriter();
         LoadOverlay();
+        ExpirePatrolHistory();
+        _recordCleanup = Task.WhenAll(
+            Task.Run(() => _kiboResources.ExpireReviewsAsync(_root, _log, _shotStop.Token)),
+            MaintainHistoryAsync(_shotStop.Token));
+    }
+
+    private void ExpirePatrolHistory() =>
+        _journal.ExpireHistory(Patrol.Spec.Id, KiboResources.ScanKinds, _settings.PatrolRetentionDays, DateTimeOffset.UtcNow);
+
+    private async Task MaintainHistoryAsync(CancellationToken cancel)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromHours(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancel).ConfigureAwait(false))
+                if (!_engine.Active) ExpirePatrolHistory();
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
     }
 
     private void Emergency() => Emergency(false);
@@ -228,6 +282,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             else if (command == "pause") Pause();
             else if (command == "resume")
             {
+                if (_interactive) throw new DataError("session.hideFirst");
                 _engine.Resume();
                 shouldFocus = _engine.View().Plugin != Exploration.Spec.Id;
             }
@@ -250,7 +305,6 @@ internal sealed partial class Workbench : IAsyncDisposable
 
     public object Snapshot(bool withPreview, WorldPoint[]? priorCoverage, out WorldPoint[]? coverage)
     {
-        lock (_chestLedger) SaveChestLedger();
         DateTimeOffset? hatchVisit;
         lock (_control) hatchVisit = _hatchAlarm.Due;
         var state = _engine.View();
@@ -280,8 +334,11 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             Cleared = cleared, Screenshot = _shot, FeedbackMark = _feedbackMark, ScreenshotKeyReady = _device.ScreenshotKeyReady,
             live.ActiveLine, DiscoveryRevision = _journal.DiscoveryRevision,
+            RetentionRevision = _journal.RetentionRevision,
             LearnedTurn = _turn.Estimate.Learned,
             FlightSpeed = _flightSpeed.Estimate == null ? (double?)null : _flightSpeed.Effective(Environment.TickCount64),
+            FlightStopRate = _flightSpeed.MeasuredRate(AltitudeMode.Stop, Environment.TickCount64),
+            FlightMovingRate = _flightSpeed.MeasuredRate(AltitudeMode.Smooth, Environment.TickCount64),
             Nests = _homeSchedule.Index.Nests ?? [],
             HatchVisit = hatchVisit,
             OverlayOptions = _overlayOptions, OverlayStatus = _overlayStatus,
@@ -297,7 +354,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             live.Mounted, live.Flying, live.HeadingDeg,
             CameraDeg = steering == null ? live.CameraDeg : steering.Degrees,
             CameraSource = steering?.Source ?? (live.CameraDeg.HasValue ? "raw" : null),
-            live.Confidence, state.Measured, state.MeasuredCount, Prediction = live.Prediction ?? [], Rejoin = live.Rejoin ?? [],
+            live.Confidence, state.Measured, state.MeasuredCount, Prediction = live.Prediction ?? [], Rejoin = live.Rejoin ?? [], live.RejoinHeight,
             Device = device, FrameAgeMs = frame == null ? -1 : Math.Max(0, Environment.TickCount64 - frame.CapturedMs),
             Logs = _log.Lines(), Preview = settings.ShowPreview && frame != null ? preview : ""
         };
@@ -326,30 +383,47 @@ internal sealed partial class Workbench : IAsyncDisposable
     {
         lock (_control)
         {
-            if (preview && !_closed && _settings.ShowPreview && !_engine.Active)
+            if (_closed || _maintaining) return;
+            if (preview && _settings.ShowPreview && !_engine.Active)
             {
-                _device.Configure(_settings.Device, previewOnly: !_overlayOptions.Enabled);
+                _device.Configure(_settings.Device, previewOnly: !OverlayCapture);
                 _deviceBound = true;
                 _exploration = null;
             }
             else UnbindIdle();
+            _maintaining = true;
         }
-        TryHatchVisit();
-        SaveHomeIndex();
-        SaveTurn();
-        _tiles.TrimIdle();
+        try
+        {
+            TryHatchVisit();
+            lock (_progress)
+            {
+                SaveHomeIndex();
+                SaveChestLedger();
+            }
+            SaveTurn();
+            _tiles.TrimIdle();
+        }
+        finally { lock (_control) _maintaining = false; }
     }
 
+    private long _nextHatchProbe;
     private void TryHatchVisit()
     {
         int intent;
         lock (_control)
         {
-            if (_closed || _hatchAlarm.Due == null || !_changes.Wait(0)) return;
+            if (_closed || _interactive || _installingOcr || _hatchAlarm.Due is not { } due || due > DateTimeOffset.UtcNow ||
+                _engine.Active || Environment.TickCount64 < _nextHatchProbe || !_changes.Wait(0)) return;
             intent = _intent;
         }
         try
         {
+            if (CheckOcr(_settings).Blocked)
+            {
+                _nextHatchProbe = Environment.TickCount64 + 15000;
+                return;
+            }
             lock (_control)
             {
                 if (_closed || _updating || intent != _intent || !_hatchAlarm.Take(DateTimeOffset.UtcNow, _engine.Active)) return;
@@ -429,6 +503,9 @@ internal sealed partial class Workbench : IAsyncDisposable
         if (job == null || job.Rounds is < 0 or > 999 || job.IntervalSec is < 0 or > 86400 ||
             job.Rounds == 0 && job.Plugin != FarmBatch.Spec.Id) throw new DataError("error.job");
         if (job.Lines != null && job.Plugin != FarmBatch.Spec.Id) throw new DataError("error.job");
+        if (job.FarmSettings != null && job.Plugin != Farm.Spec.Id && job.Plugin != FarmBatch.Spec.Id)
+            throw new DataError("error.job");
+        if (job.Party != null && job.Plugin != FarmBatch.Spec.Id) throw new DataError("error.job");
         if (job.AutoVisit && (job.Plugin != "hatch" || job.Loop)) throw new DataError("error.job");
         if (job.MillUntilEmpty && job.Plugin != "mill") throw new DataError("error.job");
         bool valid = job.Plugin == Farm.Spec.Id ? Farm.Accepts(job) :
@@ -447,6 +524,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         var assets = _library.Assets();
         var settings = _settings;
         if (mapId != assets.Atlas.Id) throw new DataError("error.cancelled");
+        if (mode.Scan && _exploration?.Options.Scan != true) RequireOcr(settings);
         if ((mode.Locate || mode.Scan) && assets.MapPath == null) throw new DataError("atlas.required");
         if (mode.Rotate)
         {
@@ -457,6 +535,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         }
         lock (_control)
         {
+            if (_interactive) throw new DataError("session.hideFirst");
             if (_closed || intent != _intent) throw new DataError("error.cancelled");
             if (_engine.Active && _exploration == null) throw new DataError("settings.running");
             if (!mode.Locate && !mode.Scan && !mode.Rotate)
@@ -482,6 +561,9 @@ internal sealed partial class Workbench : IAsyncDisposable
     private void Start(Job[] jobs, int intent, Workflow? workflow, bool revisit = false)
     {
         var settings = _settings;
+        Func<string, RegionDecision?>? navigation = IsJapanese ? JapaneseClient.Navigation : null;
+        Dictionary<string, string>? names = null;
+        if (jobs.Length > 0 && !revisit) RequireOcr(settings);
         if (jobs.Length > 0 && GameDevice.RequiresElevation(settings.Device)) throw new DataError("device.elevation");
         var assets = _library.Assets();
         var routes = new Dictionary<string, Route>();
@@ -500,9 +582,8 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             ValidateJob(job);
             if (workflow != null && (job.Loop || job.Plugin == FarmBatch.Spec.Id && job.Rounds == 0)) throw new DataError("error.job");
-            if (job.Plugin != Patrol.Spec.Id && job.Plugin != Farm.Spec.Id && job.Plugin != FarmBatch.Spec.Id) continue;
-            // A patrol job or a farm job names one line. A farm batch names the lines of its batch, and they stay on one map.
-            string[] named = job.Plugin == FarmBatch.Spec.Id ? job.Lines ?? [] : [job.RouteId];
+            string[] named = RoutePurpose.Named(job);
+            if (named.Length == 0) continue;
             try
             {
                 string? map = null;
@@ -519,6 +600,8 @@ internal sealed partial class Workbench : IAsyncDisposable
                     if (!RoutePurpose.Accepts(route, job.Plugin)) throw new DataError("route.purpose");
                     if (map != null && map != route.MapId) throw new DataError("error.job");
                     map = route.MapId;
+                    if (IsJapanese && route.Points[0].BossName != null)
+                        route = JapaneseClient.ForPatrol(route, names ??= ReadJapaneseNames());
                     routes[route.Id] = route;
                 }
             }
@@ -529,6 +612,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         if (workflow == null && jobs.Length > 0 && jobs.All(job => blocked.ContainsKey((job.Plugin, job.RouteId, job.Lines))))
             throw blocked.Values.First();
         var calibration = _turn;
+        var farmCooldowns = new Dictionary<string[], StationCooldowns>();
         var buildings = new HomeBuildings();
         buildings.Restore(_homeSchedule.Index, DateTimeOffset.UtcNow);
         long generation = 0;
@@ -547,12 +631,18 @@ internal sealed partial class Workbench : IAsyncDisposable
             if (blocked.TryGetValue((job.Plugin, job.RouteId, job.Lines), out var error)) throw error;
             if (job.Plugin == FarmBatch.Spec.Id)
             {
-                Route[] lines = [.. job.Lines!.Select(id => routes[id])];
+                Route[] lines = [.. job.Lines!.Select(id => BattlePlan.Apply(MixedRoute.Upgrade(routes[id]), job.FarmSettings))];
                 var map = lines[0].MapId;
+                var bosses = lines.Any(l => l.Purpose == RoutePurpose.Mixed)
+                    ? KiboCatalog(map).Sites.Where(s => s.Kind == "boss").ToArray() : [];
+                if (!farmCooldowns.TryGetValue(job.Lines!, out var cooldowns))
+                    farmCooldowns[job.Lines!] = cooldowns = new(job.IntervalSec, bosses);
                 return new FarmBatch(lines, () => new GameSession(settings, byMap[map], GameDevice.ReadTextAsync,
                     () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), true,
-                    calibration: calibration, speed: _flightSpeed, sprint: GameDevice.ShiftDown, fight: true),
-                    _journal, _shots, at => SpotCleared(at, map, job.IntervalSec));
+                    calibration: calibration, speed: _flightSpeed, sprint: GameDevice.ShiftDown, fight: true, navigation: navigation),
+                    _journal, _shots, byMap[map].Atlas,
+                    (game, route, index, travel, circuit) => Farm.AtStation(game, byMap[map].Atlas, route, index, travel, bosses, circuit, job.Party),
+                    cooldowns, (at, until) => SpotCleared(at, map, until));
             }
             var target = patrol ? byMap[routes[job.RouteId].MapId] :
                 dailyChests && GameLibrary.Supported(job.Category) ? _library.AssetsFor(job.Category) : assets;
@@ -562,7 +652,8 @@ internal sealed partial class Workbench : IAsyncDisposable
                 () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), patrol || dailyChests,
                 combat: combatBridge != null ? combatBridge.OnGameSessionCombat : null,
                 calibration: calibration, speed: _flightSpeed, sprint: GameDevice.ShiftDown,
-                enableScanner: !dailyChests);
+                fight: job.Plugin == Farm.Spec.Id, enableScanner: !dailyChests,
+                navigation: navigation);
             try
             {
                 if (job.Plugin == "hatch")
@@ -573,7 +664,10 @@ internal sealed partial class Workbench : IAsyncDisposable
                     var cycle = _chestLedger.ResolveCycleDate(now);
                     var plan = PrepareChests(job, target, cycle);
                     var activity = DailyChestsFactory.Create(session, target.Atlas, _content, _root, _chestLedger, combatBridge!,
-                        calibration, now, job.RouteId, plan, GameDevice.ReadTextAsync, settings.GameLocale);
+                        calibration, now, job.RouteId, plan,
+                        IsJapanese && !OcrResources.Available(settings.GameLocale) ? session.ReadHudText : GameDevice.ReadTextAsync,
+                        settings.GameLocale,
+                        IsJapanese ? JapaneseClient.ChestRules(_content) : null);
                     if (activity is DailyChestsActivity chests && _chestDisplay is { } display)
                         chests.SegmentStarted += (run, segment) => _chestDisplay = display with
                         { Segment = segment, RunId = run.Id, TrailStart = run.MeasuredCount };
@@ -595,11 +689,12 @@ internal sealed partial class Workbench : IAsyncDisposable
             bool patrol = job.Plugin == Patrol.Spec.Id;
             if ((!patrol && job.Plugin != Farm.Spec.Id) || !routes.TryGetValue(job.RouteId, out var route)) return job;
             var plan = new JobPlan(route.Name, route.MapId, () => JsonSerializer.Serialize(route, JsonFile.Options),
-                patrol, patrol ? PatrolDuration.Key(route, settings.PreciseFlight) : null);
+                patrol, patrol ? PatrolDuration.Key(route) : null);
             return job with { Plan = plan };
         }).ToArray();
         lock (_control)
         {
+            if (_interactive) throw new DataError("session.hideFirst");
             if (intent != _intent || _closed) throw new DataError("error.cancelled");
             if (revisit && _engine.Active) throw new DataError("settings.running");
             if (_engine.Active && _exploration == null && (workflow != null || _engine.View().Workflow != null))
@@ -615,7 +710,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             _runMaps = routes.ToDictionary(p => p.Key, p => p.Value.MapId);
             _patrolRoutes = routes;
             generation = _hatchAlarm.NewRun();
-            _engine.Start(queue, Create, workflow, GameDevice.RequestShutdown);
+            _engine.Start(queue, Create, workflow, _child ? null : GameDevice.RequestShutdown);
         }
         if (jobs.Length > 0 && _device.FocusWindow()) _log.Add("device.focused");
     }
@@ -623,12 +718,12 @@ internal sealed partial class Workbench : IAsyncDisposable
     /// <summary>The full path of a picture kept when a special kibo was found, or null when there is none.</summary>
     public string? FoundImage(string name) => _shots.PathOf(name);
 
-    private void SpotCleared(WorldPoint at, string mapId, int intervalSec)
+    private void SpotCleared(WorldPoint at, string mapId, long until)
     {
         lock (_control)
         {
-            if (intervalSec <= 0) return;
-            _cleared.Add((at, mapId, Environment.TickCount64 + intervalSec * 1000L));
+            _cleared.RemoveAll(spot => spot.MapId == mapId && spot.At == at);
+            _cleared.Add((at, mapId, until));
             if (_cleared.Count > 64) _cleared.RemoveAt(0);
         }
     }
@@ -645,17 +740,23 @@ internal sealed partial class Workbench : IAsyncDisposable
     {
         if (_engine.Active) throw new DataError("settings.running");
         var next = ReadSettings(candidate);
+        if ((next.GameLocale == JapaneseClient.Locale) != IsJapanese) throw new DataError("settings.locale");
         if (_overlayOptions.Enabled) GameDevice.CheckShortcuts([_overlayOptions.CaptureKey, _overlayOptions.CycleTargetKey], next.Device.StopKey);
         if (next.AutoRestart && (string.IsNullOrEmpty(next.GameExe) || !File.Exists(next.GameExe)))
             throw new DataError("settings.exe");
+        var library = _library;
         if (next.GameLocale != _settings.GameLocale)
         {
-            string localeDir = Path.Combine(_content, "games", GameLibrary.GameId, "visual", next.GameLocale);
+            string localeDir = Path.Combine(_content, "games", GameLibrary.GameId, "visual", GameLibrary.ResourceLocale(next.GameLocale));
             if (!File.Exists(Path.Combine(localeDir, "screens.json"))) throw new DataError("settings.locale");
-            _library = new(_root, _content, Build, next.GameLocale, _log, ValidateJob);
+            library = new(_root, _content, Build, next.GameLocale, _log, ValidateJob);
         }
-        JsonFile.Save(_settingsFile, next);
+        if (IsJapanese) next = next with { PatrolRetentionDays = _settings.PatrolRetentionDays };
+        bool retentionChanged = next.PatrolRetentionDays != _settings.PatrolRetentionDays;
+        JsonFile.Save(ProfileFile(_root, IsJapanese, "settings.json"), next);
+        _library = library;
         _settings = next;
+        if (retentionChanged) ExpirePatrolHistory();
         _processTuning.Configure(next.Device, next.ExcludeFirstCore, next.GamePriority);
         if (_turn.Estimate.Profile != next.TurnProfile()) ResetTurn();
         BindIdle();
@@ -671,12 +772,13 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             if (_closed) return;
             _closed = true;
+            _hatchAlarm.Cancel();
             _shotStop.Cancel();
             _intent++;
             _engine.Stop();
         }
         _overlayStop.Cancel();
-        await _overlayTask.ConfigureAwait(false);
+        await Task.WhenAll(_recordCleanup, _overlayTask, _combatTask).ConfigureAwait(false);
         _overlayStop.Dispose();
         try { await _engine.DisposeAsync().ConfigureAwait(false); }
         finally

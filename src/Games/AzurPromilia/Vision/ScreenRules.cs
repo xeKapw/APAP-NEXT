@@ -22,7 +22,7 @@ internal sealed record Area(string Anchor, double X, double Y, double W, double 
 }
 
 internal sealed record TextRule(string[] Positive, string[]? Negative = null, string Area = "all",
-    bool Exact = false);
+    bool Exact = false, string? Fragment = null);
 
 internal sealed record Shape(string Area, double MinScore, int Width = 0, int Height = 0,
     int[][]? Strokes = null, string? File = null, int HighlightFloor = 0, bool Alpha = false);
@@ -70,11 +70,11 @@ internal sealed class ScreenRules : IDisposable
         catch (JsonException e) { throw new InvalidDataException("vision.rules", e); }
     }
 
-    public static ScreenRules Load(string root, string locale)
+    public static ScreenRules Load(string root, string locale, bool loadPatterns = true)
     {
         if (string.IsNullOrEmpty(locale) || locale.Length > 35 || locale.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-'))
             throw new InvalidDataException("vision.locale");
-        string common = Path.Combine(root, "common"), variant = Path.Combine(root, locale);
+        string common = Path.Combine(root, "common"), variant = Path.Combine(root, GameLibrary.ResourceLocale(locale));
         var basis = Read(common);
         var pack = File.Exists(Path.Combine(variant, "screens.json")) ? Read(variant) : null;
         var rules = new ScreenRules
@@ -92,7 +92,15 @@ internal sealed class ScreenRules : IDisposable
             foreach (var (key, area) in pack.Areas) rules.Areas[key] = area;
             foreach (var (key, words) in pack.Words) rules.Words[key] = words;
         }
+        if (locale == "ja-JP")
+        {
+            var japanese = Read(Path.Combine(root, locale));
+            if (pack == null || !pack.Words.Keys.All(japanese.Words.ContainsKey))
+                throw new InvalidDataException("vision.locale");
+            foreach (var (key, words) in japanese.Words) rules.Words[key] = words;
+        }
         rules.Validate();
+        if (!loadPatterns) return rules;
         try
         {
             rules.LoadPatterns(basis, common);

@@ -38,6 +38,16 @@ test('empty and malformed plans have different outcomes', () => {
   for (const raw of ['{', 'null', '{}']) assert.deepEqual(parseQueue(raw), { jobs: [], issue: 'queue.damaged' })
 })
 
+test('ground farm queues preserve combat, boundaries and shared settings without leaking to patrol', () => {
+  const job = { ...a, plugin: 'farm', resume: false, fightSeconds: 120, smart: false, axis: ['E', 'wait:0.5', 'attack'],
+    delay: 220, cooldown: 0, dwell: 22, soft: 8, hard: 15, collect: false, deathRetryCount: 1,
+    farmSettings: { smart: true, delay: 140, rotation: { smart_mash_chars: [1] }, scan: false, shinyAxis: true } }
+  assert.deepEqual(parseQueue(JSON.stringify([{ ...job, ...a }, job])), { jobs: [a, job], issue: '' })
+  const invalid = [{ hard: 8 }, { fightSeconds: 601 }, { axis: ['invalid'] }, { delay: 140 }, { resume: true }]
+  assert.deepEqual(parseQueue(JSON.stringify([job, ...invalid.map(change => ({ ...job, ...change }))])),
+    { jobs: [job], issue: 'queue.damaged' })
+})
+
 test('preserves cross-map order, repeats, rounds, resume and reward type', () => {
   const plan = [b, mail, a, daily, a]
   const restored = parseQueue(JSON.stringify(plan))

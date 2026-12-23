@@ -43,7 +43,9 @@ public sealed record ChestWaypointOverride(
     string[]? AvoidTeleports = null,
     string? AfterChestId = null,
     string? PreferredTeleport = null,
-    bool SoloSegment = false);
+    bool SoloSegment = false,
+    double[][]? LevelDepartureMapXY = null,
+    bool DescendAtLastTransit = false);
 
 public sealed record BossAvoidZoneConfig(
     string Name,
@@ -89,6 +91,12 @@ public sealed record ChestMapPlanConfig(
     CaveChainConfig[]? CaveChains = null,
     WalkChainConfig[]? WalkChains = null)
 {
+    internal ChestMapPlanConfig TranslateBosses(Func<string, string> translate, string locale) => this with
+    {
+        Teleports = [.. Teleports.Select(pin => pin is { BossLocale: "zh-CN", BossName: { } name }
+            ? pin with { BossName = translate(name), BossLocale = locale } : pin)]
+    };
+
     internal void ValidateCaves()
     {
         static bool ValidXY(double[]? xy) => xy is [var x, var y] && double.IsFinite(x) && double.IsFinite(y);
@@ -130,12 +138,18 @@ public sealed record ChestMapPlanConfig(
     }
 }
 
+/// <summary>Vertical calibration is owned by FlightSpeed. Legacy catalog values are read for compatibility only.</summary>
+/// <param name="AscendMetersPerSecond">Legacy only; ignored by flight planning and execution.</param>
+/// <param name="DescendMetersPerSecond">Legacy only; ignored by flight planning and execution.</param>
+/// <param name="AscendDeadSeconds">Legacy only; ignored by flight planning and execution.</param>
+/// <param name="DescendDeadSeconds">Legacy only; ignored by flight planning and execution.</param>
 public sealed record ChestPlannerOptions(
     double ViewpointLeadMeters = 6.0,
     double DefaultViewpointAltitudeAboveChestMeters = 4.0,
     double SafeObstacleClearanceMeters = 3.0,
     double TakeoffInitialLiftMeters = 8.0,
     double HorizontalCruiseMetersPerSecond = 12.5,
+    // Retained for existing catalog files. FlightSpeed owns the motion calibration.
     double AscendMetersPerSecond = 8.57,
     double DescendMetersPerSecond = 8.57,
     double AscendDeadSeconds = 0.0,
@@ -147,7 +161,7 @@ public sealed record ChestPlannerOptions(
     double MaxSegmentFlightMeters = 1200.0,
     double MaxDirectLegMeters = 380.0,
     double MinAltitudeCommandSeconds = 0.25,
-    double MaxAltitudeCommandSeconds = 28.0,
+    double MaxAltitudeCommandSeconds = FlightSpeed.MaxReferenceSeconds,
     double TakeoffWaypointRadiusMeters = 24.0,
     double ViewpointWaypointRadiusMeters = 2.0,
     double TransitWaypointRadiusMeters = 6.0,
@@ -192,7 +206,7 @@ public sealed record ChestPlannerOptions(
             throw new DataError("dailyChests.invalidPlannerOptions");
         if (!double.IsFinite(MinAltitudeCommandSeconds) || MinAltitudeCommandSeconds < 0)
             throw new DataError("dailyChests.invalidPlannerOptions");
-        if (!double.IsFinite(MaxAltitudeCommandSeconds) || MaxAltitudeCommandSeconds is <= 0 or > 30.0)
+        if (!double.IsFinite(MaxAltitudeCommandSeconds) || MaxAltitudeCommandSeconds is <= 0 or > FlightSpeed.MaxReferenceSeconds)
             throw new DataError("dailyChests.invalidPlannerOptions");
         if (!double.IsFinite(MaxStaySeconds) || MaxStaySeconds is <= 0 or > 300.0)
             throw new DataError("dailyChests.invalidPlannerOptions");
@@ -443,8 +457,20 @@ public static class ChestCoordinateTransform
                     ? ptEl.GetString()?.Trim() : null;
                 if (string.IsNullOrWhiteSpace(prefTp)) prefTp = null;
                 bool solo = ov.TryGetProperty("solo_segment", out var slEl) && slEl.ValueKind == JsonValueKind.True;
+                double[][]? levelDeparture = null;
+                if (ov.TryGetProperty("level_departure_map_xy", out var level))
+                {
+                    levelDeparture = level.Deserialize<double[][]>();
+                    if (!solo || prefTp == null || vp == null || transits.Count != 0 ||
+                        levelDeparture is not { Length: > 0 } ||
+                        levelDeparture.Any(p => p is not { Length: 2 } || !p.All(double.IsFinite)))
+                        throw new DataError("dailyChests.invalidCatalog");
+                }
+                bool lateDrop = ov.TryGetProperty("descend_at_last_transit", out var drop) && drop.GetBoolean();
+                if (lateDrop && (!underCanopy || transits.Count < 2 || vp == null))
+                    throw new DataError("dailyChests.invalidCatalog");
                 overrides.Add(new ChestWaypointOverride(cid, vp, alt, force, exitPolicy, [.. transits], flagged, reason, underCanopy,
-                    avoidTps.Count > 0 ? [.. avoidTps] : null, afterChestId, prefTp, solo));
+                    avoidTps.Count > 0 ? [.. avoidTps] : null, afterChestId, prefTp, solo, levelDeparture, lateDrop));
             }
         }
 

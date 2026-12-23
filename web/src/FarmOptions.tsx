@@ -1,15 +1,15 @@
 import type { Row } from './workflowPlan'
 import { t } from './text'
+import { BattleAxis, DeathRetry } from './BattleOptions'
 import { routesFor } from './routes'
 import { useWorkspace } from './workspace'
 import './farm.css'
 
 export function FarmOptions({ r, patch, direct }: { direct?: boolean; r: Row; patch: (v: Partial<Row>) => void }) {
   const { patrol } = useWorkspace()
+  const ownBattle = !direct && !r.sharedFarm
   const available = routesFor(patrol.routes, 'farm').filter(s => !s.previewOnly)
   const routes = r.farmRoutes ?? (r.route ? [r.route] : [])
-  const axis = r.axis ?? ['attack']
-  const title = (key: string) => key === 'attack' ? t('farm.basic') : key
   const replace = (ids: string[]) => patch({ farmRoutes: ids, route: ids[0] ?? '' })
   function field(key: 'soft' | 'hard' | 'dwell' | 'delay' | 'cooldown', initial: number, min: number, max: number) {
     return <label>{t('farm.' + key)}<input type="number" min={min} max={max}
@@ -20,9 +20,10 @@ export function FarmOptions({ r, patch, direct }: { direct?: boolean; r: Row; pa
       }} /></label>
   }
   return <div className="farm-options">
-    {!direct && <><label><input role="switch" type="checkbox" checked={!!r.smart} onChange={() => patch({smart:!r.smart})}/>{t('farm.smart')}</label>
+    {ownBattle && <><label><input role="switch" type="checkbox" checked={!!r.smart} onChange={() => patch({smart:!r.smart})}/>{t('farm.smart')}</label>
     {r.smart && <small>{t('farm.simple')}</small>}
-    <b>{t('farm.plan')}</b>
+    </>}
+    {!direct && <><b>{t('farm.plan')}</b>
     <select aria-label={t('farm.plan')} value="" onChange={e => replace([...routes, e.target.value])}>
       <option value="" disabled>{t(routes.length ? 'farm.append' : 'farm.selection')}</option>
       {available.filter(s => !routes.includes(s.id)).map(s =>
@@ -41,26 +42,17 @@ export function FarmOptions({ r, patch, direct }: { direct?: boolean; r: Row; pa
     </>}
     {field('dwell',0,0,600)}
     <small>{t('farm.dwellHelp')}</small>
-    <label>{t('farm.deathRetryCount')}
-      <select value={r.deathRetryCount ?? 0} onChange={e=>patch({deathRetryCount:Number(e.target.value)})}>
-        {[0,1,2].map(n=><option key={n} value={n}>{t('farm.deathOption.'+n)}</option>)}
-      </select>
-    </label>
-    {!!r.deathRetryCount && <small>{t('farm.deathHelp')}</small>}
+    {ownBattle && <DeathRetry count={r.deathRetryCount ?? 0} change={deathRetryCount => patch({ deathRetryCount })}/>}
+    {ownBattle && !!r.deathRetryCount && <small>{t('farm.deathHelp')}</small>}
     <details><summary>{t('farm.zone')}</summary>
       <p>{t('farm.zoneHelp')}</p>
       {field('soft',0,0,500)}{field('hard',0,0,500)}
       <label><input type="checkbox" checked={r.collect ?? (r.smart === undefined)} onChange={() => patch({collect:!r.collect})}/>{t('farm.collect')}</label>
       <small>{t('farm.pickup')}</small>
     </details>
-    {!r.smart && <><b>{t('farm.axis')}</b>
-    <div className="farm-strip">{axis.map((key,i) => <button type="button" key={i} disabled={axis.length === 1}
-      title={t('farm.remove')} onClick={() => patch({ axis: axis.filter((_,n) => n !== i) })}>{i+1} · {title(key)} ×</button>)}</div>
-    <div className="farm-strip">{['attack','E','Q','R','1','2','3','4'].map(key =>
-      <button type="button" key={key} disabled={axis.length >= 32} onClick={() => patch({ axis: [...axis,key] })}>+ {title(key)}</button>)}</div>
-    <small>{t('farm.axisHelp')}</small>
+    {ownBattle && !r.smart && <><BattleAxis axis={r.axis} onChange={axis => patch({axis})}/>
     {field('delay',300,180,5000)}
     {field('cooldown',5,0,180)}
-    <button type="button" onClick={() => patch({ axis: ['attack'] })}>{t('farm.reset')}</button></>}
+    </>}
   </div>
 }

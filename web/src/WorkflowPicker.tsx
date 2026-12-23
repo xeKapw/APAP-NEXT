@@ -20,7 +20,7 @@ const available = (item: Item): item is Kind => Object.hasOwn(icons, item)
 export function WorkflowPicker({ depth, rows, inside, add, pick }: {
   depth: number; rows: Row[]; inside: string; add: (kind: Kind) => void; pick: (target?: string) => void
 }) {
-  const { disabledPlugins } = useWorkspace()
+  const { disabledPlugins, home } = useWorkspace()
   const [query, search] = useState('')
   const [closed, fold] = useState<string[]>([])
   const [height, resize] = useState(48)
@@ -39,7 +39,7 @@ export function WorkflowPicker({ depth, rows, inside, add, pick }: {
     const Icon = icons[item]
     const count = rows.filter(row => row.kind === item).length
     return <button key={item} title={t('wf.hint.' + item)} onClick={() => add(item)}
-      disabled={(item === 'condition' && depth >= 8) || (item === 'loop' && !!inside) || (item === 'shutdown' && (!!inside || count > 0))}>
+      disabled={(item === 'condition' && depth >= 8) || (item === 'loop' && !!inside) || (item === 'shutdown' && (!!inside || count > 0 || home?.sessionChild))}>
       <Plus /><Icon /><span>{title}</span>{count > 0 && <small aria-label={t('wf.added', { n: count })}>{count}</small>}
     </button>
   }

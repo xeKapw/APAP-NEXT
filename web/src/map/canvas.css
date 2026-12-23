@@ -85,7 +85,19 @@
 .atlas-empty .h-stack { margin-top: 7px; flex-wrap: wrap; justify-content: center; }
 .edit-tools, .edit-hint { position: absolute; z-index: 2; left: 50%; transform: translateX(-50%); display: flex; align-items: center; }
 .edit-tools { bottom: 54px; padding: 3px 4px; gap: 3px; }
-.edit-tools .icon-button { border-radius: 50%; }
+.canvas .edit-tools { z-index: 4; overflow: visible; border-radius: 17px; }
+.edit-tools .icon-button { border-radius: 11px; }
+.edit-tool { display: inline-flex; position: relative; justify-content: center; }
+.tool-bubble {
+  position: absolute; bottom: calc(100% + 10px); padding: 6px 10px; white-space: nowrap;
+  border-radius: 10px; background: #20352f; color: #fff; box-shadow: 0 4px 14px #122d2628;
+  font-size: 12px; line-height: 16px; pointer-events: none; visibility: hidden;
+}
+.tool-bubble::after { content: ''; position: absolute; width: 8px; height: 8px; background: inherit;
+  bottom: -3px; left: calc(50% - 4px); transform: rotate(45deg); border-radius: 2px; }
+.edit-tool:hover .tool-bubble, .edit-tool:has(:focus-visible) .tool-bubble { visibility: visible; }
+.edit-tools:has(.edit-tool:hover, :focus-visible) + .edit-hint { visibility: hidden; }
+.edit-tool:has(:disabled) .icon-button { pointer-events: none; }
 .edit-hint {
   font-size: 12px; gap: 11px; bottom: 104px; padding: 7px 14px; display: flex; justify-content: center;
   width: max-content; max-width: calc(100% - 125px); flex-wrap: wrap;
@@ -138,11 +150,11 @@
 .discovery-filters button[aria-pressed=true] { background: var(--wash); }
 .discovery-filters button[aria-pressed=false] { opacity: .55; text-decoration: line-through; }
 .discovery-filters .short-source { display: none; }
-@container (min-width: 525px) and (max-width: 610px) {
+@container (min-width: 606px) and (max-width: 690px) {
   .discovery-filters .farmShiny span { display: none; }
   .discovery-filters .farmShiny .short-source { display: inline; }
 }
-@container (max-width: 524px) {
+@container (max-width: 605px) {
   .discovery-filters button span { display: none; }
   .discovery-filters button { padding-inline: 8px; }
 }
@@ -152,6 +164,8 @@
   box-shadow: 0 2px 6px #0005; font-weight: 800; transition: transform 150ms, box-shadow 150ms;
 }
 .discovery-pin:not(.illustrated)::before { content: '!'; }
+.map-symbol .discovery-pin.suspect { background: #fff4c2; border-color: #b45309; color: #85410a; }
+.discovery-pin.suspect::before { content: '?'; }
 .map-symbol .discovery-pin.estimated { outline: 2px dashed #f59e0b; outline-offset: 2px; }
 .discovery-pin.egg:not(.illustrated)::before { content: '◇'; }
 .discovery-pin img { display: none; pointer-events: none; object-fit: contain; max-width: none; }

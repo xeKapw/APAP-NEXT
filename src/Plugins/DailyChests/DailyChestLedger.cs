@@ -45,6 +45,15 @@ public static class DailyChestSelection
     public static string[] ChestIds(PlannedChestSegment segment) =>
         [.. segment.CheckpointsByWaypointIndex.Values.Select(c => c.ChestId)];
 
+    // Replaying the approach must not retry a previously skipped checkpoint or count a collected chest twice.
+    internal static List<string> Pending(PlannedChestSegment segment, int fromWaypoint, int firstPending,
+        IDailyChestLedger ledger, DateOnly cycle) =>
+        segment.CheckpointsByWaypointIndex
+            .Where(kv => kv.Key >= Math.Max(fromWaypoint, firstPending) && !ledger.IsCompletedForCycle(kv.Value.ChestId, cycle))
+            .OrderBy(kv => kv.Key)
+            .Select(kv => kv.Value.ChestId)
+            .ToList();
+
     public static IReadOnlyList<PlannedChestSegment> ForRun(ChestRoutePlanner planner, AtlasInfo atlas,
         NavMeshPack? mesh, IReadOnlyList<PlannedChestSegment> baseline, string? segmentId, IReadOnlyCollection<string> completed)
     {

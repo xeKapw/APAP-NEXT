@@ -22,6 +22,17 @@ internal static partial class Program
         Check(!saved.HasFlightTerrain(null) && saved.HasFlightTerrain(grid) &&
             !(saved with { Points = [takeoff, relative with { X = -1 }] }).HasFlightTerrain(grid),
             "XYZ needs terrain and a sample for each relative target");
+        var original = RoundTrip(route with { Purpose = RoutePurpose.FarmShiny, Points = [takeoff,
+            absolute with { Kind = WaypointKind.Stop }, relative with { Kind = WaypointKind.Pass }] });
+        var converted = RoundTrip(MixedRoute.Upgrade(original));
+        Check(converted.Id == original.Id && converted.Revision == original.Revision &&
+            converted.Purpose == RoutePurpose.Mixed && converted.Points[1].Station?.Combat == "s" &&
+            converted.Points[2].Station == null && converted.Points[2].Vertical == relative.Vertical &&
+            converted.PreviewReason(() => (atlas.Version, grid)) == null &&
+            converted.PreviewReason(() => (atlas.Version, null)) == "route.flightTerrain" &&
+            MixedRoute.Commands(converted, 0).Select(c => c.Action.Kind).SequenceEqual(["ground", "takeoff"]) &&
+            MixedRoute.Commands(converted, 1).Select(c => c.Action.Kind).SequenceEqual(["air", "s", "ground", "takeoff"]),
+            "convert S once, preserve altitude, land at a station and resume flight");
         var calibration = absolute with { CalibrateGround = true };
         foreach (var purpose in new[] { RoutePurpose.Patrol, RoutePurpose.FarmShiny })
         {
@@ -57,9 +68,19 @@ internal static partial class Program
             air with { AltitudeSeconds = -1.19, AltitudeMode = AltitudeMode.Smooth }, air with { X = 3 }] };
         var migrated = FlightMigration.Upgrade(timed, atlas, grid);
         Check(migrated.SpatialVersion == 1 && migrated.PreviewReason(() => (atlas.Version, grid)) == null &&
-            migrated.Points.All(p => p.AltitudeSeconds == 0 && p.Altitude == null && p.AltitudeMode == AltitudeMode.Stop) &&
-            migrated.Points.Select(p => p.Vertical?.Z).SequenceEqual(new double?[] { 22.03, 22.03, 15.97 }),
-            "stationary change lands here and a moving descent lands on the following waypoint");
+            migrated.FlightReference == 900 && migrated.Points.SequenceEqual(timed.Points) &&
+            RoundTrip(migrated).Points.SequenceEqual(timed.Points) && RoundTrip(migrated).FlightReference == 900,
+            "timed patrol keeps 900-speed holds and departure modes across saves without terrain lifting");
+        var pinned = migrated with { Points = [migrated.Points[0] with { HoldTarget = new(1, Z: 175) },
+            migrated.Points[1] with { HoldTarget = new(1, AboveGround: 15) }, migrated.Points[2]] };
+        Check(RoundTrip(pinned).Points.SequenceEqual(pinned.Points), "fixed heights retain timed actions and movement modes");
+        var measuredLine = migrated with { Points = [
+            migrated.Points[0] with { HoldMeters = 8.74, AltitudeSeconds = 1.34 },
+            pinned.Points[1] with { AutoHold = true }, air with { HoldMeters = 0 }
+        ] };
+        Check(RoundTrip(measuredLine).Points.SequenceEqual(measuredLine.Points) &&
+            !JsonSerializer.Serialize(migrated, JsonFile.Options).Contains("autoHold"),
+            "save manual meters, generated height and explicit zero without changing legacy points");
         var oldShiny = legacy with { Purpose = RoutePurpose.FarmShiny };
         var batch = FlightMigration.Upgrade(oldShiny, atlas, grid);
         Check(batch.Points[1] is { Radius: 6.5, Vertical.Z: 106, Altitude: null } &&
@@ -84,7 +105,17 @@ internal static partial class Program
         }
         Check(!legacy.PreviewOnly && legacy.Points[1] is { AltitudeSeconds: -2, Altitude: 100, Vertical: null },
             "legacy time and recorded height retain independent meanings");
+        var longHold = air with { AltitudeSeconds = -65, HoldMeters = FlightSpeed.Meters(-65, AltitudeMode.Stop), AltitudeMode = AltitudeMode.Stop };
+        Check(RoundTrip(migrated with { Points = [takeoff, longHold] }).Points[1].AltitudeSeconds == -65,
+            "long signed meter commands survive validation and serialization");
         foreach (var invalid in new Route[] {
+            migrated with { Points = [takeoff, air with { HoldMeters = 1, HoldTarget = new(1, Z: 10) }] },
+            migrated with { Points = [takeoff, air with { HoldMeters = 10, AltitudeSeconds = -1 }] },
+            migrated with { Points = [takeoff, air with { AutoHold = true }] },
+            migrated with { Points = [takeoff, pinned.Points[1]] },
+            route with { Points = [origin, relative with { HoldMeters = 0 }] },
+            migrated with { FlightReference = 800 }, migrated with { Points = [takeoff, absolute] },
+            migrated with { Points = [takeoff, air with { AltitudeSeconds = FlightSpeed.MaxReferenceSeconds + 1 }] },
             configured with { Purpose = RoutePurpose.FarmShiny }, route with { Defaults = new(30, 0, 4) },
             route with { Points = [origin, relative with { Kind = WaypointKind.Pass, DwellSeconds = 5 }] },
             route with { Points = [origin, relative with { DwellSeconds = 601 }] },
@@ -100,7 +131,7 @@ internal static partial class Program
         {
             bool rejected = false;
             try { invalid.Checked(atlas); }
-            catch (DataError e) when (e.Key is "route.verticalTarget" or "route.spatialVersion" or "route.dwell") { rejected = true; }
+            catch (DataError e) when (e.Key is "route.verticalTarget" or "route.spatialVersion" or "route.dwell" or "route.flight") { rejected = true; }
             Check(rejected, "reject incomplete, mixed or unsupported spatial schema");
         }
     }

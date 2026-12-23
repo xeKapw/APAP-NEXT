@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Threading;
+using Apap.Windows;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using Microsoft.Win32;
@@ -17,6 +18,7 @@ internal sealed partial class Shell
     private bool _publisher;
     private bool _previewPage;
     private int _pageGeneration;
+    internal int PendingCommands { get; private set; }
 
     private static bool Trusted(string? uri) => uri is Origin or Origin + "index.html";
 
@@ -28,7 +30,7 @@ internal sealed partial class Shell
         {
             string root = Path.Combine(AppContext.BaseDirectory, "web");
             if (!File.Exists(Path.Combine(root, "index.html"))) throw new FileNotFoundException();
-            var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(_workspace.Root, "WebView2"),
+            var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(_controller.Root, "WebView2"),
                 new CoreWebView2EnvironmentOptions("--disk-cache-size=67108864"));
             if (_closing.IsCancellationRequested) return;
             var browser = _web = new WebView2 { AllowExternalDrop = false };
@@ -46,7 +48,11 @@ internal sealed partial class Shell
             core.SetVirtualHostNameToFolderMapping(Host, root, CoreWebView2HostResourceAccessKind.Deny);
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
             core.WebResourceRequested += Serve;
-            core.NavigationStarting += (_, e) => e.Cancel = !Trusted(e.Uri);
+            core.NavigationStarting += (_, e) =>
+            {
+                e.Cancel = !Trusted(e.Uri);
+                if (!e.Cancel && _ready) ResetView();
+            };
             core.FrameNavigationStarting += (_, e) => e.Cancel = true;
             core.NewWindowRequested += (_, e) => e.Handled = true;
             core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
@@ -103,6 +109,12 @@ internal sealed partial class Shell
             args.Response = core.Environment.CreateWebResourceResponse(null, 403, "Forbidden", "");
             return;
         }
+        if (_remote != null)
+        {
+            ServeGenerated(core, args, () => _remote.Image(uri), tile || icon ? "private, max-age=300" : "no-store");
+            return;
+        }
+        if (_workspace == null) return;
         if (cursor)
         {
             var cancel = _closing.Token;
@@ -112,10 +124,12 @@ internal sealed partial class Shell
         if (kibo)
         {
             var bytes = _workspace.KiboImage(uri.AbsolutePath);
+            bool jpeg = uri.AbsolutePath.EndsWith(".jpg", StringComparison.Ordinal);
             args.Response = bytes == null
                 ? core.Environment.CreateWebResourceResponse(null, 404, "Not Found", "")
                 : core.Environment.CreateWebResourceResponse(new MemoryStream(bytes, writable: false), 200, "OK",
-                    "Content-Type: image/png\r\nCache-Control: private, max-age=300\r\nX-Content-Type-Options: nosniff");
+                    (jpeg ? "Content-Type: image/jpeg\r\nCache-Control: no-store" : "Content-Type: image/png\r\nCache-Control: private, max-age=300") +
+                    "\r\nX-Content-Type-Options: nosniff");
             return;
         }
         var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
@@ -169,6 +183,7 @@ internal sealed partial class Shell
         Func<Task<(byte[] Bytes, string ContentType)?>> render, string cache = "private, max-age=31536000, immutable")
     {
         var deferral = args.GetDeferral();
+        _pending++;
         try
         {
             var result = await Task.Run(render);
@@ -183,13 +198,14 @@ internal sealed partial class Shell
         {
             if (!_closing.IsCancellationRequested)
             {
-                _workspace.NoteFault(error);
+                _workspace?.NoteFault(error);
                 try { args.Response = core.Environment.CreateWebResourceResponse(null, 500, "Error", ""); }
                 catch (Exception) { }
             }
         }
         finally
         {
+            Finished();
             try { deferral.Complete(); }
             catch (Exception) { }
         }
@@ -214,14 +230,20 @@ internal sealed partial class Shell
                     sentCoverage = null;
                 }
                 WorldPoint[]? coverage = null;
-                string? payload = await Task.Run(() =>
+                string? payload;
+                _pending++;
+                try
                 {
-                    _workspace.Maintain(preview);
-                    if (!paint) return null;
-                    var snapshot = _workspace.Snapshot(true, sentCoverage, out coverage);
-                    return JsonSerializer.Serialize(new { @event = "tick", data = snapshot }, JsonFile.Options);
-                }, cancel);
-                if (payload != null && payload != prior && !cancel.IsCancellationRequested && _ready && generation == _pageGeneration)
+                    payload = _remote != null ? await _remote.Ask("tick", new { preview, paint }) : await Task.Run(() =>
+                    {
+                        _workspace!.PreviewRequested = preview;
+                        if (!paint) return null;
+                        var snapshot = _workspace.Snapshot(true, sentCoverage, out coverage);
+                        return JsonSerializer.Serialize(new { @event = "tick", data = snapshot }, JsonFile.Options);
+                    }, cancel);
+                }
+                finally { Finished(); }
+                if (!string.IsNullOrEmpty(payload) && payload != prior && !cancel.IsCancellationRequested && _ready && generation == _pageGeneration)
                 {
                     _web?.CoreWebView2?.PostWebMessageAsJson(payload);
                     prior = payload;
@@ -234,7 +256,7 @@ internal sealed partial class Shell
             {
                 if (!cancel.IsCancellationRequested)
                 {
-                    _workspace.NoteFault(error);
+                    _workspace?.NoteFault(error);
                     await Task.Delay(850);
                 }
             }
@@ -251,8 +273,7 @@ internal sealed partial class Shell
     {
         if (command == "start" && body.TryGetProperty("workflow", out var flow) &&
             flow.TryGetProperty("shutdown", out var seconds) && seconds.GetInt32() > 0)
-            return MessageBox.Show(this, T("wf.powerPrompt"), T("task.shutdown"), MessageBoxButton.YesNo,
-                MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes ? "confirmed" : null;
+            return WorkbenchDialog.Confirm(this, "task.shutdown", T("wf.powerPrompt"), "dialog.proceed") ? "confirmed" : null;
         if (command == "importPack" && body.GetProperty("folder").GetBoolean())
         {
             var picker = new OpenFolderDialog { Title = T("dialog.folder"), Multiselect = false };
@@ -282,37 +303,99 @@ internal sealed partial class Shell
         return dialog?.ShowDialog(this) == true ? dialog.FileName : null;
     }
 
+    private async Task<string> InvokeRemote(string id, string command, JsonElement body, string? file, CancellationToken cancel)
+    {
+        string root = _controller.Root;
+        string? folder = command switch
+        {
+            "openScreenshots" => Workbench.ScreenshotsAt(root),
+            "openExports" => Workbench.ExportsAt(root),
+            "openData" => root,
+            _ => null
+        };
+        string? shot = null;
+        if (folder == null)
+        {
+            int epoch = _remote!.Epoch;
+            if (command is "start" or "explore" or "resume") await _controller.WaitForView(cancel);
+            string reply = await _remote.Ask("invoke", new { id, command, body, file }, 600, epoch);
+            if (command != "copyScreenshot") return reply;
+            using var doc = JsonDocument.Parse(reply);
+            if (!doc.RootElement.GetProperty("ok").GetBoolean()) return reply;
+            shot = doc.RootElement.GetProperty("data").GetString();
+            if (shot == null || shot != ReadFileName(shot) || !shot.StartsWith("APAP_", StringComparison.Ordinal) ||
+                !shot.EndsWith(".png", StringComparison.Ordinal)) throw new DataError("shot.gone");
+        }
+        try
+        {
+            if (folder != null)
+                await Task.Run(() => GameDevice.OpenDirectory(Directory.CreateDirectory(folder).FullName), cancel);
+            else
+                await Task.Run(() => Workbench.CopyScreenshot(root, shot!, cancel), cancel);
+        }
+        catch (UnauthorizedAccessException) { throw new DataError("storage.access"); }
+        catch (IOException) { throw new DataError("storage.io"); }
+        return JsonSerializer.Serialize(new { id, ok = true, data = true });
+    }
+
     private async void Receive(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
-        if (!Trusted(args.Source) || sender != _web?.CoreWebView2) return;
+        if (_closing.IsCancellationRequested || !IsEnabled || !Trusted(args.Source) || sender != _web?.CoreWebView2) return;
         string? id = null;
         string json = args.WebMessageAsJson;
         string reply;
+        PendingCommands++;
+        _pending++;
         try
         {
             using var doc = JsonDocument.Parse(json, new() { MaxDepth = 48 });
             var message = doc.RootElement;
+            if (message.TryGetProperty("dialogTheme", out var theme))
+            {
+                WorkbenchDialog.ApplyTheme(theme);
+                return;
+            }
             id = message.GetProperty("id").GetString();
             if (!Guid.TryParse(id, out _)) return;
             var command = message.GetProperty("command").GetString() ?? "";
+            if (_repairing && command is not ("stop" or "pause" or "ping" or "readiness"))
+                throw new DataError("session.guard.busy");
+            if (_remote != null && command == "stop")
+            {
+                _remote.Emergency();
+                command = "ping"; // Return a snapshot without replaying stop after a later start.
+            }
             var body = message.GetProperty("body");
             if (command == "watchPreview") _previewPage = body.GetProperty("visible").GetBoolean();
-            int intent = _workspace.ReceiveControl(command);
+            int intent = _workspace?.ReceiveControl(command) ?? 0;
+            if (_remote != null && command == "start" && body.TryGetProperty("workflow", out var workflow) &&
+                workflow.TryGetProperty("shutdown", out var power) && power.GetInt32() > 0)
+                throw new DataError("session.power");
             // A native file dialog must run after the WebView callback has returned.
-            string? file = await Dispatcher.InvokeAsync(() => Dialog(command, body), DispatcherPriority.Normal);
+            bool session = command.StartsWith("session", StringComparison.Ordinal);
+            string? file = session || _remote != null && command is "start" or "explore" or "pause" or "stop" or "resume" or "feedbackMark"
+                ? null : await Dispatcher.InvokeAsync(() => _closing.IsCancellationRequested ? null : Dialog(command, body), DispatcherPriority.Normal);
             var cancel = _closing.Token;
-            reply = await Task.Run(async () =>
+            cancel.ThrowIfCancellationRequested();
+            if (session)
             {
-                object? data = await _workspace.InvokeAsync(command, body, file, intent, cancel);
+                object data = await SessionCommand(command, body);
+                reply = JsonSerializer.Serialize(new { id, ok = true, data }, JsonFile.Options);
+            }
+            else reply = _remote != null ? await InvokeRemote(id, command, body, file, cancel) : await Task.Run(async () =>
+            {
+                object? data = await _workspace!.InvokeAsync(command, body, file, intent, cancel);
                 return JsonSerializer.Serialize(new { id, ok = true, data }, JsonFile.Options);
             }, cancel);
-            if (command == "applyUpdate") { Close(); return; }
+            if (_remote == null && command == "applyUpdate") { Close(); return; }
         }
         catch (Exception error)
         {
-            string key = _workspace.NoteFault(error);
+            string key = _workspace?.NoteFault(error) ?? (error is DataError problem ? problem.Key :
+                error.Message.StartsWith("session.", StringComparison.Ordinal) ? error.Message : "session.failed");
             reply = JsonSerializer.Serialize(new { id, ok = false, error = key });
         }
+        finally { PendingCommands--; Finished(); }
         if (_closing.IsCancellationRequested || !ReferenceEquals(sender, _web?.CoreWebView2)) return;
         try { _web?.CoreWebView2?.PostWebMessageAsJson(reply); }
         catch (InvalidOperationException) { _ready = false; }

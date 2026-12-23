@@ -38,8 +38,10 @@ internal sealed class LineReader : IDisposable
     {
         if (rules.Ocr is not { } spec) return null;
         if (TryOpen(modelRoot, rules.Locale, spec) is { } local) return local;
+        string locale = GameLibrary.ResourceLocale(rules.Locale);
+        if (locale != rules.Locale && TryOpen(modelRoot, locale, spec) is { } shared) return shared;
         bundledModelRoot ??= Path.Combine(AppContext.BaseDirectory, "content", "games", GameLibrary.GameId, "models");
-        return TryOpen(bundledModelRoot, rules.Locale, spec);
+        return TryOpen(bundledModelRoot, locale, spec);
     }
 
     private static LineReader? TryOpen(string? modelRoot, string locale, OcrFiles spec)
@@ -53,8 +55,13 @@ internal sealed class LineReader : IDisposable
         try
         {
             var chars = File.ReadAllLines(dictionary, Encoding.UTF8);
+            if (chars.Length == 0 || chars.Any(c => c.Length == 0 || c.Contains('\uFFFD'))) return null;
             string[] labels = spec.Space && !chars.Contains(" ") ? ["", .. chars, " "] : ["", .. chars];
-            return new LineReader(det, rec, labels, spec);
+            var reader = new LineReader(det, rec, labels, spec);
+            var shape = reader.recognizer.OutputMetadata.Values.First().Dimensions;
+            if (shape.Length == 3 && (shape[2] <= 0 || shape[2] == labels.Length)) return reader;
+            reader.Dispose();
+            return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OnnxRuntimeException
                                    or DllNotFoundException or TypeInitializationException)
@@ -63,13 +70,13 @@ internal sealed class LineReader : IDisposable
         }
     }
 
-    public IReadOnlyList<TextHit>? Read(Mat pixels, PixelRect bounds, CancellationToken token)
+    public IReadOnlyList<TextHit>? Read(Mat pixels, PixelRect bounds, CancellationToken token, bool singleLine = false)
     {
         if (disabled) return null;
         try
         {
             using var roi = pixels.Crop(bounds);
-            var lines = Detect(roi);
+            List<Rect> lines = singleLine ? [new(0, 0, roi.Width, roi.Height)] : Detect(roi);
             if (lines.Count == 0) return [];
             var ordered = lines.Count > 1
                 ? lines.OrderBy(r => (double)r.Width / Math.Max(1, r.Height)).ToList()
@@ -87,7 +94,7 @@ internal sealed class LineReader : IDisposable
         }
         catch (Exception ex) when (ex is OnnxRuntimeException or InvalidDataException or OpenCVException)
         {
-            disabled = true;
+            if (!singleLine) disabled = true;
             return null;
         }
     }

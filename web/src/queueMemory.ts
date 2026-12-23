@@ -1,4 +1,5 @@
 import type { Job, Summary } from './model'
+import { readFarmSettings, readParty, validFarmOptions } from './workflowPlan.ts'
 
 // The desktop host gives each local data directory its own persistent WebView2 profile.
 const key = 'task.queue.v1'
@@ -16,13 +17,28 @@ function parseJob(value: unknown): Job | undefined {
       (intervalSec == null || typeof intervalSec === 'number' && Number.isInteger(intervalSec) && intervalSec >= 0 && intervalSec <= 86400)) {
     // The farm batch names its lines and may loop on its own.
     const batch: Job = { plugin: 'farm_shiny', routeId: '', lines: [...lines as string[]], ...(typeof farmMap === 'string' ? { farmMap } : {}), rounds, resume, category: category === 'mail' ? 'mail' : 'daily' }
+    const party = readParty((value as Job).party)
+    const settings = readFarmSettings((value as Job).farmSettings)
+    if (settings) batch.farmSettings = settings
+    if (party) batch.party = party
     return intervalSec ? { ...batch, intervalSec: intervalSec as number } : batch
   }
   if (typeof rounds !== 'number' || !Number.isInteger(rounds) || rounds < 1 || rounds > 999 ||
       typeof resume !== 'boolean') return
   if ((plugin === 'patrol' || plugin === 'farm') && typeof routeId === 'string' && routeId.trim()) {
     // A workshop patrol or farm line can carry an empty reward category.
-    return { plugin, routeId, rounds, resume, category: category === 'mail' ? 'mail' : 'daily' }
+    const job: Job = { plugin, routeId, rounds, resume, category: category === 'mail' ? 'mail' : 'daily' }
+    if (plugin === 'farm') {
+      const saved = value as Job
+      const limit = saved.fightSeconds ?? 90
+      if (resume || loop || !validFarmOptions(saved) || !Number.isInteger(limit) || limit < 1 || limit > 600 ||
+          (saved.hard && (saved.soft ?? 0) >= saved.hard)) return
+      for (const key of ['fightSeconds', 'smart', 'axis', 'delay', 'cooldown', 'dwell', 'soft', 'hard', 'collect', 'deathRetryCount'] as const)
+        if (saved[key] != null) Object.assign(job, { [key]: saved[key] })
+      const settings = readFarmSettings(saved.farmSettings)
+      if (settings) job.farmSettings = settings
+    }
+    return job
   }
   if (plugin === 'rewards' && !routeId && (category === 'daily' || category === 'mail')) {
     return { plugin, routeId: '', rounds, resume, category }

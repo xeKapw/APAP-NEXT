@@ -8,17 +8,21 @@ public sealed class GroundPlanner
     private readonly WorldPoint[][] _fences;
     private readonly int _groundLayer;
     private readonly bool _flight;
+    private readonly bool _mixedGround;
     private readonly Segments? _walls;
     private readonly Segments? _roads;
     private readonly NavMeshPack? _navMesh;
+    internal GroundLayers? Layers { get; }
     private static readonly (int X, int Y)[] Steps =
         [(1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (1, -1), (-1, -1), (-1, 1)];
 
-    public GroundPlanner(AtlasInfo atlas, Route route, NavMeshPack? navMesh = null)
+    public GroundPlanner(AtlasInfo atlas, Route route, NavMeshPack? navMesh = null, bool executing = false)
     {
         _atlas = atlas;
         _flight = route.Flight;
-        _navMesh = _flight ? null : navMesh;
+        _mixedGround = !_flight && route.Purpose == RoutePurpose.Mixed;
+        var layers = _mixedGround && navMesh?.Layers is { } grid && grid.Matches(atlas) ? grid : null;
+        _navMesh = _flight || !executing && _mixedGround && layers == null ? null : navMesh;
         _fences = route.Fences ?? [];
         _groundLayer = route.Points.FirstOrDefault()?.Layer ?? 0;
         List<(WorldPoint A,WorldPoint B)> walls = [], roads = [];
@@ -29,24 +33,128 @@ public sealed class GroundPlanner
         _navMesh?.AddGroundLines(atlas, walls, roads);
         if (walls.Count > 0) _walls = new(walls.ToArray());
         if (roads.Count > 0) _roads = new(roads.ToArray());
+        if (layers != null) Layers = new(atlas, navMesh!, layers, Clear, p => OnRoad(p, 1.3));
     }
+
+    // A fight borrows the measured floor, never the navigation cursor or its temporary obstacles.
+    internal GroundLayers? CombatLayers() =>
+        !_flight && _navMesh?.Layers is { } grid && grid.Matches(_atlas)
+            ? new(_atlas, _navMesh, grid, Clear, p => OnRoad(p, 1.3)) : null;
 
     public RoutePlan Plan(Route route, CancellationToken token = default)
     {
-        List<Leg> legs = [];
+        List<Leg> legs = [], circuits = [];
         double length = 0;
         int n = route.Points.Length;
-        if (n < 2) return new([], 0);
-        for (int i = 0; i < (route.Loop ? n : n - 1); i++)
+        bool mixed = route.Purpose == RoutePurpose.Mixed;
+        double? floor = null;
+        for (int i = 0; i < n; i++)
         {
             int j = (i + 1) % n;
             var a = route.Points[i];
+            if (a.Teleport != null || a.Height.HasValue) floor = a.Height;
+            if (a.Station is { } station && station.HasCircuit())
+            {
+                var lap = (station with { Laps = 1 }).Circuit(a.Position).ToArray();
+                var previous = a.Position;
+                for (int k = 0; k < lap.Length; k++)
+                {
+                    var target = lap[k];
+                    bool returning = k == lap.Length - 1;
+                    var section = Layers?.Find(previous, target, returning ? a.Radius : 3, null, token,
+                        false, floor, returning ? a.Height : null) ?? Find(previous, target, token);
+                    floor = section.Length == 0 ? null : Layers?.PlannedHeight;
+                    bool connector = station.ClosedSweep && (k == 0 || returning);
+                    length += Geometry.Length(section) * (connector ? 1 : station.Laps);
+                    circuits.Add(new(i, i, section.Length == 0 ? [previous, target] : section,
+                        section.Length == 0, a.Layer, Travel.Ground, Circuit: true));
+                    previous = target;
+                }
+            }
+            if (n < 2 || !route.Loop && i == n - 1) break;
             var b = route.Points[j];
-            var path = Connect(a, b, token);
+            // A flight interrupts ground continuity. Start afresh at its landing.
+            WorldPoint[] path;
+            if (!mixed) path = Connect(a, b, token);
+            else if (Layers != null && b.Travel == Travel.Ground && b.Teleport == null)
+            {
+                path = Layers.Find(a.Position, b.Position, b.Radius, null, token, false, floor ?? a.Height, b.Height);
+                floor = Layers.PlannedHeight;
+            }
+            else
+            {
+                path = [a.Position, b.Position];
+                floor = null;
+            }
             length += Geometry.Length(path);
             legs.Add(new(i, j, path, path.Length == 0, b.Layer, b.Travel));
         }
-        return new([.. legs], length);
+        FarmAction[][]? steps = null;
+        int? issue = null;
+        if (mixed || route.FlightReference != null)
+        {
+            bool spatial = mixed && MixedRoute.SpatialFlight(route);
+            steps = new FarmAction[n][];
+            for (int i = 0; i < n; i++)
+            {
+                steps[i] = mixed ? MixedRoute.Steps(route, i) : RouteMovement.Steps(route, i);
+                if (mixed && issue == null && !MixedRoute.HeightSupported(route, i, steps[i], spatial)) issue = i;
+            }
+        }
+        return new([.. legs], length, steps, circuits.Count == 0 ? null : [.. circuits], issue);
+    }
+
+    public WorldPoint[] SuggestCircuit(Waypoint point, CancellationToken token = default, double inset = .4)
+    {
+        if (point.Station is not { } area || area.Search == "rotate") return [];
+        var center = point.Position;
+        if (area.Inner == null && area.Soft == 0) return [];
+        var boundary = area.Inner ?? Enumerable.Range(0, 8).Select(i => Geometry.Offset(center, i * 45, area.Soft)).ToArray();
+        foreach (double scale in new[] { 1 - inset, (1 - inset) * .75, (1 - inset) * .5 })
+        {
+            var ring = boundary.Select(v => Geometry.Lerp(center, v, scale)).Distinct().ToArray();
+            if (ring.Length < 3 || !Geometry.Inside(center, ring)) continue;
+            var candidate = area with { Sweep = ring, Laps = 1, ClosedSweep = true };
+            var from = center;
+            double? floor = point.Height;
+            bool connected = true;
+            foreach (var to in candidate.Circuit(center))
+            {
+                if (!Within(to) || !_atlas.Contains(to) || !CanStand(to) ||
+                    !Fits(Layers?.Find(from, to, 0, null, token, false, floor, to == center ? point.Height : null) ?? Find(from, to, token)))
+                {
+                    connected = false;
+                    break;
+                }
+                floor = Layers?.PlannedHeight;
+                from = to;
+            }
+            if (connected) return ring;
+        }
+        return [];
+
+        bool Within(WorldPoint p) => !FarmStation.Outside(area.Inner, area.Soft, center, p)
+            && !FarmStation.Outside(area.Outer, area.Hard, center, p);
+
+        bool Fits(WorldPoint[] path)
+        {
+            if (path.Length < 2 || !path.All(Within)) return false;
+            for (int i = 1; i < path.Length; i++)
+            {
+                var a = path[i-1];
+                var b = path[i];
+                if (!Clear(a, b) || Cuts(area.Inner, a, b) || Cuts(area.Outer, a, b)) return false;
+            }
+            return true;
+        }
+
+        static bool Cuts(WorldPoint[]? polygon, WorldPoint a, WorldPoint b)
+        {
+            if (polygon == null) return false;
+            for (int i = 0; i < polygon.Length; i++)
+                if (Geometry.Intersects(a, b, polygon[i], polygon[(i+1) % polygon.Length])) return true;
+            return false;
+        }
     }
 
     public WorldPoint[] Connect(Waypoint a, Waypoint b, CancellationToken token = default)
@@ -57,10 +165,17 @@ public sealed class GroundPlanner
 
     public bool Reaches(Waypoint target, WorldPoint here, WorldPoint? last, double maxStep)
     {
-        if (here.DistanceTo(target.Position) <= target.Radius) return Clear(here, target.Position);
+        if (here.DistanceTo(target.Position) <= target.Radius)
+        {
+            // A centre can sit closer to a polygon edge than the minimum
+            // walking tolerance. Never re-arm combat from outside that edge.
+            if (_mixedGround && target.Station is { } area &&
+                area.Limit(target.Position, here, _fences) != StationLimit.Inside) return false;
+            return Clear(here, target.Position) && Layers?.Matches(target) != false;
+        }
         return target.Kind == WaypointKind.Pass && last is { } prior &&
             Geometry.Crossed(prior, here, target.Position, target.Radius, maxStep) &&
-            Clear(prior, here) && Clear(here, target.Position);
+            Clear(prior, here) && Clear(here, target.Position) && Layers?.Matches(target) != false;
     }
 
     // A measured position can rejoin only the adjacent leg. Never search ahead across a bend or an action.
@@ -68,7 +183,7 @@ public sealed class GroundPlanner
     {
         if (!_flight || index >= route.Points.Length - 1 || !route.CanContinueMoving(index)) return false;
         var point = route.Points[index];
-        if (point.Travel != Travel.Air || point.AltitudeSeconds != 0 ||
+        if (point.Travel != Travel.Air || point.AltitudeSeconds != 0 || point.HoldTarget != null ||
             !Route.LevelFlightLeg(route.Points[index - 1], point, _groundLayer)) return false;
         var next = route.Points[index + 1].Position;
         return Geometry.Distance(here, route.Points[index - 1].Position, point.Position) <= point.Radius
@@ -87,7 +202,7 @@ public sealed class GroundPlanner
     private bool OnRoad(WorldPoint p, double radius) => _roads?.Touches(p, p, radius) == true;
 
     private bool CanStand(WorldPoint p) =>
-        _navMesh == null || _navMesh.IsWalkable(_atlas, p) || _navMesh.HasOutsideLines(_atlas, p);
+        Layers?.CanStand(p) ?? (_navMesh == null || _navMesh.IsWalkable(_atlas, p) || _navMesh.HasOutsideLines(_atlas, p));
 
     // A balanced bounding volume hierarchy shared by hard intersections and road proximity queries.
     // Long segments belong to one leaf even when they cross the entire atlas.
@@ -135,9 +250,12 @@ public sealed class GroundPlanner
 
     // Obstacles come from the caller and never change stored geometry.
     public WorldPoint[] Find(WorldPoint start, WorldPoint goal, CancellationToken token = default,
-        IReadOnlyList<WorldPoint>? obstructions = null)
+        IReadOnlyList<WorldPoint>? obstructions = null, Waypoint? liveTarget = null)
     {
         token.ThrowIfCancellationRequested();
+        if (Layers != null)
+            return Layers.Find(start, goal, liveTarget?.Radius ?? 0, obstructions, token, liveTarget != null,
+                goalHeight: liveTarget?.Height);
         // Live steering and rejoining call Find directly. Ground snapping and A* cannot describe flight.
         if (_flight) return Clear(start, goal) ? [start, goal] : [];
         if (!_atlas.Contains(start) || !_atlas.Contains(goal)) return [];

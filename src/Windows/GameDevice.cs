@@ -31,10 +31,11 @@ public sealed partial class GameDevice : IDisposable
     private Frame? _latest;
     private long _sequence;
 
-    public GameDevice(Action onEmergency, Action? onScreenshot = null, Action? onQuickCapture = null)
+    public GameDevice(Action onEmergency, Action? onScreenshot = null, Action? onQuickCapture = null,
+        bool globalHotkeys = true)
     {
         ArgumentNullException.ThrowIfNull(onEmergency);
-        _input = new(onEmergency, _options.StopKey, onScreenshot, onQuickCapture);
+        _input = new(onEmergency, _options.StopKey, onScreenshot, onQuickCapture, globalHotkeys);
         _worker = new Thread(CaptureLoop) { IsBackground = true, Name = "APAP capture" };
         _worker.SetApartmentState(ApartmentState.MTA);
         AppDomain.CurrentDomain.ProcessExit += Exiting;
@@ -94,6 +95,8 @@ public sealed partial class GameDevice : IDisposable
     public void Claim(long runId) => _input.Claim(runId);
 
     public void StopInput() => _input.Dispose();
+    public void EmergencyRelease() => _input.EmergencyRelease();
+    public Task WaitForReleaseAsync(CancellationToken token) => _input.WaitForReleaseAsync(token);
     public void Revoke(long runId) => _input.Revoke(runId);
     public void Send(long runId, InputAction action) => _input.Send(runId, action);
     public bool FocusWindow() => WindowTarget.TryFocus(_options);

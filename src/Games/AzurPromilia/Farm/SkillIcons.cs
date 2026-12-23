@@ -3,7 +3,7 @@ using OpenCvSharp;
 namespace Apap.Games.AzurPromilia.Farm;
 
 /// <summary>Whether Q, E and R can be cast. Null means the icon could not be judged.</summary>
-internal readonly record struct SkillReadiness(bool? Q, bool? E, bool? R, bool HudVisible);
+internal readonly record struct SkillReadiness(bool? Q, bool? E, bool? R, bool HudVisible, double? Brightness = null);
 
 /// <summary>The three skill buttons at the bottom right of a 1920 x 1080 frame.</summary>
 internal static unsafe class SkillIcons
@@ -12,6 +12,7 @@ internal static unsafe class SkillIcons
     private static readonly (double X, double Y, double Radius)[] Buttons =
         [(0.8564, 0.9134, 0.0356), (0.9070, 0.9134, 0.0356), (0.9580, 0.9134, 0.0356)];
     private const double DarkestUsable = 120, LeastContrast = 22;
+    internal static ReadOnlySpan<(double X, double Y, double Radius)> Regions => Buttons;
 
     /// <summary>A padded square around one button. The centre is relative to Left and Top.</summary>
     private readonly record struct Window(int Left, int Top, int Width, int Height, int CentreX, int CentreY, int Radius);
@@ -28,7 +29,8 @@ internal static unsafe class SkillIcons
         if (!LettersVisible(hsv, width, height, originX, originY)) return default;
         if (!readCooldowns) return new(null, null, null, true);
         return new(Ring(hsv, Buttons[0], width, height, originX, originY),
-            Charge(hsv, Buttons[1], width, height, originX, originY), Ring(hsv, Buttons[2], width, height, originX, originY), true);
+            Charge(hsv, Buttons[1], width, height, originX, originY, out var brightness),
+            Ring(hsv, Buttons[2], width, height, originX, originY), true, brightness);
     }
 
     private static bool LettersVisible(Mat hsv, int width, int height, int originX, int originY)
@@ -65,6 +67,8 @@ internal static unsafe class SkillIcons
         int inner = 0, ring = 0, white = 0, brightest = 0;
         double sum = 0, square = 0;
         Span<int> quadrant = stackalloc int[4], lit = stackalloc int[4];
+        quadrant.Clear();
+        lit.Clear();
         double innerEdge = Math.Pow(window.Radius * 0.65, 2), ringInner = Math.Pow(window.Radius * 0.84, 2);
         double ringOuter = Math.Pow(window.Radius * 1.08, 2);
         for (int y = window.Top; y < window.Top + window.Height; y++)
@@ -106,12 +110,15 @@ internal static unsafe class SkillIcons
     }
 
     /// <summary>E: on cooldown a white digit sits in the middle of a darkened icon. Otherwise it is ready.</summary>
-    private static bool? Charge(Mat hsv, (double X, double Y, double Radius) button, int width, int height, int originX, int originY)
+    private static bool? Charge(Mat hsv, (double X, double Y, double Radius) button, int width, int height, int originX, int originY, out double? brightness)
     {
+        brightness = null;
         if (Around(button, hsv, width, height, originX, originY) is not { } window) return null;
         int inner = 0, brightest = 0;
         double sum = 0, square = 0;
-        var onButton = new List<int>();
+        Span<int> histogram = stackalloc int[256];
+        histogram.Clear();
+        int pixels = 0, total = 0;
         double innerEdge = Math.Pow(window.Radius * 0.65, 2), buttonEdge = Math.Pow(window.Radius * 0.92, 2);
         for (int y = window.Top; y < window.Top + window.Height; y++)
         {
@@ -128,13 +135,18 @@ internal static unsafe class SkillIcons
                     sum += pixel.Item2;
                     square += (double)pixel.Item2 * pixel.Item2;
                 }
-                if (distance <= buttonEdge) onButton.Add(pixel.Item2);
+                if (distance <= buttonEdge)
+                {
+                    pixels++;
+                    total += pixel.Item2;
+                    histogram[pixel.Item2]++;
+                }
             }
         }
         if (inner == 0) return null;
         double mean = sum / inner;
         if (brightest < DarkestUsable || Math.Sqrt(Math.Max(0, square / inner - mean * mean)) < LeastContrast) return null;
-        onButton.Sort();
+        brightness = (double)total / pixels;
 
         // The cooldown shade darkens the lower quarter of the button; the digit is the white stroke in its centre.
         int digitRadius = Math.Max(8, (int)Math.Round(window.Radius * 0.58));
@@ -164,7 +176,7 @@ internal static unsafe class SkillIcons
             digit = minHeight <= h && h <= maxHeight && w >= 2 && w <= maxWidth && area >= 20 &&
                 area / (double)(w * h) >= 0.28 && Math.Abs(x - centreX) <= reach && Math.Abs(y - centreY) <= reach;
         }
-        return digit && Quarter(onButton) <= 135 ? false : true;
+        return digit && Quarter(histogram, pixels) <= 135 ? false : true;
     }
 
     // The centroid depth differs between OpenCV builds.
@@ -172,10 +184,17 @@ internal static unsafe class SkillIcons
         centres.Depth() == MatType.CV_32F ? centres.Get<float>(row, column) : centres.Get<double>(row, column);
 
     /// <summary>Lower quartile with linear interpolation, as numpy computes it.</summary>
-    private static double Quarter(IReadOnlyList<int> sorted)
+    private static double Quarter(ReadOnlySpan<int> histogram, int pixels)
     {
-        double position = 0.25 * (sorted.Count - 1);
-        int lower = (int)position;
-        return lower + 1 >= sorted.Count ? sorted[lower] : sorted[lower] + (position - lower) * (sorted[lower + 1] - sorted[lower]);
+        double position = .25 * (pixels - 1);
+        int low = (int)position, count = 0, lower = 0;
+        for (int i = 0; i < histogram.Length; i++)
+        {
+            int end = count + histogram[i];
+            if (count <= low && low < end) lower = i;
+            if (end > low + 1) return lower + (position - low) * (i - lower);
+            count = end;
+        }
+        return lower;
     }
 }

@@ -40,6 +40,38 @@ internal static partial class Program
             gatePts: [(-14f, -14f), (-14f, -4f)]);          // air wall along col=13
 
         var mesh = NavMeshPack.Parse("sprout-valley", apnv, scale, 0, 0, apgr);
+        var levels = new LayerGrid(_ => Enumerable.Repeat<Layer[]>([new(1650, 3, 0), new(1980, 3, 0)],
+            Cell.TileSize * Cell.TileSize).ToArray());
+        Check(FlightClearance.Top(atlas, mesh, levels, new(0, 0)) == 198, "upper deck bounds air clearance");
+        Check(FlightClearance.Top(atlas, mesh, levels, new(-14, -10)) == null, "no flight through air walls");
+        Check(Cell.Nearest(new(2.5, -1.5)) == new Cell(3, -1), "half metre matches map");
+        Check(new TerrainColumn([], 10, 15, 25, false).FlightTop == 25, "tree overrides low obstacle");
+        Check(new TerrainColumn([], 10, 45, null, false).FlightTop == null, "clipped roof unknown");
+        Check(new TerrainColumn([new(1650, 3, 0)], null, null, null, false).FlightTop == null,
+            "walk layer alone cannot certify air clearance");
+        Check(new TerrainColumn([], 10, 80, null, false, true).FlightTop == 80, "full collision ceiling above 35m");
+        Check(FlightClearance.Preview(new(0, 0), new(12, 0), 20, c => c.X == 6 ? 17 : 0, true) == null,
+            "horizontal planning never silently climbs");
+        Check(!new TerrainColumn([new(1645, 3, 0), new(2009, 3, 0)], 201, 202, null, false, true)
+            .BlocksCruise(174), "upper deck alone cannot force a detour underneath");
+        Check(!new TerrainColumn([], 198, 198, 206.3f, false, true).BlocksCruise(206.7),
+            "do not steer around a nearby lower treetop");
+        Check(new TerrainColumn([], 198, 198, 206.3f, false, true).BlocksCruise(205),
+            "tree crossing cruise altitude triggers bypass");
+        Check(!new TerrainColumn([new(2066, 3, 0)], 248, 204, null, false, true).BlocksCruise(247),
+            "003 stale ground peak alone cannot trigger a detour");
+        Check(new TerrainColumn([], 203, 204, null, false, true).BlocksCruise(201),
+            "solid rising terrain triggers bypass");
+        var climb = FlightClearance.Preview(new(0, 0), new(12, 0), 20, c => c.X == 6 ? 17 : 0);
+        Check(climb != null && climb.Max(s => s.Rise) == 3 && climb[^1].Rise == 0, "rise over ridge and rejoin");
+        var side = FlightClearance.Preview(new(0, 0), new(12, 0), 20, c => c.X == 6 && Math.Abs(c.Z) < 2 ? 90 : 0);
+        Check(side != null && side.Any(s => Math.Abs(s.Point.Z) >= 3), "bypass tall column");
+        Check(FlightClearance.Preview(new(0, 0), new(12, 0), 20, c => c.X == 6 ? null : 0) == null,
+            "unknown barrier remains impassable");
+        Check(FlightClearance.Preview(new(0, 0), new(12, 0), 20, _ => 0) == null, "keep clear leg unchanged");
+        Check(mesh.TreeTop(atlas, mesh.CellToWorld(atlas, 25, 10)) == 25 &&
+            mesh.TreeTop(atlas, mesh.CellToWorld(atlas, 20, 10)) == null, "tree top bounded by local radius");
+        LayerLinks(atlas, mesh);
         Check(mesh.SceneId == 100 && mesh.GridWidth == gw && mesh.TreeCount == 1 && mesh.HasGraphOverlay, "navmesh metadata decoded");
 
         var start = mesh.CellToWorld(atlas, 20, 10);

@@ -12,14 +12,22 @@ internal sealed class DeliveryPopup
     private long _seenAt;
     private long? _clickedAt;
     private Pixel? _hint;
+    private int _monthlyClicks;
+    private long? _missingSince;
 
-    public void Clicked(long now) => _clickedAt = now;
+    public void Clicked(long now, bool monthly)
+    {
+        _clickedAt = now;
+        if (monthly) _monthlyClicks++;
+    }
 
     public void Reset()
     {
         _until = 0;
         _hint = null;
         _clickedAt = null;
+        _monthlyClicks = 0;
+        _missingSince = null;
     }
 
     public Decision Observe(Scene scene, PixelRect content, long now, out Pixel target)
@@ -29,7 +37,7 @@ internal sealed class DeliveryPopup
             scene.Hits.ContainsKey("danger") || scene.Hits.ContainsKey("purchaseOffer"))
         {
             Reset();
-            return scene.Overlay is "ap.subscription" or "ap.receipt" ? Decision.Review : Decision.Other;
+            return scene.Overlay is "ap.subscription" or "ap.receipt" or "ap.monthlyReceipt" ? Decision.Review : Decision.Other;
         }
         if (scene.Overlay == "ap.subscription")
         {
@@ -37,6 +45,24 @@ internal sealed class DeliveryPopup
             if (_until == 0) _until = now + 10000;
             if (now >= _until) return Decision.Review;
             return Decision.Wait;
+        }
+        if (scene.Overlay == "ap.monthlyReceipt")
+        {
+            _missingSince = null;
+            if (!scene.Hits.TryGetValue("monthlyReward", out var drop) || _monthlyClicks >= 3)
+                return Decision.Review;
+            if (_clickedAt is { } lastClick && now - lastClick < 950) return Decision.Wait;
+            target = new(drop.Center.X, drop.Center.Y + (int)Math.Round(60 * content.Height / 1080.0));
+            return Decision.Close;
+        }
+        if (_monthlyClicks > 0)
+        {
+            // A fading receipt must not fall through to a second, generic OCR click.
+            _missingSince ??= now;
+            if (now - _missingSince < 250) return Decision.Wait;
+            if (scene.Overlay == "ap.receipt") return Decision.Review;
+            Reset();
+            return Decision.Other;
         }
         if (scene.Overlay != "ap.receipt")
         {

@@ -9,5 +9,6 @@
 
 - 以当前画面和实测位置判断进展。先重认、再局部修正，必要时重定位或跳过坏点。输入回执只做诊断。人工暂停、停止和急停优先。持键释放独立于帧和 UI。
 - 改动前先查共享实现。按已出现的问题简化逻辑。保持 C# nullable 和 TypeScript strict。界面文案放 `web/src/*zh*.json`，游戏内文字规则放 `content/games/azur-promilia/visual/<语种>`。
-- `tests/` 及前端离线测试只覆盖纯逻辑。识别、页面、输入、恢复用真实画面或授权实机验证，记录证据范围。个人路线、地图底图、截图、运行记录和账号配置不进入版本库或发布包。随库与随包内置的资源目录限于 `content/games/azur-promilia/` 下的 `visual/common/discovery/profile-v1.bin`（更新时核对来源和 `tools/verify.ps1` 的 SHA-256）、`farm_shiny/` 与 `visual/zh-CN/farm_shiny/`（刷闪S 的识别模板，不带字的两张在前者）、`icons/`、`kibo/v1/`、`models/zh-CN/` 和 `tools/verify.ps1` 列出的 19 条默认航线（`routes/`）。`routes/local/` 是只随本机的线路目录，不进仓库，不要把其中的文件加进版本控制，用户数据目录中的同名文件优先覆盖内置资源。
+- `tests/` 及前端离线测试只覆盖纯逻辑。识别、页面、输入、恢复用真实画面或授权实机验证，记录证据范围。个人路线、地图底图、截图、运行记录和账号配置不进入版本库或发布包。随库与随包内置的资源目录限于 `content/games/azur-promilia/` 下的 `visual/common/discovery/profile-v1.bin`（更新时核对来源和 `tools/verify.ps1` 的 SHA-256）、`farm_shiny/` 与 `visual/zh-CN/farm_shiny/`（刷闪S 的识别模板，不带字的两张在前者）、`icons/`、`kibo/v1/`、`models/zh-CN/` 和 `tools/verify.ps1` 列出的定位文件（`localization/`）、地形运行数据（`terrain/`）与 19 条默认航线（`routes/`）。`routes/local/` 是只随本机的线路目录，不进仓库，不要把其中的文件加进版本控制，用户数据目录中的同名线路优先覆盖内置线路。
+- `terrain/` 仅收录地图 100、101 各自的地形栅格、分层和道路文件，共 6 份。更新时按地图成套核对。原始数据包、烘焙中间文件与研究样本留在本机。桌面端只读随版本发布的这套地形，不从用户目录覆盖或回退。
 - 在仓库根目录用 PowerShell 7.4+ 运行 `./tools/build.ps1 -CheckOnly`。去掉参数生成独立发布目录与 ZIP。每次合入前按 [apap-review](.agents/skills/apap-review/SKILL.md) 逐项核查，区分构建、算法、实图与实机结论。

@@ -1,4 +1,4 @@
-import type { Job, Snapshot, Summary } from './model'
+import type { FarmOverrides, Job, PartySlots, Snapshot, Summary } from './model'
 
 export const kinds = ['farm_shiny', 'farm', 'patrol', 'loop', 'condition', 'wait', 'daily', 'mail', 'harvest', 'smelt', 'mill', 'hatch', 'dailyChests', 'shutdown'] as const
 export type Kind = typeof kinds[number]
@@ -17,6 +17,7 @@ export type Row = {
   id: string; kind: Kind; enabled: boolean; repeats: number; gap: number; skip: boolean
   seconds: number; map?: string; route: string; rounds: number; confirm: boolean; resume: boolean; body: Row[]
   recipes: number[]; high: boolean; quantity: number; rescan: boolean; autoVisit?: boolean; millUntilEmpty?: boolean
+  sharedFarm?: boolean
   loopSource?: LoopSource
 }
 export type Plan = { id: string; name: string; rows: Row[] }
@@ -24,10 +25,37 @@ export type Library = { plans: Plan[]; selected: string }
 // The farm batch keeps its own lines and its own loop, apart from the patrol page and apart from the farm task.
 /** Where a sub-task takes its loop from: its own settings, or the workflow's. */
 export type LoopSource = 'task' | 'workflow'
-export type FarmLoop = { rounds: number; multi: boolean; cooldownMin: number }
+export type FarmLoop = { rounds: number; multi: boolean; cooldownMin: number; party?: PartySlots; settings?: FarmOverrides }
+
+export function readParty(value: unknown): PartySlots | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return
+  const result: PartySlots = {}
+  for (const key of ['pull', 'entry', 'main'] as const) {
+    const slot = (value as PartySlots)[key]
+    if (typeof slot === 'number' && Number.isInteger(slot) && slot >= (key === 'main' ? 1 : 0) && slot <= 3)
+      result[key] = slot
+  }
+  return Object.keys(result).length ? result : undefined
+}
 export const farmShinyRoutesKey = 'farmShiny.routes.v1'
 export const farmShinyLoopKey = 'farmShiny.loop.v1'
 export const defaultFarmLoop: FarmLoop = { rounds: 1, multi: false, cooldownMin: 10 }
+export function farmPreferences(loop: FarmLoop, reset?: 'axis' | 'general'): FarmLoop {
+  const { smart, delay, axis, rotation, shinyAxis, ...general } = loop.settings ?? {}
+  const party = reset === 'axis' ? undefined : loop.party
+  const saved = smart != null && reset !== 'axis'
+  const main = saved ? Number(rotation?.smart_mash_main_char ?? 1) : party?.main ?? 1
+  const defaults = { smart_mash_main_s: 24, smart_mash_sub_s: 5, smart_mash_main_char: main, smart_mash_chars: [main],
+    ranged_pull_char: party?.pull ?? 1, ranged_pull_next_char: party?.entry ?? 1,
+    low_hp_switch: false, auto_f_break: true, auto_ult_switch: false, dodge_ring: false }
+  const output = saved ? { smart, delay, axis, rotation: { ...defaults, ...rotation } }
+    : { smart: true, delay: 140, rotation: defaults }
+  return { ...(reset === 'general' ? defaultFarmLoop : loop), party: undefined,
+    settings: { scan: false, refreshSeconds: 15, deathRetryCount: 0, patrolLanding: true,
+      pauseOnFind: false, requireWorld: false, minimapScore: 0,
+      ...(reset === 'general' ? {} : general), ...output, shinyAxis: reset !== 'axis' && !!shinyAxis } }
+}
+
 export const farmLoopLimits = {
   rounds: { min: 0, max: 999 },
   cooldownMin: { min: 0.5, max: 1440 },
@@ -40,11 +68,40 @@ export function readChecked(text: string | null): string[] {
   } catch { return [] }
 }
 
+export function groundDraft(defaults: Row & { overrideRounds?: boolean }, preset?: import('./model').Route['farmOptions']) {
+  return preset ? { ...defaults, smart: preset.smart, delay: preset.delay, axis: preset.axis,
+    rounds: defaults.overrideRounds ? defaults.rounds : preset.rounds, deathRetryCount: preset.deathRetryCount } : defaults
+}
+
+export function readFarmSettings(raw: unknown): FarmOverrides | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
+  const source = raw as FarmOverrides
+  const out: FarmOverrides = {}
+  const range = (n: unknown, max: number): n is number => typeof n === 'number' && n >= 0 && n <= max
+  if (typeof source.smart === 'boolean' && range(source.delay, 5000) && Number.isInteger(source.delay) &&
+      source.delay >= 40 && (source.axis === undefined || validAxis(source.axis))) {
+    out.smart = source.smart
+    out.delay = source.delay
+    if (source.axis) out.axis = source.axis
+    if (source.rotation && typeof source.rotation === 'object' && !Array.isArray(source.rotation))
+      out.rotation = source.rotation
+  }
+  for (const key of ['shinyAxis', 'scan', 'patrolLanding', 'pauseOnFind', 'requireWorld'] as const)
+    if (typeof source[key] === 'boolean') out[key] = source[key]
+  if (range(source.minimapScore, 1)) out.minimapScore = source.minimapScore
+  if (range(source.refreshSeconds, 180)) out.refreshSeconds = source.refreshSeconds
+  if (range(source.deathRetryCount, 2) && Number.isInteger(source.deathRetryCount)) out.deathRetryCount = source.deathRetryCount
+  return Object.keys(out).length ? out : undefined
+}
+
 export function readFarmLoop(text: string | null): FarmLoop {
   try {
     const raw = JSON.parse(text || 'null')
     const { rounds, multi, cooldownMin } = { ...defaultFarmLoop, ...(raw && typeof raw === 'object' ? raw : {}) }
+    const party = readParty(raw?.party)
+    const settings = readFarmSettings(raw?.settings)
     return {
+      ...(party && { party }), ...(settings && { settings }),
       rounds: Number.isInteger(rounds) && rounds >= farmLoopLimits.rounds.min && rounds <= farmLoopLimits.rounds.max
         ? rounds : defaultFarmLoop.rounds,
       multi: typeof multi === 'boolean' ? multi : defaultFarmLoop.multi,
@@ -73,6 +130,10 @@ export function farmJobs(lines: Summary[], loop: FarmLoop, mapId?: string, sourc
   const jobs: Job[] = []
   for (const [farmMap, named] of byMap) {
     const job: Job = { plugin: 'farm_shiny', routeId: '', lines: named, farmMap, rounds, resume: false, category: 'daily' }
+    if (loop.settings && lines.some(line => line.mapId === farmMap && !line.previewOnly && (line.purpose === 'farm_mixed' || line.farmStations)))
+      job.farmSettings = loop.settings
+    if (loop.settings?.smart == null && loop.party && lines.some(line => line.mapId === farmMap && !line.previewOnly && line.lineParty))
+      job.party = { ...loop.party }
     jobs.push(intervalSec > 0 ? { ...job, intervalSec } : job)
   }
   return jobs
@@ -121,6 +182,28 @@ function ruleShape(r: Row) {
     [r.binding, r.when, ...r.rules ?? [], ...Object.values(r.bindings ?? {})].every(x => x === undefined || !!x && !['loop','shutdown'].includes(r.kind) &&
       [x.source,x.field,x.op,x.value].every(s => typeof s === 'string') && (x.or === undefined || typeof x.or === 'boolean') && (x.otherwise === undefined || typeof x.otherwise === 'boolean'))
 }
+export const battleKeys = ['attack', 'hold', 'E', 'Q', 'R', '1', '2', '3', '4', 'Shift', 'F']
+export function validAxis(axis: unknown): axis is string[] {
+  return Array.isArray(axis) && axis.length > 0 && axis.length <= 48 && axis.every(key => {
+    if (typeof key !== 'string') return false
+    if (battleKeys.includes(key)) return true
+    if (!/^wait:(?:\d+\.?\d*|\.\d+)$/.test(key)) return false
+    const n = Number(key.slice(5))
+    return n >= .05 && n <= 10
+  })
+}
+
+function range(n: number, min: number, max: number) {
+  return Number.isInteger(n) && n >= min && n <= max
+}
+
+export function validFarmOptions(r: Pick<Job, 'smart' | 'collect' | 'soft' | 'hard' | 'deathRetryCount' | 'axis' | 'delay' | 'cooldown' | 'dwell'>) {
+  return (r.smart === undefined || typeof r.smart === 'boolean') && (r.collect === undefined || typeof r.collect === 'boolean') &&
+    range(r.soft ?? 0, 0, 500) && range(r.hard ?? 0, 0, 500) && range(r.deathRetryCount ?? 0, 0, 2) &&
+    (r.axis === undefined || validAxis(r.axis)) && range(r.delay ?? 300, 180, 5000) &&
+    range(r.cooldown ?? 5, 0, 180) && range(r.dwell ?? 0, 0, 600)
+}
+
 export function valid(data: Library): boolean {
   const ids = new Set<string>()
   function unique(id: string) {
@@ -128,25 +211,18 @@ export function valid(data: Library): boolean {
     ids.add(id)
     return true
   }
-  function range(n: number, min: number, max: number) {
-    return Number.isInteger(n) && n >= min && n <= max
-  }
   function rows(list: Row[], depth: number, root = false): boolean {
     return Array.isArray(list) && list.every((r, i) => r && unique(r.id) && ruleShape(r) && kinds.includes(r.kind) &&
       (r.kind === 'smelt' ? Array.isArray(r.orders) && r.orders.length === 12 && r.orders.every((o, index) =>
         o && range(o.recipe, -1, index < 8 ? 3 : 6) && range(o.quantity, 0, 500)) : r.orders === undefined) &&
-      (r.kind !== 'farm' || (
-        (r.smart === undefined || typeof r.smart === 'boolean') && (r.collect === undefined || typeof r.collect === 'boolean') &&
-        range(r.soft ?? 0,0,500) && range(r.hard ?? 0,0,500) && range(r.deathRetryCount ?? 0,0,2) &&
-        (r.axis === undefined || Array.isArray(r.axis) && r.axis.length > 0 && r.axis.length <= 32 &&
-          r.axis.every(k => ['attack','E','Q','R','1','2','3','4'].includes(k))) &&
+      (r.kind !== 'farm' || (validFarmOptions(r) &&
         (r.farmRoutes === undefined || Array.isArray(r.farmRoutes) && r.farmRoutes.length <= 256 &&
-          new Set(r.farmRoutes).size === r.farmRoutes.length && r.farmRoutes.every(id => typeof id === 'string' && id.trim())) &&
-        range(r.delay ?? 300,180,5000) && range(r.cooldown ?? 5,0,180) && range(r.dwell ?? 0,0,600))) &&
+          new Set(r.farmRoutes).size === r.farmRoutes.length && r.farmRoutes.every(id => typeof id === 'string' && id.trim())))) &&
       (r.autoVisit === undefined || (r.kind === 'hatch' && typeof r.autoVisit === 'boolean')) &&
       (r.millUntilEmpty === undefined || (r.kind === 'mill' && typeof r.millUntilEmpty === 'boolean' &&
         (!r.millUntilEmpty || (r.rounds === 1 && !r.bindings?.rounds && !(r.binding && r.target === 'rounds'))))) &&
       [r.enabled, r.skip, r.confirm, r.resume, r.high, r.rescan].every(v => typeof v === 'boolean') &&
+      (r.sharedFarm === undefined || r.kind === 'farm' && typeof r.sharedFarm === 'boolean') &&
       (r.loopSource === undefined || r.loopSource === 'task' || r.loopSource === 'workflow') &&
       (r.map === undefined || typeof r.map === 'string') && typeof r.route === 'string' && range(r.repeats, 1, r.kind === 'loop' ? 999 : 99) &&
       range(r.gap, 0, 3600) && range(r.rounds, 0, 999) && range(r.quantity, 0, 99) &&
@@ -201,13 +277,14 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
         if (r.hard && (r.soft ?? 0) >= r.hard) throw new Error('farm.zoneError')
         const compatible = (id: string) => {
           const line = byId.get(id)
-          return !line || (!line.flight && !line.spatialVersion && line.purpose !== 'farm_shiny')
+          return !line || (!line.flight && !line.spatialVersion && (line.purpose ?? 'patrol') === 'patrol')
         }
         const selected = r.farmRoutes?.length ? r.farmRoutes : r.route ? [r.route] : patrol
           .filter(job => compatible(job.routeId)).map(job => job.routeId)
         if (!selected.every(compatible)) throw new Error('wf.missingRoutes')
         if (!selected.length) throw new Error('wf.noRoute')
         jobs.push(...selected.map(routeId => ({ ...base, plugin: 'farm' as const, routeId, fightSeconds: r.seconds,
+          ...(r.sharedFarm && farmShiny?.loop.settings && { farmSettings: farmShiny.loop.settings }),
           deathRetryCount:r.deathRetryCount,
           smart:r.smart, soft:r.soft, hard:r.hard, collect:r.collect ?? (r.smart === undefined), axis: r.axis, delay: r.delay, cooldown: r.cooldown, dwell: r.dwell })))
         break
@@ -267,11 +344,28 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
   return { jobs, workflow }
 }
 
+// Compile once for both the confirmation and the ZIP. Keep only the shared loop parameters.
+export function playlistForExport(plan: Plan, patrol: Job[], routes: Summary[], lines: Summary[],
+  { rounds, multi, cooldownMin }: FarmLoop) {
+  const { jobs } = compile(plan, patrol, '', routes, { lines, loop: { rounds, multi, cooldownMin } })
+  const byId = new Map(routes.map(route => [route.id, route]))
+  // Match RoutePurpose.Named and the order in which the pack assigns filenames.
+  const ids = new Set(jobs.flatMap(job => job.plugin === 'farm_shiny' ? job.lines ?? [] :
+    job.plugin === 'patrol' || job.plugin === 'farm' ? [job.routeId] : []))
+  const included = [...ids].map(id => {
+    const route = byId.get(id)
+    if (!route) throw new Error('wf.missingRoutes')
+    return route
+  })
+  return { jobs, routes: included }
+}
+
 export function fromJob(job: Job): Row {
   const kind = job.plugin === 'rewards' ? (job.category === 'mail' ? 'mail' : 'daily') :
     job.plugin === 'daily-chests' ? 'dailyChests' : job.plugin
   const item = row(kind)
   return { ...item, ...(job.plugin === 'farm_shiny' && { map: job.farmMap, loopSource: 'task' as const }), enabled: !job.loop, seconds: job.fightSeconds ?? item.seconds,
+    ...(kind === 'farm' && job.farmSettings && { sharedFarm: true }),
     ...(kind === 'dailyChests' && job.category && { map: job.category }),
     ...(job.orders && { orders: job.orders }),
     deathRetryCount:job.deathRetryCount,
@@ -304,7 +398,7 @@ export function readWorkflow(text: string, plans: Plan[]) {
       typeof file.clock !== 'string' || (file.clock && !/^([01]\d|2[0-3]):[0-5]\d$/.test(file.clock)) ||
       !file.plan || !valid({ plans: [file.plan], selected: file.plan.id })) throw new Error('wf.badFile')
   const source = file.plan
-  const fields = new Set([...Object.keys(row('wait')), 'loopSource', 'autoVisit', 'millUntilEmpty', 'orders', 'map', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules'])
+  const fields = new Set([...Object.keys(row('wait')), 'loopSource', 'autoVisit', 'millUntilEmpty', 'sharedFarm', 'orders', 'map', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules'])
   const all = flatten(source.rows)
   if (all.some(r => Object.keys(r).some(key => !fields.has(key)))) throw new Error('wf.badFile')
   if (workflowFile(source, file.clock).version !== file.version) throw new Error('wf.badFile')

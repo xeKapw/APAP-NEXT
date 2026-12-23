@@ -1,4 +1,5 @@
 using Apap.Core;
+using OpenCvSharp;
 
 namespace Apap.Games.AzurPromilia.Vision;
 
@@ -171,8 +172,6 @@ internal sealed partial class ScreenAnalysis
             }
             if (ink > 85 && paper > 220 && wood > 80) hits["manage"] = label;
         }
-        if (hits.ContainsKey("danger") && hits.ContainsKey("confirmCard") && !hits.ContainsKey("cardPrompt"))
-            await RecognizeText("cardPrompt", token).ConfigureAwait(false);
         if (hits.ContainsKey("menuBadge"))
         {
             await RecognizeText("homeEntry", token).ConfigureAwait(false);
@@ -324,6 +323,47 @@ internal sealed partial class ScreenAnalysis
         if (red > 0 && red >= stock.Width * stock.Height * 0.004) hits["shortage"] = stock;
     }
 
+    private string[] CardLines(IReadOnlyList<TextHit> words, PixelRect dialog)
+    {
+        var sorted = words.Where(w => dialog.Contains(w.Bounds.Center)).OrderBy(w => w.Bounds.Center.Y).ToArray();
+        List<string> rows = [];
+        for (int i = 0; i < sorted.Length;)
+        {
+            int start = i++;
+            while (i < sorted.Length && sorted[i].Bounds.Center.Y - sorted[start].Bounds.Center.Y <= Px(16)) i++;
+            rows.Add(MatchText(string.Concat(sorted[start..i].OrderBy(w => w.Bounds.X).Select(w => w.Text))));
+        }
+        return [.. rows];
+    }
+
+    private async ValueTask CheckHatchCard(CancellationToken token)
+    {
+        if (!rules.Words.TryGetValue("confirmCard", out var confirm) || confirm.Negative is not { Length: > 0 } blocked) return;
+        var band = Area(confirm.Area);
+        if (band.Width < 2 || band.Height < 2) return;
+        IReadOnlyList<TextHit> words;
+        if (scale >= .8) words = await ReadArea(frame, pixels, band, true, token).ConfigureAwait(false);
+        else
+        {
+            int w = (int)Math.Round(band.Width / scale), h = (int)Math.Round(band.Height / scale);
+            using var enlarged = new Frame(frame.WindowId, frame.Sequence, frame.CapturedMs, w, h, w * 4,
+                new byte[w * h * 4], new(0, 0, w, h), frame.Source, pooled: false);
+            using var image = enlarged.View();
+            using var crop = new Mat(pixels, new Rect(band.X, band.Y, band.Width, band.Height));
+            Cv2.Resize(crop, image, new Size(w, h), interpolation: InterpolationFlags.Cubic);
+            var result = await ReadArea(enlarged, image, enlarged.Content, true, token).ConfigureAwait(false);
+            words = result.Select(hit => hit with { Bounds = new PixelRect(band.X + Px(hit.Bounds.X),
+                band.Y + Px(hit.Bounds.Y), Px(hit.Bounds.Width), Px(hit.Bounds.Height)) }).ToArray();
+        }
+        if (HatchCard.Blocked(screenCardLines, blocked) || HatchCard.Blocked(CardLines(words, band), blocked))
+            cardReview = "matched";
+        var buttons = words.Where(w => w.Bounds.Center.X > band.Center.X && w.Bounds.Center.Y > band.Center.Y &&
+            TextMatch.Accepts(MatchText(w.Text), confirm.Positive, confirm.Negative, exact: true)).ToArray();
+        if (buttons.Length != 1) { cardReview ??= "button"; return; }
+        hits["confirmCard"] = buttons[0].Bounds;
+        hits["cardPrompt"] = band;
+    }
+
     private async ValueTask<string> ReadCard(PixelRect label, int copies, CancellationToken token)
     {
         int width = label.Width * copies * 2, height = label.Height * 2;
@@ -338,8 +378,9 @@ internal sealed partial class ScreenAnalysis
         }
         using var enlarged = new Frame(frame.WindowId, frame.Sequence, frame.CapturedMs, width,
             height, width * 4, data, new(0, 0, width, height), frame.Source, pooled: false);
-        var lines = await readText(enlarged, enlarged.Content, rules.Locale, token).ConfigureAwait(false);
-        return TextMatch.Compact(string.Concat(lines.Select(line => line.Text)));
+        using var image = enlarged.View();
+        var lines = await ReadArea(enlarged, image, enlarged.Content, allowFallback: true, token).ConfigureAwait(false);
+        return MatchText(TextMatch.Compact(string.Concat(lines.Select(line => line.Text))));
     }
 
     private void MillQueue()

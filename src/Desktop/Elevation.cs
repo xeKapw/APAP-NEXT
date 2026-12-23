@@ -13,7 +13,7 @@ internal static class Elevation
         if (UpdateInstaller.AwaitingStartup) return false;
         if (Environment.ProcessPath is not { } exe ||
             !string.Equals(Path.GetFileName(exe), "APAP-NEXT.exe", StringComparison.OrdinalIgnoreCase)) return false;
-        string file = Path.Combine(root, "settings.json");
+        string file = Workbench.ProfileFile(root, Workbench.JapaneseEnabled(root), "settings.json");
         Settings settings;
         try
         {

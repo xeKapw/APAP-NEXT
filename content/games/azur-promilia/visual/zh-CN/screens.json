@@ -20,6 +20,7 @@
     "millCollect":{"area":"millBasket","minScore":0.75,"file":"home_hatch_collect_2560x1440_555_728.png"}
   },
   "areas": {
+    "bossFury":{"anchor":"stretch","x":924,"y":126,"w":80,"h":23},
     "comboZone":{"anchor":"stretch","x":364.8,"y":302.4,"w":268.8,"h":129.6},
     "guideCorner":{"anchor":"left","x":192,"y":0,"w":346,"h":238},
     "kiboCorner":{"anchor":"right","x":1651,"y":886,"w":269,"h":184},
@@ -39,8 +40,7 @@
     "firstClock": {"anchor":"center","x":325,"y":596,"w":110,"h":36},
     "startAction": {"anchor":"center","x":1380,"y":861,"w":330,"h":88},
     "duration": {"anchor":"center","x":1302,"y":870,"w":135,"h":41},
-    "cardPrompt": {"anchor":"center","x":700,"y":490,"w":520,"h":50},
-    "confirmCard": {"anchor":"center","x":1110,"y":610,"w":285,"h":105},
+    "cardPrompt": {"anchor":"center","x":370,"y":400,"w":1110,"h":355},
     "resultClose": {"anchor":"center","x":704,"y":960,"w":510,"h":90},
     "resultTools": {"anchor":"center","x":250,"y":710,"w":1470,"h":245},
     "product": {"anchor":"center","x":1248,"y":204,"w":260,"h":46},
@@ -71,6 +71,8 @@
     "mapMargin": {"anchor":"stretch","x":0,"y":0,"w":1920,"h":1080},
     "regionEntry": {"anchor":"stretch","x":1230,"y":705,"w":690,"h":375},
     "teleportButton": {"anchor":"right","x":1430,"y":838,"w":490,"h":242},
+    "pinDeleteButton": {"anchor":"right","x":1460,"y":975,"w":200,"h":50},
+    "pinTrackButton": {"anchor":"right","x":1680,"y":975,"w":210,"h":50},
     "details": {"anchor":"right","x":1400,"y":0,"w":520,"h":1080},
     "rewardActions": {"anchor":"stretch","x":295,"y":146,"w":1618,"h":926},
     "rewardState": {"anchor":"stretch","x":0,"y":98,"w":1920,"h":982},
@@ -113,8 +115,7 @@
     "readySlot": {"area":"queue","positive":["孵化完成","生产完成","制作完成"],"exact":false},
     "resultClose": {"area":"resultClose","positive":["点击空白区域关闭"],"exact":true},
     "resultTools": {"area":"resultTools","positive":["一键放生","选择小屋","查看详情"],"exact":false},
-    "confirmCard": {"area":"confirmCard","positive":["确认"],"exact":true},
-    "cardPrompt": {"area":"cardPrompt","positive":["本次孵化将消耗普通的星结卡*1，是否确认孵化？","本次孵化将消耗普通的星结卡×1，是否确认孵化？","本次孵化将消耗普通的星结卡．1，是否确认孵化？"],"exact":true},
+    "confirmCard": {"area":"cardPrompt","positive":["确认"],"negative":["幻彩"],"exact":true},
     "product0": {"area":"product","positive":["盐"],"exact":true},
     "product1": {"area":"product","positive":["金麦面粉"],"exact":true},
     "product2": {"area":"product","positive":["新月薯泥"],"exact":true},
@@ -181,6 +182,9 @@
       "positive": ["世界地图","返回大地图","返回世界地图"],
       "negative": ["离开游戏","退出游戏"]
     },
+    "pinCreate": { "area": "details", "positive": ["创建并追踪"], "exact": true },
+    "pinTracked": { "area": "pinTrackButton", "positive": ["取消追踪","停止追踪"], "exact": true },
+    "pinDelete": { "area": "pinDeleteButton", "positive": ["删除","删除标记"], "exact": true },
     "customMarker": {
       "area": "details",
       "positive": ["自定义标记","添加标记","删除标记","标记名称","创建并追踪"]

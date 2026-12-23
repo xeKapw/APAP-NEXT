@@ -18,6 +18,7 @@ internal sealed class FarmLine : IActivity
     private readonly Route _route;
     private readonly bool _held;
     private FarmEngine? _engine;
+    private readonly MixedLine? _mixed;
     private bool _checked, _missingPicture;
     private Func<bool>? _saveFind;
     private Task<bool>? _saving;
@@ -25,18 +26,24 @@ internal sealed class FarmLine : IActivity
     public string Label => _route.Name;
     public string MapId => _route.MapId;
     /// <summary>A held line has nothing to do, so it has no goals to count.</summary>
-    public int Count => _held ? 0 : Math.Max(0, _route.Points.Length - 1);
+    public int Count => _held ? 0 : Goals(_route);
+    internal static int Goals(Route route) => route.Purpose == RoutePurpose.Mixed
+        ? route.Points.Length : Math.Max(0, route.Points.Length - 1);
     /// <summary>Goals the line dealt with. One that gave up leaves the rest uncounted.</summary>
-    public int Reached => _engine?.Index ?? 0;
+    public int Reached => _mixed?.Reached ?? _engine?.Index ?? 0;
     public bool FindSaved { get; private set; }
+    public bool RetryFromStart { get; private set; }
+    public (WorldPoint Pin, int Slots)? HealingRetry { get; private set; }
     /// <summary>Whether the line left its start. One that gave up before that did nothing.</summary>
-    public bool Departed => _engine is { Departed: true };
+    public bool Departed => _mixed?.Departed ?? _engine is { Departed: true };
 
-    /// <param name="onCleared">Told where a combat point was cleared of mobs.</param>
+    /// <param name="onCleared">Centre and monotonic deadline for the map overlay.</param>
     /// <param name="goalOffset">Where this line's goals start counting among the lines of a batch.</param>
     /// <exception cref="DataError">The route needs its start and at least one point after it.</exception>
-    public FarmLine(Route route, GameSession game, RunJournal journal, FarmShots shots, Action<WorldPoint>? onCleared = null,
-        int goalOffset = 0)
+    public FarmLine(Route route, GameSession game, RunJournal journal, FarmShots shots,
+        AtlasInfo atlas, Func<GameSession, Route, int, GroundTravel, SweepCircuit?, IActivity> station,
+        StationCooldowns cooldowns, Action<WorldPoint, long> onCleared,
+        int goalOffset = 0, (WorldPoint Pin, int Slots)? healing = null, bool lastLine = false)
     {
         _route = route;
         _game = game;
@@ -47,8 +54,14 @@ internal sealed class FarmLine : IActivity
             _held = true;
             return;
         }
-        var engine = _engine = new FarmEngine(game, route)
+        var position = route.Purpose == RoutePurpose.Mixed ? new Positioning(game) : null;
+        var engine = _engine = new FarmEngine(game, route, position)
         { GoalOffset = goalOffset };
+        if (position != null)
+        {
+            try { _mixed = new(game, route, atlas, position, engine, station, cooldowns, onCleared, healing, lastLine); }
+            catch { engine.Dispose(); throw; }
+        }
         engine.SpecialFound += (frame, hit, at) =>
         {
             // Input is already released. AdvanceAsync keeps the frame alive until this write finishes.
@@ -66,15 +79,20 @@ internal sealed class FarmLine : IActivity
         {
             if (game.Settings.Developer) shots.Keep(frame, FarmShots.Mount);
         };
-        engine.SpotCleared += at =>
+        // A mixed station may have many search vertices. MixedLine publishes
+        // its single centre event only after the corresponding evidence passes.
+        if (_mixed == null) engine.SpotCleared += at =>
         {
             _journal.NoteCleared(FarmBatch.Id, route.Id, at);
-            onCleared?.Invoke(at);
+            if (cooldowns.IntervalSec > 0)
+                onCleared(at, Environment.TickCount64 + cooldowns.IntervalSec * 1000L);
         };
     }
 
     public async ValueTask<StepResult> AdvanceAsync(Frame? frame, RunContext run, CancellationToken cancel)
     {
+        // A review after saving resumes at the next line. Never save or run the held line again.
+        if (FindSaved) return StepResult.Done;
         if (!_checked)
         {
             _checked = true;
@@ -85,13 +103,38 @@ internal sealed class FarmLine : IActivity
                 return StepResult.Done;
             }
         }
-        var step = _saving == null && _saveFind == null ? await _engine!.Step(frame, run, cancel).ConfigureAwait(false) : FarmStep.Shiny;
+        FarmStep step = FarmStep.Shiny;
+        if (_saving == null && _saveFind == null)
+        {
+            try
+            {
+                step = _mixed != null ? await _mixed.Step(frame, run, cancel).ConfigureAwait(false)
+                    : await _engine!.Step(frame, run, cancel).ConfigureAwait(false);
+            }
+            catch
+            {
+                if (_saving != null) await _saving.ConfigureAwait(false);
+                throw;
+            }
+            // The session can report a find during ordinary combat or a movement command.
+            // Keep this frame alive until its picture and hold are durably recorded.
+            if (_saving != null) step = FarmStep.Shiny;
+        }
         switch (step)
         {
+            case FarmStep.RestartLine:
+                if (_game.FallenParty != 0)
+                {
+                    var here = _game.FallenAt ?? _route.Points[Reached].Position;
+                    if (_game.HealingPin(_route, here) is not { } pin) return run.Unavailable("farm.noHealingPin");
+                    HealingRetry = (pin, _game.FallenParty);
+                }
+                RetryFromStart = true;
+                return StepResult.Continue;
             case FarmStep.Running:
                 return StepResult.Continue;
             case FarmStep.Review:
-                run.Status("farmShiny.reviewHud");
+                if (run.Live.Status != "farm.boundary") run.Status("farmShiny.reviewHud");
                 return StepResult.Review;
             case FarmStep.Shiny:
                 bool saved = await (_saving ?? Task.Run(_saveFind!)).ConfigureAwait(false);
@@ -105,12 +148,19 @@ internal sealed class FarmLine : IActivity
                 FindSaved = true;
                 _saveFind = null;
                 run.Log.Add("farmShiny.lineHeld", _route.Name);
+                if (_mixed != null && _route.FarmOptions?.PauseOnFind == true)
+                {
+                    run.Status("farmShiny.findReview");
+                    return StepResult.Review;
+                }
                 run.Status("farmShiny.lineHeld");
                 return StepResult.Done;
             case FarmStep.Done:
-                run.Log.Add("farmShiny.summary", $"{_engine!.SpotsCleared}/{_engine.SpotsSkipped}");
+                if (_mixed == null) run.Log.Add("farmShiny.summary", $"{_engine!.SpotsCleared}/{_engine.SpotsSkipped}");
+                else run.Log.Add("farmShiny.mixedDone", $"{Reached}/{Count}");
                 return StepResult.Done;
             default:
+                run.Release();
                 // The engine gave the line up and has recorded the reason. The line is named next to it.
                 run.Log.Add("farmShiny.lineFailed", _route.Name);
                 run.Warn("farmShiny.lineFailed");
@@ -121,11 +171,13 @@ internal sealed class FarmLine : IActivity
     public void Reset(long releasedAt)
     {
         _engine?.Interrupt(releasedAt);
-        _game.Reset();
+        if (_mixed != null) _mixed.Reset(releasedAt);
+        else _game.Reset();
     }
 
     public void Dispose()
     {
+        _mixed?.Dispose();
         _engine?.Dispose();
         _game.Dispose();
     }

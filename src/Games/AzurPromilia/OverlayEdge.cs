@@ -5,7 +5,7 @@ namespace Apap.Games.AzurPromilia;
 public sealed record OverlayPin(WorldPoint Position, string Layer, Discovery? Scan = null, WikiPoint? Wiki = null, bool Done = false)
 {
     public bool Egg => Layer is "discovery.egg" or "refresh_egg" or "fixed_egg";
-    public bool Capturable => Egg || Layer is "discovery.special" or "kibo";
+    public bool Capturable => Scan != null && Layer is ("discovery.egg" or "discovery.special");
 
     public static string NextMode(string mode) => mode switch
     {

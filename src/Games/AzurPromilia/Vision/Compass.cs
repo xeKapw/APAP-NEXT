@@ -7,67 +7,119 @@ internal static class Compass
 {
     // Pixel centres, relative to the integer centre of the 184 px reference crop.
     internal const double OffsetX = .47, OffsetY = -.41;
+    internal const double HeadingThreshold = .56;
     private const int Radius = 11;
     private const int Side = 2 * Radius + 1;
-    private static readonly float[][] Directions = Enumerable.Range(0, 120).Select(i => Weights(i * 3)).ToArray();
+    private static readonly float[][] Directions = Enumerable.Range(0, 120).Select(i => Weights(i * 3, true)).ToArray();
+    private static readonly float[][] MapDirections = Enumerable.Range(0, 120).Select(i => Weights(i * 3, false)).ToArray();
     private static readonly (double X, double Y)[] Rays = Enumerable.Range(0, 360)
         .Select(i => (Math.Sin(i * Math.PI / 180), -Math.Cos(i * Math.PI / 180))).ToArray();
 
     // Pointed end, central cut-out and surrounding space distinguish the player from gold map icons.
-    private static float[] Weights(int angle)
+    private static float[] Weights(int angle, bool mini)
     {
         double s = Math.Sin(angle * Math.PI / 180), c = Math.Cos(angle * Math.PI / 180);
+        // The HUD tail notch is only a few pixels wide. Integrate its coverage once,
+        // so a single pixel cannot switch the tip to a rear corner on rotation.
+        int samples = mini ? 4 : 1;
+        double cx = mini ? OffsetX : .35, cy = mini ? OffsetY : -.2;
+        double taper = mini ? .44 : .375, width = mini ? 3.9 : 3.5;
+        double edge = mini ? 4.5 : 4.3, tail = mini ? -5.8 : -5.4;
         int body = 0, notch = 0, space = 0;
         var weights = new float[Side * Side];
+        var holes = new float[Side * Side];
+        var outside = new float[Side * Side];
         for (int j = -Radius, n = 0; j <= Radius; j++)
         for (int i = -Radius; i <= Radius; i++, n++)
+        for (int v = 0; v < samples; v++)
+        for (int u = 0; u < samples; u++)
         {
-            double x = i - .35, y = j + .2;
+            double x = i - cx + (u + .5) / samples - .5;
+            double y = j - cy + (v + .5) / samples - .5;
             double along = x * s - y * c, across = Math.Abs(x * c + y * s);
             if (along is >= -4.7 and < -1.7 && across + Math.Abs(along + 4.7) * .55 < 2)
             {
-                weights[n] = -1; notch++;
+                holes[n]++; notch++;
             }
-            else if (along is >= -4.25 and <= 8 && across < 3.5 - along * .375)
+            else if (along is >= -4.25 and <= 8 && across < width - along * taper)
             {
-                weights[n] = 1; body++;
+                weights[n]++; body++;
             }
-            else if ((across > 4.3 - along * .375 || along is < -5.4 or > 9) && x * x + y * y < 92)
+            else if ((across > edge - along * taper || along < tail || along > 9) && x * x + y * y < 92)
             {
-                weights[n] = -2; space++;
+                outside[n]++; space++;
             }
         }
         for (int i = 0; i < weights.Length; i++)
-            weights[i] = weights[i] switch { 1 => 1f / body, -1 => -.37f / notch, -2 => -.5f / space, _ => 0 };
+            weights[i] = weights[i] / body - (mini ? .10f : .37f) * holes[i] / notch - .5f * outside[i] / space;
         return weights;
     }
 
-    public static (double Angle, double Score) Arrow(Frame frame, double x, double y, double scale)
+    // As in Camera, map reference pixel centres to the scaled crop, including the half-pixel.
+    // The reference offset is already in Directions, so do not add it a second time here.
+    private static double Scaled(double pixel, double scale) => (pixel + .5) * scale - .5;
+
+    private static float Gold(byte[] image, int k)
+    {
+        int b = image[k], g = image[k + 1], r = image[k + 2];
+        return Math.Clamp((r - 212f) / 29, 0, 1) * Math.Clamp((g - 136f) / 35, 0, 1)
+            * Math.Clamp((r - b - 22f) / 51, 0, 1);
+    }
+
+    public static (double Angle, double Score) Arrow(Frame frame, double x, double y, double scale) =>
+        Match(frame, x, y, scale, Directions, scale != 1);
+
+    public static double MapArrowScore(Frame frame, double x, double y, double scale) =>
+        Match(frame, x, y, scale, MapDirections, false).Score;
+
+    private static (double Angle, double Score) Match(Frame frame, double x, double y, double scale,
+                                                      float[][] directions, bool interpolate)
     {
         Span<float> gold = stackalloc float[Side * Side];
         byte[] image = frame.Pixels;
         for (int j = -Radius, n = 0; j <= Radius; j++)
         for (int i = -Radius; i <= Radius; i++, n++)
         {
-            int u = Math.Clamp((int)Math.Round(x + i * scale), 0, frame.Width - 1);
-            int v = Math.Clamp((int)Math.Round(y + j * scale), 0, frame.Height - 1);
-            int k = v * frame.Stride + 4 * u;
-            int b = image[k], g = image[k + 1], r = image[k + 2];
-            gold[n] = Math.Clamp((r - 212f) / 29, 0, 1) * Math.Clamp((g - 136f) / 35, 0, 1)
-                * Math.Clamp((r - b - 22f) / 51, 0, 1);
+            if (!interpolate)
+            {
+                int u = Math.Clamp((int)Math.Round(x + i * scale), 0, frame.Width - 1);
+                int v = Math.Clamp((int)Math.Round(y + j * scale), 0, frame.Height - 1);
+                gold[n] = Gold(image, v * frame.Stride + 4 * u);
+                continue;
+            }
+            double px = Math.Clamp(x + Scaled(i, scale), 0, frame.Width - 1);
+            double py = Math.Clamp(y + Scaled(j, scale), 0, frame.Height - 1);
+            int col = Math.Min((int)px, frame.Width - 2), row = Math.Min((int)py, frame.Height - 2);
+            float fx = (float)(px - col), fy = (float)(py - row);
+            int k = row * frame.Stride + 4 * col;
+            float top = float.Lerp(Gold(image, k), Gold(image, k + 4), fx);
+            k += frame.Stride;
+            gold[n] = float.Lerp(top, float.Lerp(Gold(image, k), Gold(image, k + 4), fx), fy);
         }
         Span<float> scores = stackalloc float[120];
         float best = 0;
         int index = 0;
-        for (int k = 0; k < Directions.Length; k++)
+        for (int k = 0; k < directions.Length; k++)
         {
-            var w = Directions[k];
+            var w = directions[k];
             float score = 0;
             for (int i = 0; i < w.Length; i++) score += w[i] * gold[i];
             scores[k] = score;
             if (score > best) (best, index) = (score, k);
         }
-        if (best <= .56) return (index * 3, best);
+        if (best <= HeadingThreshold) return (index * 3, best);
+        // A large gold icon can cover the notch and favour a rear corner. Only
+        // suppress a competing direction when gold fills much more than the
+        // arrow itself. A close runner-up alone is common on a scaled HUD.
+        if (directions == Directions)
+        {
+            float coverage = 0;
+            foreach (float pixel in gold) coverage += pixel;
+            if (coverage > gold.Length * .375f)
+                for (int j = 20; j <= scores.Length - 20; j++)
+                    if (scores[(index + j) % scores.Length] >= best * .92f)
+                        return (index * 3, HeadingThreshold); // retain rim evidence only
+        }
         // Average the local lobe across north without letting an unrelated second peak pull it.
         double moment = 0, mass = 0;
         for (int j = -5; j <= 5; j++)
@@ -83,8 +135,8 @@ internal static class Compass
     public static double? Camera(Frame frame, PixelRect mini, HudProfile profile)
     {
         double scale = mini.Width / (2 * profile.Radius);
-        double x = mini.Center.X + (OffsetX + .5) * scale - .5;
-        double y = mini.Center.Y + (OffsetY + .5) * scale - .5;
+        double x = mini.Center.X + Scaled(OffsetX, scale);
+        double y = mini.Center.Y + Scaled(OffsetY, scale);
         Span<double> edges = stackalloc double[360], scores = stackalloc double[360];
         for (int i = 0; i < 360; i++)
         {

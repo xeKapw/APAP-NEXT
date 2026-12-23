@@ -2,6 +2,30 @@ namespace Apap.Games.AzurPromilia.Vision;
 
 internal static class OverlayRegion
 {
+    // Called only while a teleport is outstanding. Loading artwork can also
+    // trigger the generic panel shape test. Named overlays retain their owners.
+    internal static bool LoadingView(string page, string? overlay, bool minimap, bool danger) =>
+        !danger && !minimap && (overlay == null && page is "ap.unknown" or "ap.loading" or "ap.world" ||
+            page == "ap.unknown" && overlay == "ap.unknown");
+
+    internal static bool Overview(IEnumerable<string> hits) =>
+        hits.Contains("worldTitle") && !hits.Contains("mapSwitch") && !hits.Contains("adventureMap") &&
+        !hits.Contains("teleport") && !hits.Contains("danger");
+
+    internal static string? Card(IEnumerable<string> hits, string target)
+    {
+        if (!Overview(hits)) return null;
+        string? card = target switch { "felis" => "felisCard", "sprout-valley" => "sproutCard", _ => null };
+        if (card != null && hits.Contains(card)) return card;
+        // Older OCR profiles expose both labels without separate card keys.
+        return card != null && hits.Contains("mapName.felis") && hits.Contains("mapName.sprout-valley")
+            ? "mapName." + target : null;
+    }
+
+    internal static bool WrongRegion(IEnumerable<string> hits, string target) =>
+        hits.Contains("mapSwitch") && !hits.Contains("danger") && Read(hits, false) is { Length: > 0 } current &&
+        target is "felis" or "sprout-valley" && current != target;
+
     // The world overview also reports mapName.* for its clickable cards, not the current region.
     // Null means no regional layer. Empty means the terrain must identify the region.
     internal static string? Read(IEnumerable<string> hits, bool teleport)

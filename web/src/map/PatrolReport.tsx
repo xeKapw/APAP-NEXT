@@ -24,9 +24,10 @@ export function RemainingPatrol({ data }: { data: Snapshot }) {
 export function PatrolReport() {
   const active = useActive()
   const runId = useRunId()
-  const { setHistory, page } = useWorkspace()
+  const { setHistory, page, japanese } = useWorkspace()
   const [last, setLast] = useState<HistoryRow | null>(null)
   useEffect(() => {
+    setLast(null)
     if (!desktop || active || page !== 'map') return
     let live = true
     const read = () => request('lastPatrol').then(row => {
@@ -36,7 +37,7 @@ export function PatrolReport() {
     // The decision loop may have just finished while its final journal write is pending.
     const timer = runId ? setTimeout(read, 900) : undefined
     return () => { live = false; clearTimeout(timer) }
-  }, [active, runId, page])
+  }, [active, runId, page, japanese])
   if (!last || active) return null
   const done = last.status === 'task.done'
   const title = (last.mapId ? mapName(last.mapId) + ' · ' : '') + last.routeName

@@ -7,6 +7,8 @@ internal static partial class Program
 {
     private static void TerrainChecks()
     {
+        Check(LayerGrid.Surface([new(1389, 3, 0), new(1051, 4, 0), new(1800, 1, 0)]) == 1389 &&
+            LayerGrid.Surface([]) == short.MinValue, "local upper walkable surface and missing cell");
         var atlas = new AtlasInfo(Width: 100, Height: 50, MetersPerPixel: .5);
         var grid = TerrainGrid.Create(atlas, 2, 2, [246, 255, 10, 0, 30, 0, 50, 0])!;
         Check(grid.Elevation(new(0, 0)) == -1 && grid.Elevation(new(50, 25)) == 5, "signed terrain and extent");
@@ -24,6 +26,24 @@ internal static partial class Program
         Check(sample.HeightAboveGround == null && (sample with { Z = 2 }).HeightAboveGround == 3 &&
             (sample with { Z = 2, GroundZ = null }).HeightAboveGround == null, "unknown is not ground level");
 
+        var felis = new AtlasInfo("felis");
+        Check(Math.Abs(felis.DistanceMeters(new(0, 0), new(84, 0)) - 100) < .001 &&
+            new AtlasInfo().UnitsPerMeter == 1 && atlas.UnitsPerMeter == 1, "legacy XY to scene metres");
+        var felisMotion = new MotionTrack(felis.UnitsPerMeter);
+        var preview = new Route("line", "line", "felis", "1", 1,
+            [new(10, 10, Kind: WaypointKind.Takeoff), new(94, 10, Travel: Travel.Air)], Flight: true);
+        var planned = new GroundPlanner(felis, preview).Plan(preview);
+        Check(Math.Abs(planned.Distance / felis.UnitsPerMeter - 100) < .001 && planned.Legs[0].Path[^1].X == 94,
+            "Felis preview length uses the same map units as the authored path");
+        felisMotion.Observe(new(0, 0), 0);
+        Check(Math.Abs(felisMotion.Observe(new(3.36, 0), 500).HorizontalSpeed!.Value - 8) < .001, "Felis motion in m/s");
+        Check(SpatialTrack.ResolveFloor([105.4, 138.9], null, 135.7) == null &&
+            SpatialTrack.ResolveFloor([235.3, 277.7], 235.132, 277) == 235.3 &&
+            SpatialTrack.ResolveFloor([105.1], null, 136.1) == 105.1 &&
+            SpatialTrack.ResolveFloor([], null, 136.1) == 136.1, "walkable floor selection");
+        Check(FlightHeight.DepartureGoal(278.2, 295.5, 0, 289.8) == 295.5 &&
+            FlightHeight.DepartureGoal(278.2, 289.5, 6, 289.8) == 295.5 &&
+            FlightHeight.DepartureGoal(310, 295.5, 0, 289.8) == 310, "departure below ground");
         var terrain = new Lazy<TerrainGrid?>(() => grid);
         var track = new SpatialTrack(terrain) { Requested = SpatialFields.Motion };
         var origin = sample with { GroundZ = null, Flying = true };

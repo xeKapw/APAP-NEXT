@@ -5,6 +5,8 @@ namespace Apap.Games.AzurPromilia;
 /// <summary>Metres east and south from the top left of the atlas. Bearings clockwise from north.</summary>
 public static class Geometry
 {
+    public static int BrakeTapMs(bool flying, bool mounted) => flying ? 120 : mounted ? 55 : 0;
+
     public static WorldPoint Lerp(WorldPoint a, WorldPoint b, double t) =>
         new(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t);
 
@@ -13,8 +15,9 @@ public static class Geometry
 
     public static double Turn(double from, double to) => Math.IEEERemainder(to - from, 360);
 
+    internal const int MaxTurnPixels = 460;
     public static int TurnPixels(double yaw, double pixelsPerDegree) =>
-        (int)Math.CopySign(Math.Clamp(Math.Abs(yaw * pixelsPerDegree), 1, 460), yaw);
+        (int)Math.CopySign(Math.Clamp(Math.Abs(yaw * pixelsPerDegree), 1, MaxTurnPixels), yaw);
 
     // Half of the arrival radius is reserved for position quantization and motion after key-up.
     public static bool InCorridor(double distance, double yawDeg, double radius) =>
@@ -29,6 +32,16 @@ public static class Geometry
     // An opening map or a pan can temporarily leave no usable registration for the pin.
     public static bool RetryRegistration(bool hasPin, int misses, long elapsedMs) =>
         misses < 2 || hasPin && elapsedMs < 1500;
+
+    // A delayed OCR result must not turn a pre-loading frame into a fresh retry.
+    internal static bool AwaitTeleport(long clicked, long captured) => captured - clicked < 3000;
+
+    internal static double PulseSeconds(bool walking, double distance, double toAim, bool final, double radius, double speed)
+    {
+        // The destination tolerance does not apply to an intermediate bend.
+        double advance = walking ? toAim - (final ? radius * .4 : 0) : Math.Min(distance, toAim) - radius * .4;
+        return Math.Clamp(advance / Math.Max(.5, speed), walking ? .10 : .5, 1.5);
+    }
 
     public static bool Settled(Pixel before, Pixel current, int height)
     {
@@ -130,7 +143,8 @@ public sealed class PathCursor(WorldPoint[] path)
     internal double Remaining(WorldPoint p) =>
         p.DistanceTo(Path[Segment + 1]) + Geometry.Length(Path.AsSpan(Segment + 1));
 
-    public WorldPoint Aim(WorldPoint p, double lookAhead, double forwardReach)
+    public WorldPoint Aim(WorldPoint p, double lookAhead, double forwardReach,
+        Func<WorldPoint, WorldPoint, bool>? canAdvance = null)
     {
         if (Path.Length < 2) return Path.Length == 0 ? p : Path[0];
         double reach = Math.Max(0, forwardReach);
@@ -138,6 +152,19 @@ public sealed class PathCursor(WorldPoint[] path)
         {
             var end = Path[Segment + 1];
             double remaining = end.DistanceTo(p);
+            // A delayed position sample can already be on the outgoing leg. Only
+            // follow that adjacent leg if its endpoint is reachable on the same layer.
+            if (canAdvance != null && remaining > 1.2 && remaining <= Math.Max(4, reach + 1.2))
+            {
+                var outgoing = Path[Segment + 2];
+                double offset = Geometry.Distance(p, end, outgoing);
+                if (offset <= 1.2 && offset + .5 < Geometry.Distance(p, Path[Segment], end) &&
+                    canAdvance(p, outgoing))
+                {
+                    Segment++;
+                    break;
+                }
+            }
             if (remaining > reach + 1.2) break;
             double t = Geometry.Project(p, Path[Segment], end);
             double next = Geometry.Distance(p, end, Path[Segment + 2]);

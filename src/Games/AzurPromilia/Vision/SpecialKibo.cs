@@ -9,6 +9,8 @@ namespace Apap.Games.AzurPromilia.Vision;
 public sealed record SpecialHit(bool Detected, string Channel, double Confidence, double OffsetX = 0, double OffsetY = 0)
 {
     public static readonly SpecialHit Miss = new(false, "", 0);
+    internal Rect? Bounds1080 { get; init; }
+    internal string Evidence { get; init; } = "";
 }
 
 /// <summary>The special kibo icon at one scale, with the alpha mask used when matching it.</summary>
@@ -128,6 +130,7 @@ internal sealed class SpecialKibo(SpecialIcon icon)
         Cv2.InRange(hsv, new Scalar(102, 55, 110), new Scalar(172, 255, 255), cool);
         Cv2.InRange(hsv, new Scalar(12, 85, 145), new Scalar(36, 255, 255), gold);
         double best = 0, bestX = 0, bestY = 0;
+        Rect? bounds = null;
         bool detected = false;
         foreach (var pattern in icon.Minimap)
         {
@@ -144,15 +147,20 @@ internal sealed class SpecialKibo(SpecialIcon icon)
                 if (peak < TemplateThreshold) break;
                 double offsetX = at.X + patternWidth / 2.0 - roiWidth / 2.0;
                 double offsetY = at.Y + patternHeight / 2.0 - roiHeight / 2.0;
-                if (offsetX * offsetX + offsetY * offsetY <= 8100 && peak > best &&
+                if (double.IsFinite(peak) && offsetX * offsetX + offsetY * offsetY <= 8100 && peak > best &&
                     Chroma(cool, gold, at.X, at.Y, patternWidth, patternHeight))
                 {
-                    (best, bestX, bestY, detected) = (peak, offsetX, offsetY, true);
+                    using var tile = new Mat(roi, new Rect(at.X, at.Y, patternWidth, patternHeight));
+                    if (DiscoveryVision.SpecialColours(tile))
+                    {
+                        (best, bestX, bestY, detected) = (peak, offsetX, offsetY, true);
+                        bounds = new(50 + at.X, 29 + at.Y, patternWidth, patternHeight);
+                    }
                 }
                 Cv2.Circle(work, at, Math.Max(patternWidth, patternHeight) / 2, Scalar.All(-1.0), -1);
             }
         }
-        return detected ? new(true, "farmShiny.hit.minimap", best, bestX, bestY) : miss;
+        return detected ? new(true, "farmShiny.hit.minimap", best, bestX, bestY) { Bounds1080 = bounds } : miss;
     }
 
     /// <summary>
@@ -200,6 +208,7 @@ internal sealed class SpecialKibo(SpecialIcon icon)
 
         int xLow = 210, xHigh = Math.Min(width, 1640), yLow = 105, yHigh = Math.Min(height, 920);
         double best = 0;
+        Rect? bounds = null;
         bool detected = false;
         for (int i = 0; i < blobs.GetLength(0); i++)
         {
@@ -242,9 +251,10 @@ internal sealed class SpecialKibo(SpecialIcon icon)
                 if (frameX < 264 && frameY < 264) continue;
                 if (!HasDistanceLabelBelow(frame, frameX, frameY, patternWidth, patternHeight)) continue;
                 (best, detected) = (peak, true);
+                bounds = new(frameX, frameY, patternWidth, patternHeight);
             }
         }
-        return detected ? new(true, "farmShiny.hit.screen", best) : miss;
+        return detected ? new(true, "farmShiny.hit.screen", best) { Bounds1080 = bounds } : miss;
     }
 
     private static int Round(double value) => (int)Math.Round(value, MidpointRounding.ToEven);

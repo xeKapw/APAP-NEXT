@@ -19,10 +19,8 @@
       },
       "bossName": "铁鬃霸主",
       "bossLocale": "zh-CN",
-      "vertical": {
-        "z": 148.09,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 4.333,
+      "altitudeMode": "stop"
     },
     {
       "x": 880.41696616,
@@ -31,10 +29,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 148.09,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 855.51338126,
@@ -43,10 +39,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 148.09,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 831.60355093,
@@ -55,10 +49,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 148.09,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 819.4848698,
@@ -67,10 +59,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 148.09,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 814.24435904,
@@ -79,10 +69,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 148.09,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 2.2,
+      "altitudeMode": "smooth"
     },
     {
       "x": 812.93423135,
@@ -92,10 +80,8 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 1",
-      "vertical": {
-        "z": 160.01,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 772.80177617,
@@ -104,10 +90,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 160.01,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 723.3838794,
@@ -117,10 +101,8 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 2",
-      "vertical": {
-        "z": 160.01,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 1.6,
+      "altitudeMode": "smooth"
     },
     {
       "x": 718.2067664,
@@ -129,10 +111,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 168.21,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 4.3,
+      "altitudeMode": "smooth"
     },
     {
       "x": 732.7451232,
@@ -142,10 +122,8 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 3",
-      "vertical": {
-        "z": 193.17,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 780.80276898,
@@ -154,10 +132,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 193.17,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 811.86544695,
@@ -167,10 +143,8 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 4",
-      "vertical": {
-        "z": 193.17,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 842.45747828,
@@ -180,10 +154,8 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 5",
-      "vertical": {
-        "z": 193.17,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 2.5,
+      "altitudeMode": "smooth"
     },
     {
       "x": 902.22960104,
@@ -192,10 +164,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 206.96,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 1.1,
+      "altitudeMode": "smooth"
     },
     {
       "x": 892.8344492,
@@ -205,10 +175,8 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 6",
-      "vertical": {
-        "z": 212.05,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 4.5,
+      "altitudeMode": "smooth"
     },
     {
       "x": 902.70024768,
@@ -217,10 +185,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 238.26,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 5.6,
+      "altitudeMode": "smooth"
     },
     {
       "x": 936.58680547,
@@ -230,10 +196,8 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 7",
-      "vertical": {
-        "z": 271.29,
-        "tolerance": 1
-      }
+      "altitudeSeconds": -3.7,
+      "altitudeMode": "smooth"
     },
     {
       "x": 951.64749781,
@@ -242,10 +206,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 250.02,
-        "tolerance": 1
-      }
+      "altitudeSeconds": -4.1,
+      "altitudeMode": "smooth"
     },
     {
       "x": 964.82560362,
@@ -254,10 +216,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 226.33,
-        "tolerance": 1
-      }
+      "altitudeSeconds": -5.3,
+      "altitudeMode": "smooth"
     },
     {
       "x": 982.23952915,
@@ -267,10 +227,8 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 9",
-      "vertical": {
-        "z": 195.36,
-        "tolerance": 1
-      }
+      "altitudeSeconds": -5,
+      "altitudeMode": "smooth"
     },
     {
       "x": 1028.73982788,
@@ -279,10 +237,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 166.21,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 1107.90218094,
@@ -292,10 +248,8 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 10",
-      "vertical": {
-        "z": 166.21,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 1097.84895887,
@@ -304,10 +258,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 166.21,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 1074.01562315,
@@ -317,10 +269,8 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 11",
-      "vertical": {
-        "z": 166.21,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 1009.0663874,
@@ -329,10 +279,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 166.21,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 966.23754353,
@@ -341,10 +289,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 166.21,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 960.5897839,
@@ -354,10 +300,8 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 12",
-      "vertical": {
-        "z": 166.21,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 4.2,
+      "altitudeMode": "smooth"
     },
     {
       "x": 907.87736068,
@@ -366,10 +310,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 190.56,
-        "tolerance": 1
-      }
+      "altitudeSeconds": -2.5,
+      "altitudeMode": "smooth"
     },
     {
       "x": 858.93011054,
@@ -378,10 +320,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 176.56,
-        "tolerance": 1
-      }
+      "altitudeSeconds": -2.4,
+      "altitudeMode": "smooth"
     },
     {
       "x": 893.35454765,
@@ -390,10 +330,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 163.17,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 910.23059385,
@@ -402,10 +340,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 163.17,
-        "tolerance": 1
-      }
+      "altitudeSeconds": -3,
+      "altitudeMode": "smooth"
     },
     {
       "x": 945.52909155,
@@ -415,10 +351,8 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 13",
-      "vertical": {
-        "z": 146.14,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 933.76292565,
@@ -427,10 +361,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 146.14,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 931.88033911,
@@ -439,10 +371,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 146.14,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 906.9360674,
@@ -452,10 +382,8 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 14",
-      "vertical": {
-        "z": 146.14,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 827.86743257,
@@ -465,10 +393,8 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 15",
-      "vertical": {
-        "z": 146.14,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 817.98385322,
@@ -477,18 +403,16 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 146.14,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     }
   ],
   "fences": [],
   "roads": [],
   "loop": false,
   "flight": true,
-  "previewOnly": true,
   "sourceId": "sprout-valley-007",
   "spatialVersion": 1,
-  "purpose": "patrol"
+  "purpose": "patrol",
+  "flightReference": 900
 }

@@ -61,6 +61,11 @@
       "exclude": ["minimap","danger","disconnected","teleport","transportCost"]
     },
     {
+      "id": "ap.monthlyReceipt",
+      "all": ["monthlyReward"],
+      "exclude": ["minimap","combat","danger","purchaseOffer","disconnected","teleport","transportCost"]
+    },
+    {
       "id": "ap.receipt",
       "all": ["receiptTitle","receiptBlank"],
       "exclude": ["minimap","danger","disconnected","teleport","transportCost"]
@@ -94,6 +99,9 @@
     }
   ],
   "areas": {
+    "monthLeft":{"anchor":"center","x":726,"y":467,"w":128,"h":128},
+    "monthMiddle":{"anchor":"center","x":896,"y":467,"w":128,"h":128},
+    "monthRight":{"anchor":"center","x":1066,"y":467,"w":128,"h":128},
     "lockField": {"anchor":"stretch","x":0,"y":0,"w":1920,"h":950.4},
     "changeWorld": {"anchor":"right","x":1650,"y":915,"w":254,"h":160},
     "all": {"anchor":"stretch","x":0,"y":0,"w":1920,"h":1080},
@@ -109,6 +117,9 @@
     "centerPanel": {"anchor":"center","x":611,"y":265,"w":698,"h":537}
   },
   "shapes": {
+    "monthGem":{"area":"monthLeft","minScore":0.78,"file":"month-gem.png"},
+    "monthDrop":{"area":"monthMiddle","minScore":0.78,"file":"month-drop.png"},
+    "monthCoins":{"area":"monthRight","minScore":0.78,"file":"month-coins.png"},
     "lockStar":{"area":"lockField","minScore":0.62,"file":"lockon_star_tpl.png","alpha":true},
     "envelope": {
       "area": "mailShape",

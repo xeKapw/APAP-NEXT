@@ -17,6 +17,76 @@ internal sealed partial class Workbench
     private volatile AtlasProgress? _mapProgress;
     private readonly AppUpdate _update;
     private bool _updating;
+    private volatile bool _installingOcr;
+
+    private readonly HashSet<string> _ocrRestart = [];
+
+    private bool OcrRestartPending(string locale, bool available, bool requested = false)
+    {
+        if (locale is not ("zh-CN" or "zh-TW")) return false;
+        string marker = Path.Combine(_root, $"ocr-restart-{locale}.flag");
+        lock (_ocrRestart)
+        {
+            if (available) _ocrRestart.Remove(locale);
+            else if (requested) _ocrRestart.Add(locale);
+            try
+            {
+                if (requested && !available) File.WriteAllText(marker, "");
+                else if (File.Exists(marker))
+                {
+                    // DISM 3010 requires a Windows reboot, not an application restart.
+                    var age = DateTime.UtcNow - File.GetLastWriteTimeUtc(marker);
+                    if (!available && age.TotalMilliseconds < Environment.TickCount64) return true;
+                    File.Delete(marker);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _log.Add("ocr.installFailed", ex.GetType().Name);
+            }
+            return _ocrRestart.Contains(locale);
+        }
+    }
+
+    private OcrReadiness CheckOcr(Settings settings)
+    {
+        string locale = settings.GameLocale;
+        if (locale == "ja-JP") return new(locale, settings.OcrEngine, false, _library.OcrModelAvailable(), false);
+        bool windows = OcrResources.Available(locale);
+        bool restart = OcrRestartPending(locale, windows);
+        return new(locale, settings.OcrEngine, windows,
+            settings.OcrEngine != "windows" && _library.OcrModelAvailable(), _installingOcr, restart);
+    }
+
+    private void RequireOcr(Settings settings)
+    {
+        if (_installingOcr) throw new DataError("ocr.busy");
+        if (CheckOcr(settings).Blocked) throw new DataError(settings.GameLocale == "ja-JP" ? "jp.resources" : "ocr.required");
+    }
+
+    private async Task<object> InstallOcr(string locale, CancellationToken cancel)
+    {
+        // Serialize admission with start/settings, but never hold the workspace lock across UAC or downloads.
+        await _changes.WaitAsync(cancel).ConfigureAwait(false);
+        try
+        {
+            if (_updating) throw new DataError("update.busy");
+            if (_engine.Active) throw new DataError("settings.running");
+            if (_installingOcr) throw new DataError("ocr.busy");
+            if (locale != _settings.GameLocale) throw new DataError("error.cancelled");
+            if (OcrRestartPending(locale, OcrResources.Available(locale)))
+                return new { Restart = true, Available = false };
+            _installingOcr = true;
+        }
+        finally { _changes.Release(); }
+        try
+        {
+            bool restart = await OcrResources.InstallAsync(locale).ConfigureAwait(false);
+            bool available = OcrResources.Available(locale);
+            return new { Restart = OcrRestartPending(locale, available, restart), Available = available };
+        }
+        finally { _installingOcr = false; }
+    }
 
     private async Task<bool> DownloadMap(string id, string source, CancellationToken cancel)
     {
@@ -57,6 +127,12 @@ internal sealed partial class Workbench
 
     private async Task<RoutePlan> PlanPreviewAsync(Route input, CancellationToken cancel)
     {
+        var (route, planner) = await PlannerAsync(input, cancel).ConfigureAwait(false);
+        return planner.Plan(route, cancel);
+    }
+
+    private async Task<(Route, GroundPlanner)> PlannerAsync(Route input, CancellationToken cancel)
+    {
         // Capture a consistent atlas and navigation mesh, then let edits proceed during planning.
         GameAssets assets;
         await _changes.WaitAsync(cancel).ConfigureAwait(false);
@@ -64,14 +140,33 @@ internal sealed partial class Workbench
         finally { _changes.Release(); }
         cancel.ThrowIfCancellationRequested();
         var route = input.Checked(assets.Atlas, editing: true);
-        return new GroundPlanner(assets.Atlas, route, assets.NavMesh).Plan(route, cancel);
+        return (route, new GroundPlanner(assets.Atlas, route, assets.NavMesh));
     }
+
+    private int _commands;
 
     public async Task<object?> InvokeAsync(string command, JsonElement body, string? file, int intent, CancellationToken cancel)
     {
+        // Downloads, update checks and queued edits can outlive the _changes critical section.
+        lock (_control)
+        {
+            if (_closed) throw new DataError("error.cancelled");
+            _commands++;
+        }
+        try { return await ExecuteAsync(command, body, file, intent, cancel).ConfigureAwait(false); }
+        finally { lock (_control) _commands--; }
+    }
+
+    private async Task<object?> ExecuteAsync(string command, JsonElement body, string? file, int intent, CancellationToken cancel)
+    {
+        if (_child && command is "setAutoCheck" or "setPreviewUpdates" or "downloadUpdate"
+            or "testUpdateSource" or "cancelUpdate" or "applyUpdate" or "openReleases" or "installOcr" or "downloadRuntime")
+            throw new DataError("session.guard.install");
         switch (command)
         {
-            case "confirmUpdate": UpdateInstaller.ConfirmStartup(); return true;
+            case "confirmUpdate":
+                if (!_child) UpdateInstaller.ConfirmStartup();
+                return !_child;
             case "setAutoCheck":
                 _update.SetAutoCheck(body.GetProperty("enabled").GetBoolean());
                 return _update.Status();
@@ -80,6 +175,7 @@ internal sealed partial class Workbench
                 return _update.Status();
             case "checkUpdate":
                 bool startup = body.TryGetProperty("startup", out var automatic) && automatic.GetBoolean();
+                if (_child) return startup ? _update.Status() : throw new DataError("session.guard.install");
                 try { await _update.CheckAsync(Build, cancel, startup); }
                 catch (DataError ex) when (startup) { _log.Add(ex.Key, ex.InnerException?.GetType().Name ?? ""); }
                 return _update.Status();
@@ -111,8 +207,10 @@ internal sealed partial class Workbench
                 {
                     Runtime = RuntimeFiles.All(name => File.Exists(Path.Combine(AppContext.BaseDirectory, name)) ||
                         File.Exists(Path.Combine(Environment.SystemDirectory, name))),
-                    Display = OverlayWindow.MeetsDisplayRequirement(_settings.Device, _device.Status.WindowId)
+                    Display = OverlayWindow.MeetsDisplayRequirement(_settings.Device, _device.Status.WindowId),
+                    Ocr = CheckOcr(_settings)
                 };
+            case "installOcr": return await InstallOcr(ReadString(body, "locale"), cancel);
             case "downloadRuntime":
                 using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
                     "https://aka.ms/vs/17/release/vc_redist.x64.exe") { UseShellExecute = true })) return true;
@@ -156,13 +254,38 @@ internal sealed partial class Workbench
                     ? _journal.OtherHistory(page, size, Patrol.Spec.Id, Apap.Plugins.Farm.Farm.Spec.Id)
                     : _journal.History(page, size, plugin);
             }
+            case "walkHeights":
+            {
+                string mapId = ReadString(body, "mapId");
+                if (!GameLibrary.Supported(mapId)) return Array.Empty<double>();
+                GameAssets assets;
+                await _changes.WaitAsync(cancel).ConfigureAwait(false);
+                try { assets = _library.AssetsFor(mapId); }
+                finally { _changes.Release(); }
+                return assets.NavMesh?.WalkHeights(assets.Atlas,
+                    new(body.GetProperty("x").GetDouble(), body.GetProperty("y").GetDouble())) ?? [];
+            }
             case "relief":
             {
                 string mapId = ReadString(body, "mapId");
                 if (!GameLibrary.Supported(mapId)) return null;
                 string filePath = Path.Combine(BundledGameContent, "kibo", "v1", $"relief-{mapId}.json");
                 if (!File.Exists(filePath)) return null;
-                return JsonFile.Read<Dictionary<string, JsonElement>>(filePath);
+                var data = JsonFile.Read<Dictionary<string, JsonElement>>(filePath);
+                GameAssets assets;
+                await _changes.WaitAsync(cancel).ConfigureAwait(false);
+                try { assets = _library.AssetsFor(mapId); }
+                finally { _changes.Release(); }
+                if (assets.NavMesh is { } mesh)
+                {
+                    try
+                    {
+                        var surface = await Task.Run(() => mesh.LocalSurface(assets.Atlas, cancel), cancel).ConfigureAwait(false);
+                        if (surface != null) data["surface"] = JsonSerializer.SerializeToElement(surface);
+                    }
+                    catch (Exception ex) when (ex is IOException or InvalidDataException) { /* Optional local grid. */ }
+                }
+                return data;
             }
             case "kiboCatalog": return KiboCatalog(ReadString(body, "mapId"));
             case "cursorCatalog":
@@ -174,6 +297,29 @@ internal sealed partial class Workbench
                 return _journal.Track(body.GetProperty("id").GetInt64(),
                     body.TryGetProperty("before", out var before) ? before.GetInt64() : null,
                     body.TryGetProperty("through", out var through) ? through.GetInt64() : null);
+            case "flightLayers":
+            case "planFlight":
+            {
+                var draft = Body<Route>(body.GetProperty("route"));
+                GameAssets assets;
+                await _changes.WaitAsync(cancel).ConfigureAwait(false);
+                try { assets = _library.AssetsFor(draft.MapId); }
+                finally { _changes.Release(); }
+                if (command == "flightLayers")
+                    return await Task.Run(() => FlightPlanner.Profile(draft, assets, cancel), cancel).ConfigureAwait(false);
+                var clearance = body.GetProperty("clearance").GetDouble();
+                var preserve = body.GetProperty("preserve").GetBoolean();
+                bool flyOver = body.TryGetProperty("flyOver", out var upper) && upper.GetBoolean();
+                return await Task.Run(() => FlightPlanner.Generate(draft, assets, clearance, preserve, cancel, flyOver),
+                    cancel).ConfigureAwait(false);
+            }
+            case "suggestCircuit":
+            {
+                var (route, planner) = await PlannerAsync(Body<Route>(body.GetProperty("route")), cancel).ConfigureAwait(false);
+                int index = body.GetProperty("index").GetInt32();
+                if ((uint)index >= (uint)route.Points.Length) throw new DataError("route.pointCount");
+                return planner.SuggestCircuit(route.Points[index], cancel);
+            }
             case "preview":
                 // Saved routes share the planner, but only successive draft edits supersede each other.
                 var input = Body<Route>(body.GetProperty("route"));
@@ -214,6 +360,7 @@ internal sealed partial class Workbench
             double Scale() => body.GetProperty("metersPerPixel").GetDouble();
             var workshop = _library.Workshop;
             if (_updating) throw new DataError("update.busy");
+            if (_installingOcr && command is "settings" or "applyUpdate") throw new DataError("ocr.busy");
             if (_engine.Active && command is "chooseMap" or "selectMap" or "calibrate" or "install" or "activate" or "rollback"
                 or "unsubscribe" or "importPack" or "settings" or "resetTurn") throw new DataError("settings.running");
 
@@ -224,13 +371,21 @@ internal sealed partial class Workbench
                     _update.Install((zip, release) => UpdateInstaller.Launch(zip, release, _root, Program.Text("update.failed"), cancel));
                     _updating = true;
                     return true;
+                case "japaneseClient":
+                    if (_installingOcr) throw new DataError("ocr.busy");
+                    if (_engine.Active) throw new DataError("settings.running");
+                    await _engine.WhenStopped().WaitAsync(cancel).ConfigureAwait(false);
+                    cancel.ThrowIfCancellationRequested();
+                    SwitchJapanese(body.GetProperty("enabled").GetBoolean());
+                    goto case "init";
                 case "init":
                     return new
                     {
                         Settings = _settings, _library.Atlas, Atlases = _library.Atlases(), _library.PreferredRoute, Routes = _library.Routes(),
                         Plugins, Snapshot = Snapshot(false),
-                        Version = VersionText, ReleaseTag = AppUpdate.BuildTag(Build), AwaitingStartup = UpdateInstaller.AwaitingStartup,
-                        DataRoot = _root, CanInstallUpdate = UpdateInstaller.Published,
+                        Version = VersionText, ReleaseTag = AppUpdate.BuildTag(Build), AwaitingStartup = !_child && UpdateInstaller.AwaitingStartup,
+                        DataRoot = _root, SessionChild = _child, SessionLogin = _child && Interlocked.Exchange(ref _loginPending, 0) == 1,
+                        CanInstallUpdate = !_child && UpdateInstaller.Published,
                         Cycles = _journal.Cycles(DateOnly.FromDateTime(DateTime.Now.AddHours(-4)))
                     };
                 case "resetTurn":
@@ -261,7 +416,7 @@ internal sealed partial class Workbench
                         if (!RoutePurpose.Accepts(line, Patrol.Spec.Id)) continue;
                         if (!maps.TryGetValue(line.MapId, out var assets)) maps[line.MapId] = assets = _library.AssetsFor(line.MapId);
                         if (line.PreviewReason(() => (assets.Atlas.Version, assets.Terrain)) != null) continue;
-                        estimates[id] = PatrolDuration.For(line, _settings.PreciseFlight, history,
+                        estimates[id] = PatrolDuration.For(line, history,
                             _settings.MoveMetersPerSecond, panel, line.SpatialVersion == null ? null : assets.Terrain);
                     }
                     return estimates;
@@ -277,13 +432,12 @@ internal sealed partial class Workbench
                     _library.Delete(Id(), body.TryGetProperty("baseHash", out var hash) ? hash.GetString() : null);
                     return true;
                 case "convertRoutes":
-                    return _library.ConvertRoutes(ReadString(body, "source"), ReadString(body, "mapId"), cancel);
+                    return _library.ConvertRoutes(ReadString(body, "source"), ReadString(body, "mapId"), cancel,
+                        body.TryGetProperty("mixed", out var mixed) && mixed.GetBoolean());
                 case "importRoute":
                     if (file == null) return null;
-                    var imported = JsonFile.Read<Route>(file);
-                    if (body.TryGetProperty("purpose", out var purpose) && purpose.GetString() == FarmBatch.Id &&
-                        !RoutePurpose.Accepts(imported, FarmBatch.Id)) throw new DataError("route.purpose");
-                    return _library.Save(imported, true);
+                    return _library.ImportRoute(file, body.TryGetProperty("purpose", out var purpose) &&
+                        purpose.GetString() == FarmBatch.Id ? FarmBatch.Id : null);
                 case "exportWorkflow":
                     if (file == null) return null;
                     if (!string.Equals(Path.GetExtension(file), ".json", StringComparison.OrdinalIgnoreCase))
@@ -296,6 +450,9 @@ internal sealed partial class Workbench
                 case "exportRoute":
                     if (file != null) _library.Export(Id(), file);
                     return file;
+                case "combatOverlay":
+                    SaveOverlay(_overlayOptions, combat: Body<CombatDisplay>(body));
+                    return Snapshot(false);
                 case "mapOverlay":
                     SaveOverlay(Body<OverlayOptions>(body), body.TryGetProperty("reset", out var reset) && reset.GetBoolean());
                     return Snapshot(false);
@@ -304,6 +461,7 @@ internal sealed partial class Workbench
                     return Snapshot(false);
                 case "start":
                     var workflow = body.TryGetProperty("workflow", out var flow) ? Body<Workflow>(flow) : null;
+                    if (_child && workflow?.Shutdown > 0) throw new DataError("session.guard.shutdown");
                     if (workflow?.Shutdown > 0 && file != "confirmed") throw new DataError("wf.cancelledPower");
                     Start(Body<Job[]>(body.GetProperty("jobs")), intent, workflow);
                     return Snapshot(false);

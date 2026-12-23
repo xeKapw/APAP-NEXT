@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { CircleHelp, Eye, EyeOff, FolderInput, Package, Play, RefreshCw, Square } from 'lucide-react'
-import { receive, request, useRunId, useRunningPlugin, useTaskActive } from '../bridge'
+import { request, useRunId, useRunningPlugin, useTaskActive } from '../bridge'
 import { DragHandle } from '../DragHandle'
 import type { Atlas, DailyChestSegment, DailyChestsPlan, Job } from '../model'
 import { mapName, t } from '../text'
@@ -102,7 +102,7 @@ function readDraft(): Draft {
 }
 
 export default function DailyChestsWorkspace() {
-  const { home, enqueue, go, starting, disabledPlugins } = useWorkspace()
+  const { home, enqueue, go, start, starting } = useWorkspace()
   const active = useTaskActive()
   const running = useRunningPlugin() === 'daily-chests'
   const runId = useRunId()
@@ -168,11 +168,6 @@ export default function DailyChestsWorkspace() {
   }
   function jobs(items: DailyChestSegment[]): Job[] {
     return items.map(s => ({ plugin: 'daily-chests', category: s.mapId, routeId: s.id, rounds: 1, resume: draft.resume }))
-  }
-  async function start() {
-    if (disabledPlugins.includes('dailyChests')) return go('plugins')
-    // The shared patrol shortcut navigates to the patrol page. Stay here with the stop control.
-    receive(await request('start', { jobs: jobs(selected) }))
   }
   const all = !!rows.length && local.length === rows.length
   return <TerrainMap atlas={atlas}><div className="map-workspace patrol-view daily-chests-workspace">
@@ -240,7 +235,7 @@ export default function DailyChestsWorkspace() {
           <span>· {t('dailyChests.preview', { distance: (preview.distanceMeters / 1000).toFixed(2) })}</span></div>}
         <div className="job-buttons h-stack">
           {running ? <button className="button stop fill" onClick={emergencyStop}><Square size={13} fill="currentColor"/>{t('task.stop')}</button>
-            : <button className="button primary fill" disabled={disabled} onClick={() => run(start)}>
+            : <button className="button primary fill" disabled={disabled} onClick={() => run(() => start(jobs(selected)))}>
               <Play size={14} fill="currentColor"/>{t('dailyChests.start')}</button>}
           <button className="button" disabled={disabled} onClick={() => { if (enqueue(jobs(selected))) go('workflow') }}>{t('wf.append')}</button>
           <Switch label={t('task.resume')} checked={draft.resume} disabled={locked}

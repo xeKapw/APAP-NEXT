@@ -13,6 +13,8 @@
       "x": 3166.32,
       "y": 6275.93,
       "altitude": 137.31,
+      "landing": { "x": 3194.81, "y": 6311.21 },
+      "landingAltitude": 137.31,
       "teleportable": true,
       "capacity": 0,
       "species": []
@@ -25,6 +27,8 @@
       "x": 5202.86,
       "y": 5281.73,
       "altitude": 144.767,
+      "landing": { "x": 5198.18, "y": 5243.19 },
+      "landingAltitude": 144.73,
       "teleportable": true,
       "capacity": 0,
       "species": []
@@ -37,6 +41,8 @@
       "x": 2508.16,
       "y": 4147.14,
       "altitude": 166.21,
+      "landing": { "x": 2554.42, "y": 4160.05 },
+      "landingAltitude": 164.72,
       "teleportable": true,
       "capacity": 0,
       "species": []
@@ -49,6 +55,8 @@
       "x": 5782.94,
       "y": 4341.18,
       "altitude": 105.171,
+      "landing": { "x": 5759.87, "y": 4376.4 },
+      "landingAltitude": 104.743,
       "teleportable": true,
       "capacity": 0,
       "species": []
@@ -61,6 +69,8 @@
       "x": 3783.45,
       "y": 2143.57,
       "altitude": 128.74,
+      "landing": { "x": 3750.73, "y": 2175.37 },
+      "landingAltitude": 129.33,
       "teleportable": true,
       "capacity": 0,
       "species": []
@@ -73,6 +83,8 @@
       "x": 2664.51,
       "y": 5254,
       "altitude": 105.639,
+      "landing": { "x": 2699.24, "y": 5263.67 },
+      "landingAltitude": 106.668,
       "teleportable": true,
       "capacity": 0,
       "species": []
@@ -85,6 +97,8 @@
       "x": 3978.7,
       "y": 6229.9,
       "altitude": 121.356,
+      "landing": { "x": 3927.54, "y": 6203.15 },
+      "landingAltitude": 119.661,
       "teleportable": true,
       "capacity": 0,
       "species": []
@@ -97,6 +111,8 @@
       "x": 4455.55,
       "y": 5230.02,
       "altitude": 151.099,
+      "landing": { "x": 4408.37, "y": 5212.3 },
+      "landingAltitude": 147.911,
       "teleportable": true,
       "capacity": 0,
       "species": []
@@ -109,6 +125,8 @@
       "x": 5444.95,
       "y": 3820.44,
       "altitude": 178.657,
+      "landing": { "x": 5434.14, "y": 3807.1 },
+      "landingAltitude": 178.402,
       "teleportable": true,
       "capacity": 0,
       "species": []
@@ -121,6 +139,8 @@
       "x": 4532.71,
       "y": 1915.21,
       "altitude": 102.78,
+      "landing": { "x": 4535.72, "y": 1881.18 },
+      "landingAltitude": 102.825,
       "teleportable": true,
       "capacity": 0,
       "species": []
@@ -133,6 +153,8 @@
       "x": 2455.18,
       "y": 2437.47,
       "altitude": 104.773,
+      "landing": { "x": 2462.91, "y": 2484.63 },
+      "landingAltitude": 104.935,
       "teleportable": true,
       "capacity": 0,
       "species": []
@@ -145,6 +167,8 @@
       "x": 3866.12,
       "y": 1064.65,
       "altitude": 109.443,
+      "landing": { "x": 3858.04, "y": 1037.65 },
+      "landingAltitude": 110,
       "teleportable": true,
       "capacity": 0,
       "species": []

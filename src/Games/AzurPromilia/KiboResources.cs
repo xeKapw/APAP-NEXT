@@ -12,6 +12,9 @@ public sealed record KiboInfo(KiboSite[] Sites, KiboEvidence[] Evidence, string 
 /// <summary>Only local catalog coordinates and explicitly matched archive entries are exposed to WebView.</summary>
 public sealed partial class KiboResources
 {
+    public static IReadOnlyList<string> ScanKinds { get; } =
+        [Vision.DiscoveryVision.Special, Vision.DiscoveryVision.Egg, SuspectSpecial, SuspectEgg];
+
     private const string Host = "https://atlas.next.invalid/kibo/";
     private const int MaxPicture = 4 * 1024 * 1024;
     private readonly Dictionary<string, (AtlasInfo Atlas, DateTime Modified, KiboMap Data)> _maps = [];
@@ -119,12 +122,12 @@ public sealed partial class KiboResources
         var item = context.Item;
         KiboSite[] references = Encounter(item) ? [] : item.Kind switch
         {
-            "discovery.special" => Nearby(catalog, item, "special"),
-            "discovery.egg" => Nearby(catalog, item, "egg"),
+            "discovery.special" or SuspectSpecial => Nearby(catalog, item, "special"),
+            "discovery.egg" or SuspectEgg => Nearby(catalog, item, "egg"),
             _ => []
         };
         // Keep habitat rates separate from egg data. They describe nearby spawns only.
-        if (item.Kind == "discovery.egg" && !references.Any(site => site.Species.Length > 0))
+        if (item.Kind is ("discovery.egg" or SuspectEgg) && !references.Any(site => site.Species.Length > 0))
             references = [.. references, .. Nearby(catalog, item, "special")];
         var evidence = new List<KiboEvidence>();
         if (context.RunId.HasValue && !string.IsNullOrEmpty(context.Track))
@@ -168,51 +171,124 @@ public sealed partial class KiboResources
                 if (shot == null || shot.MapId != context.Item.MapId || shot.Run != context.RunId ||
                     shot.Time.Date != context.Item.Time.Date || shot.Hits == null ||
                     shot.Sha256 is not { Length: 64 } || !shot.Sha256.All(char.IsAsciiHexDigit) ||
-                    string.IsNullOrEmpty(shot.File) || !shot.File.EndsWith(".png", StringComparison.Ordinal) ||
+                    string.IsNullOrEmpty(shot.File) || Path.GetExtension(shot.File) is not (".png" or ".jpg") ||
                     !shot.File[..^4].All(c => c == '-' || char.IsAsciiDigit(c))) continue;
                 var hit = shot.Hits.FirstOrDefault(h => h?.Track == context.Track && h?.Hit?.Kind == context.Item.Kind);
-                if (hit == null) continue;
+                // A replay-only target was absent from the live hit list. Bind it to
+                // the original shot by run, map, millisecond and verified content hash.
+                bool replay = ConfirmedKind(context.Item.Kind) != null;
+                if (replay ? shot.Time.ToUnixTimeMilliseconds() != context.Item.Time.ToUnixTimeMilliseconds() ||
+                    context.Track?.StartsWith($"review-{shot.Sha256}-", StringComparison.Ordinal) != true : hit == null) continue;
                 string path = Path.Combine(folder, shot.File);
-                if (!Allowed(root, path) || ReadPng(path) is not { } bytes ||
+                if (!Allowed(root, path) || ReadPicture(path) is not { } bytes ||
                     Convert.ToHexString(SHA256.HashData(bytes)) != shot.Sha256) continue;
+                string key = shot.Sha256 + Path.GetExtension(shot.File);
                 lock (_gate)
                 {
-                    if (_evidence.TryAdd(shot.Sha256, bytes))
+                    if (_evidence.TryAdd(key, bytes))
                     {
-                        _order.Enqueue(shot.Sha256);
+                        _order.Enqueue(key);
                         _retainedBytes += bytes.Length;
                         while (_retainedBytes > 16 * 1024 * 1024 && _order.TryDequeue(out string? oldest))
                             if (_evidence.Remove(oldest, out var removed)) _retainedBytes -= removed.Length;
                     }
                 }
-                string why = shot.Reason switch
+                string why = replay ? "kibo.reviewOnly" : shot.Reason switch
                 {
                     "encounter" => "find.encounterPose", "unlocated" => "find.encounterUnknown",
                     "Started" => "kibo.detected", "Passed" => "kibo.passed", "Rejected" => "kibo.rejected",
                     "review" => "kibo.review", "confirmation" => "kibo.confirmation", _ => "kibo.distance"
                 };
-                evidence.Add(new(Host + "evidence/" + shot.Sha256 + ".png", shot.Time, why,
-                    shot.Position.X, shot.Position.Y, hit.Hit.InWorld));
+                evidence.Add(new(Host + "evidence/" + key, shot.Time, why,
+                    shot.Position.X, shot.Position.Y, !replay && hit!.Hit.InWorld));
             }
             catch (Exception e) when (Missing(e)) { /* Ignore a partial final line or unavailable individual crop. */ }
         }
     }
 
+    // Retain the journal, indexes and older PNG evidence. Never recurse or follow links.
+    public async Task ExpireReviewsAsync(string root, RecentLog log, CancellationToken token)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
+        DateTime cleaned = default;
+        try
+        {
+            do
+            {
+                var today = DateTime.Today;
+                if (cleaned == today) continue;
+                try
+                {
+                    if (ExpireReviews(root, today, token)) cleaned = today;
+                }
+                catch (Exception ex) when (Missing(ex)) { log.Add("discovery.cleanupFailed", ex.GetType().Name); }
+            } while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false));
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    internal bool ExpireReviews(string root, DateTime today, CancellationToken token)
+    {
+        string parent = Path.Combine(root, "minimap-review");
+        if (!Directory.Exists(parent) || !Regular(root) || !Regular(parent)) return true;
+        bool complete = true;
+        var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint };
+        foreach (string day in Directory.EnumerateDirectories(parent, "*", options))
+        {
+            if (!DateTime.TryParseExact(Path.GetFileName(day), "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var date) || date >= today) continue;
+            foreach (string session in Directory.EnumerateDirectories(day, "*", options))
+            {
+                token.ThrowIfCancellationRequested();
+                if (Path.GetFileName(session).Split('-') is not [var number, var suffix] ||
+                    !long.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out long run) ||
+                    !Guid.TryParseExact(suffix, "N", out _)) continue;
+                if (Vision.DiscoveryArchive.InUse(session)) { complete = false; continue; }
+                string manifest = Path.Combine(session, "frames.jsonl");
+                if (!Directory.EnumerateFiles(session, "*.jpg", options).Any() || !Allowed(root, manifest) ||
+                    new FileInfo(manifest).Length > 16 * 1024 * 1024) continue;
+                foreach (string line in File.ReadLines(manifest).Take(512))
+                {
+                    token.ThrowIfCancellationRequested();
+                    try
+                    {
+                        var shot = JsonSerializer.Deserialize<Shot>(line, JsonSerializerOptions.Web);
+                        if (shot == null || shot.Run != run || shot.Time.Date != date ||
+                            shot.File is not { Length: >= 10 } name || name[4] != '-' ||
+                            !name.EndsWith(".jpg", StringComparison.Ordinal) || !name[..4].All(char.IsAsciiDigit) ||
+                            !name[5..^4].All(char.IsAsciiDigit)) continue;
+                        string file = Path.Combine(session, shot.File);
+                        if (!Allowed(root, file) || ReadPicture(file) is not { } data ||
+                            Convert.ToHexString(SHA256.HashData(data)) != shot.Sha256) continue;
+                        File.Delete(file);
+                        lock (_gate)
+                            if (_evidence.Remove(shot.Sha256 + ".jpg", out var old)) _retainedBytes -= old.Length;
+                    }
+                    catch (JsonException) { /* Leave unverified entries untouched. */ }
+                    catch (IOException) { complete = false; }
+                    catch (UnauthorizedAccessException) { complete = false; }
+                }
+            }
+        }
+        return complete;
+    }
+
     private static ReadOnlySpan<byte> PngMagic => [137, 80, 78, 71, 13, 10, 26, 10];
-    private static byte[]? ReadPng(string path)
+    private static ReadOnlySpan<byte> JpegMagic => [255, 216, 255];
+    private static byte[]? ReadPicture(string path)
     {
         if (new FileInfo(path).Length is < 8 or > MaxPicture) return null;
         byte[] bytes = File.ReadAllBytes(path);
-        return bytes.AsSpan().StartsWith(PngMagic) ? bytes : null;
+        return bytes.AsSpan().StartsWith(path.EndsWith(".jpg", StringComparison.Ordinal) ? JpegMagic : PngMagic) ? bytes : null;
     }
 
     public byte[]? Image(string root, string path, string? bundledRoot = null)
     {
-        if (!path.EndsWith(".png", StringComparison.Ordinal)) return null;
-        if (path[..^4].Split('/') is not ["", "kibo", var kind, var key]) return null;
+        if (path.Split('/') is not ["", "kibo", var kind, var key]) return null;
         if (kind == "evidence")
             lock (_gate) return _evidence.GetValueOrDefault(key);
-        try { return kind == "portraits" && Portrait(root, key, bundledRoot) is { } file ? ReadPng(file) : null; }
+        try { return kind == "portraits" && key.EndsWith(".png", StringComparison.Ordinal) &&
+            Portrait(root, key[..^4], bundledRoot) is { } file ? ReadPicture(file) : null; }
         catch (Exception e) when (Missing(e)) { return null; }
     }
 }

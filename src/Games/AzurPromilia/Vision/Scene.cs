@@ -2,7 +2,7 @@ using Apap.Core;
 
 namespace Apap.Games.AzurPromilia.Vision;
 
-public enum TeleportRead { None, Options, Boss }
+public enum TeleportRead { None, Options, Boss, Marker }
 
 /// <summary>All detections use a single frame, with coordinates in physical client pixels.</summary>
 public sealed record Scene(
@@ -12,6 +12,7 @@ public sealed record Scene(
     public IReadOnlyList<string> Layers { get; init; } = Overlay is null ? [] : [Overlay];
     public InteractionRow[] Interactions { get; init; } = [];
     public string[] PanelLabels { get; init; } = [];
+    public string? CardReview { get; init; }
     public bool Transition => Page == "ap.loading";
     public bool InCombat => Hits.ContainsKey("combat");
     public bool Mounted => Hits.ContainsKey("mounted") || Flying;

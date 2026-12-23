@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { readRoute, savedPreview } from './map/usePlan'
+import { routeMeters } from './map/profileMath'
 import { atlasOverviewUrl } from './map/tileMath'
 import type { Atlas, Point, Summary } from './model'
 import { plannedColor, sketchBox, sketchHeight, sketchPath, sketchPosition, sketchWidth, type Sketch } from './routeSketch'
@@ -104,7 +105,7 @@ function Card({ anchor, row, sketch, failed }: Hover) {
     <div className="caption">
       <small>{t(row.flight ? 'hover.sky' : 'hover.ground')} · {t('task.pointTotal', { n: row.pointCount })}
         {sketch?.route.loop && ' · ' + t('hover.loop')}</small>
-      {warning ? <small>{t(warning)}</small> : sketch?.plan && <b>{metric(sketch.plan.distance)}</b>}
+      {warning ? <small>{t(warning)}</small> : sketch?.plan && <b>{metric(routeMeters(sketch.plan.distance, sketch.atlas?.unitsPerMeter))}</b>}
     </div>
   </div>, document.body)
 }

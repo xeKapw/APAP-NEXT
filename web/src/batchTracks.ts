@@ -16,7 +16,7 @@ export async function readTrack(id: number, signal: AbortSignal): Promise<Segmen
 }
 
 // Only immutable, completed runs are reused. Live samples arrive over the snapshot channel.
-export function useBatchTracks(plugin: 'patrol' | 'farm', mapId: string, live: number, last?: number) {
+export function useBatchTracks(plugin: 'patrol' | 'farm' | 'farm_shiny', mapId: string, live: number, last?: number) {
   const [saved, save] = useState<{ plugin: string; mapId: string; batch: number; tracks: Segment[] }>()
   useEffect(() => {
     if (!desktop) return

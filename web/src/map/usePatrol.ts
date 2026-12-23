@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { clearSelection, reorderRoutes, restoreOrder, selectRoutes, sortedRoutes } from './routeOrder'
 import { routesFor } from '../routes'
-import { desktop, request, useActive, useRunId } from '../bridge'
+import { desktop, request, useActive, useRetentionRevision, useRunId } from '../bridge'
 import type { Discovery, Home, Job, PageResult, Summary } from '../model'
 import { report } from '../ui'
 import { message } from '../text'
@@ -20,11 +20,12 @@ async function readPages<T extends Discovery>(read: (page: number) => Promise<Pa
 }
 
 export type Result = 'pending' | 'success' | 'failure'
-export function useToday(visible: boolean, markRevision: number, allDates: boolean) {
+export function useToday(visible: boolean, markRevision: number, allDates: boolean, japanese: boolean) {
   const active = useActive()
+  const retentionRevision = useRetentionRevision()
   const runId = useRunId()
-  const [records, setRecords] = useState<{ results: Map<string, Result>; marks: Discovery[]; archive?: Discovery[] }>({
-    results: new Map(), marks: [],
+  const [records, setRecords] = useState<{ japanese: boolean; results: Map<string, Result>; marks: Discovery[]; archive?: Discovery[] }>({
+    japanese, results: new Map(), marks: [],
   })
   const [ready, setReady] = useState(false)
   const [error, setError] = useState('')
@@ -44,6 +45,7 @@ export function useToday(visible: boolean, markRevision: number, allDates: boole
         if (!live) return
         const marks = discoveries.filter(mark => !mark.farm && !mark.source.startsWith('farm_shiny:'))
         setRecords({
+          japanese,
           results: new Map<string, Result>(Object.entries(results).map(([id, ok]) => [id, ok ? 'success' : 'failure'])),
           marks: allDates ? marks.filter(mark => Date.parse(mark.time) >= day) : marks,
           archive: allDates ? marks : undefined,
@@ -65,8 +67,10 @@ export function useToday(visible: boolean, markRevision: number, allDates: boole
     }
     void update()
     return () => { live = false; clearTimeout(timer) }
-  }, [active, visible, runId, markRevision, version, allDates])
-  return { ...records, ready, error, refresh: () => refresh(n => n + 1) }
+  }, [active, visible, runId, markRevision, retentionRevision, version, allDates, japanese])
+  const current = records.japanese === japanese
+  return { ...records, results: current ? records.results : new Map<string, Result>(),
+    ready: current && ready, error, refresh: () => refresh(n => n + 1) }
 }
 
 const storage = 'patrol.routes.v1'

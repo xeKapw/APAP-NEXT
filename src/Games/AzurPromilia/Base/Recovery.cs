@@ -26,6 +26,10 @@ public static class RecoveryLadder
     public static RecoveryRoutine TurnStall() => new(true, [new(RecoveryMoveKind.Forward, TurnStallS)]);
 
     /// <summary>First back off and climb with a dash; from the third time also sidestep before the climb.</summary>
+    public static RecoveryRoutine Side(bool left) =>
+        new(false, [new(RecoveryMoveKind.Back, .45), new(RecoveryMoveKind.Strafe, FlightSideS, Left: left)],
+            FlightLeadS, FlightTailS);
+
     public static RecoveryRoutine Flight(int attempt, bool preferLeft)
     {
         double back = attempt <= 1 ? 0.45 : 0.55;

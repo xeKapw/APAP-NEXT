@@ -103,7 +103,8 @@ static async Task<int> Inspect(string[] args)
         ? new WorldPoint(Number(x, 0), Number(y, 0)) : null;
     using var atlas = map is null ? null : new MapLocator(map, atlasScale, miniScale);
     string? models = Option(args, "--models");
-    using var sensor = cropped ? null : new GameVision(root, locale, GameDevice.ReadTextAsync, models,
+    bool boxesOnly = !cropped && args.Contains("--combat-boxes");
+    using var sensor = cropped || boxesOnly ? null : new GameVision(root, locale, GameDevice.ReadTextAsync, models,
         ocrEngine: models is not null ? "onnx" : "windows");
     int failures = 0, count = 0;
     foreach (var path in Inputs(input))
@@ -113,17 +114,29 @@ static async Task<int> Inspect(string[] args)
         try
         {
             using var frame = Photograph(path);
+            if (boxesOnly)
+            {
+                using var reader = new CombatOverlayReader(root, locale, models, GameDevice.ReadTextAsync);
+                var at = Stopwatch.GetTimestamp();
+                var boxes = reader.Read(frame, args.Contains("--names"), args.Contains("--unpaired"));
+                Emit(new { file, frame.Width, frame.Height, elapsedMs = Stopwatch.GetElapsedTime(at).TotalMilliseconds,
+                    boxes = boxes.Select(b => new { b.Label, b.Area, b.Detail, style = b.Style.ToString(), b.Circle }) });
+                continue;
+            }
             var start = Stopwatch.GetTimestamp();
             if (!cropped && args.Contains("--lock-crop"))
             {
-                Emit(new { file, locked = sensor!.ReadLockCrop(frame) });
+                using var image = Mat.FromPixelData(frame.Height, frame.Width, MatType.CV_8UC4, frame.Pixels, frame.Stride);
+                using var bgr = new Mat();
+                Cv2.CvtColor(image, bgr, ColorConversionCodes.BGRA2BGR);
+                Emit(new { file, locked = sensor!.ReadLockCrop(frame), fast = LockStar.Find(bgr).HasValue });
                 continue;
             }
             if (!cropped && args.Contains("--combat-only"))
             {
                 var marks = sensor!.ReadCombat(frame);
                 Emit(new { file, frame.Width, frame.Height, locked = marks?.Locked, combo = marks?.Combo,
-                    bar = BossBar.Read(frame), hud = BossBar.SkillHudVisible(frame),
+                    bar = BossBar.Read(frame, bossSite: args.Contains("--boss-site")), hud = BossBar.SkillHudVisible(frame),
                     elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds });
                 continue;
             }

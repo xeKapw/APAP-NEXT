@@ -9,6 +9,15 @@ internal static partial class Program
     {
         static ConversionMap Map(string id) => new(new(id, "3", 800, 600, .25),
             [new(110, 100, Teleport: new(100, 75), BossName: "A", BossLocale: "zh-CN")], [new(102, 70)]);
+        var generated = RouteConversion.Read("""
+            {"name":"ring","actions_version":1,"farm_profile":{},"waypoints":[
+             {"x":8,"y":20},{"x":20,"y":20,"ground_arrival":true,"farm_seconds":20,"farm_fence_radius_m":15}]}
+            """, "felis", Map, mixed: true).Single();
+        Check(generated.Route?.Points[1].Station is { ClosedSweep:true, Sweep.Length:8 } &&
+            generated.Notes.Contains("convert.autoRing"), "generate a soft-boundary patrol ring");
+        var ringPlan = new GroundPlanner(Map("felis").Atlas, generated.Route!).Plan(generated.Route!);
+        Check(ringPlan.Legs.Length == 1 && ringPlan.Circuits is {Length:10} && ringPlan.Circuits.All(l => !l.Gap),
+            "ring preview keeps main leg indexing and includes return");
         var wrapped = RouteConversion.Read("""
             {"schema_version":1,"map_id":"sprout_valley","route":{"name":"flight","waypoints":[
               {"x":8,"y":20,"altitude_seconds":2.5},{"x":100,"y":-40,"altitude_seconds":-4,"must_reach":true},
@@ -33,6 +42,13 @@ internal static partial class Program
             """, "sprout-valley", Map);
         Check(batch.Count == 3 && batch[0].Error == "route.bounds" && batch[2].Error == "convert.recorded",
             "malformed and recorded rows do not erase a valid sibling");
+        var transit = RouteConversion.Read("""
+            {"name":"entry","actions_version":1,"farm_profile":{},"waypoints":[
+             {"x":8,"y":20,"farm_seconds":15},{"x":18,"y":20,"must_reach":true},
+             {"x":20,"y":20,"farm_seconds":20},{"x":21,"y":20}]}
+            """, "felis", Map).Single();
+        Check(transit.Route?.Points is [{ Station: null, Teleport: not null }, { Station: null },
+            { Station.Seconds: 20 }, { Station: null }], "ordinary conversion also excludes v92's TP and plain stops");
         var farm = batch[1].Route ?? throw new InvalidOperationException(batch[1].Error);
         Check(batch[1].Farm && !farm.Flight && farm.Points[0] is { BossName: "A", X: 110, Y: 100, Teleport: { X: 100, Y: 75 } }
             && farm.HealingPin(null) == null, "boss pin, ground arrival and healing are distinct");
@@ -61,6 +77,18 @@ internal static partial class Program
               {"x":60,"y":0,"actions":[{"kind":"descend","seconds":2,"mode":"smooth"}]},
               {"x":120,"y":0,"actions":[{"kind":"ascend","seconds":14,"mode":"stop"}]}]}
             """;
+        var mixedFlight = RouteConversion.Read("""
+            {"name":"camp","actions_version":1,"waypoints":[{"x":0,"y":0},
+              {"x":60,"y":0,"actions":[{"kind":"descend","seconds":2,"mode":"smooth"}]},
+              {"x":120,"y":0,"farm_seconds":20}]}
+            """, "felis", Map, mixed: true).Single();
+        Check(mixedFlight is { Issue: null, Route.Purpose: RoutePurpose.Mixed } &&
+            mixedFlight.Route.Points[0].Actions is [{ Kind: "takeoff" }] &&
+            mixedFlight.Route.Points[1] is { Travel: Travel.Air, Actions: [{ Kind: "descend" }] },
+            "inferred takeoff survives mixed farm conversion with an airborne departure");
+        Check(RouteConversion.Read(missing.Replace("\"x\":120", "\"farm_seconds\":20,\"x\":120"),
+            "felis", Map, mixed: true).Single().Issue == "route.mixedHeight",
+            "an ascent after the final ground fight needs a takeoff");
         var map = Map("felis") with { Origins = [] };
         var terrain = TerrainGrid.Create(map.Atlas, 2, 2, new byte[8]);
         var inferred = RouteConversion.Read(missing, "felis", _ => map with { Terrain = terrain }).Single();
@@ -68,8 +96,15 @@ internal static partial class Program
             inferred.Notes.Contains("convert.inferred") && inferred.Route.Points[0].Teleport == null &&
             inferred.Choices[0].Start.Teleport == map.Nodes[0] && inferred.Route.Points[2].AltitudeSeconds == 14,
             "infer missing departure but never silently substitute a nearby pin");
-        Check(RouteConversion.Read(missing, "felis", Map).Single() is { Issue: "route.flightTerrain", Choices: null },
-            "missing terrain prevents a ready flight even before origin selection");
+        var noTerrain = RouteConversion.Read(missing, "felis", _ => map).Single();
+        Check(noTerrain is { Issue: "route.flightOrigin", Choices.Length: 1 } &&
+            noTerrain.Choices[0].Start.Teleport == map.Nodes[0], "timed flight offers a pin without a terrain grid");
+        var fromBoss = RouteConversion.Read(missing, "felis", Map).Single();
+        Check(fromBoss is { Issue: null, Choices: null, Route.Flight: true } &&
+            FlightMigration.Upgrade(fromBoss.Route, map.Atlas, null) is { FlightReference: 900 } timed &&
+            timed.Points[0].BossName == "A" && timed.Points[2].AltitudeSeconds == 14 &&
+            timed.PreviewReason(() => (map.Atlas.Version, null)) == null,
+            "a recognized boss departure keeps 900-speed actions without a terrain grid");
         Check(RouteConversion.Read(missing, "felis", _ => map with { Terrain = terrain, Nodes = [new(100, 75)] })
             .Single() is { Issue: null, Route.Flight: true, Choices: null }, "inferred flight passes real migration with an exact pin");
         Check(RouteConversion.Read(missing.Replace("\"x\":60", "\"ground_arrival\":true,\"x\":60"), "felis", Map)

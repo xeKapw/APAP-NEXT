@@ -6,12 +6,15 @@ using OpenCvSharp;
 
 namespace Apap.Games.AzurPromilia.Vision;
 
-/// <summary>Original-size minimap crops for one patrol. A PNG never carries a world vote by itself.</summary>
+/// <summary>Original-size minimap crops for one patrol. A crop never carries a world vote by itself.</summary>
 public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel, double sampleMeters,
     long runId, RunJournal journal, RecentLog log, bool exploring = false)
 {
     private const int MaxFrames = 512;
     private const long MaxBytes = 96 * 1024 * 1024;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> OpenFolders =
+        new(StringComparer.OrdinalIgnoreCase);
+    internal static bool InUse(string folder) => OpenFolders.ContainsKey(folder);
     private readonly List<Snapshot> _entries = [];
     private readonly Dictionary<string, long> _verified = [];
     private readonly Dictionary<string, DiscoveryProof> _proofs = [];
@@ -94,7 +97,7 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
             using var crop = pixels.Crop(region);
             Folder ??= Path.Combine(Path.GetDirectoryName(journal.DirectoryPath)!, "minimap-review",
                 now.ToString("yyyy-MM-dd"), $"{runId}-{Guid.NewGuid():N}");
-            string name = $"{_queued + 1:D4}-{frame.Sequence}.png";
+            string name = $"{_queued + 1:D4}-{frame.Sequence}.jpg";
             var shot = new Snapshot(name, atlas.Id, runId, frame.CapturedMs, now, here, miniMetersPerPixel,
                 review ? survey.Review == ReviewEvent.None ? "review" : survey.Review.ToString() :
                     due ? "distance" : "confirmation", "", survey.Seen, approved, survey.ApprovedAfter);
@@ -151,6 +154,19 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
         });
     }
 
+    private static byte[] Encode(Mat crop, string name)
+    {
+        // Battle alerts have a separate, permanent PNG evidence path.
+        if (name.EndsWith(".png", StringComparison.Ordinal))
+            return crop.ToBytes(".png", [new ImageEncodingParam(ImwriteFlags.PngCompression, 4)]);
+        using var color = new Mat();
+        Cv2.CvtColor(crop, color, ColorConversionCodes.BGRA2BGR);
+        // Avoid chroma subsampling on small purple/gold glyphs (OpenCV JPEG 4:4:4).
+        const ImwriteFlags sampling = (ImwriteFlags)7;
+        return color.ToBytes(".jpg", [new ImageEncodingParam(ImwriteFlags.JpegQuality, 95),
+            new ImageEncodingParam(sampling, 0x111111)]);
+    }
+
     private async Task WriteAsync()
     {
         bool finished = false;
@@ -161,16 +177,20 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
                 if (finished) continue;
                 try
                 {
-                    var png = crop.ToBytes(".png", [new ImageEncodingParam(ImwriteFlags.PngCompression, 4)]);
-                    if (_bytes + png.LongLength > MaxBytes) { Limit(Count); finished = true; continue; }
-                    if (Count == 0) Directory.CreateDirectory(Folder!);
-                    var item = shot with { Sha256 = Convert.ToHexString(SHA256.HashData(png)) };
+                    var bytes = Encode(crop, shot.File);
+                    if (_bytes + bytes.LongLength > MaxBytes) { Limit(Count); finished = true; continue; }
+                    if (Count == 0)
+                    {
+                        if (shot.File.EndsWith(".jpg", StringComparison.Ordinal)) OpenFolders.TryAdd(Folder!, 0);
+                        Directory.CreateDirectory(Folder!);
+                    }
+                    var item = shot with { Sha256 = Convert.ToHexString(SHA256.HashData(bytes)) };
                     using (var file = new FileStream(Path.Combine(Folder!, shot.File), FileMode.CreateNew, FileAccess.Write))
-                        file.Write(png);
+                        file.Write(bytes);
                     File.AppendAllText(Path.Combine(Folder!, "frames.jsonl"),
                         JsonSerializer.Serialize(item, JsonSerializerOptions.Web) + "\n");
                     _entries.Add(item);
-                    _bytes += png.Length;
+                    _bytes += bytes.Length;
                 }
                 catch (Exception ex) when (IsFailure(ex)) { Failed(ex); finished = true; }
             }
@@ -195,12 +215,18 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
         if (!file.Exists || file.Length > MaxBytes) return null;
         var bytes = File.ReadAllBytes(file.FullName);
         if (Convert.ToHexString(SHA256.HashData(bytes)) != shot.Sha256) return null;
-        using var source = Cv2.ImDecode(bytes, ImreadModes.Unchanged);
-        if (source.Empty() || source.Type() != MatType.CV_8UC4 || !source.GetArray(out Vec4b[] pixels)) return null;
+        using var decoded = Cv2.ImDecode(bytes, ImreadModes.Color);
+        if (decoded.Empty()) return null;
+        using var source = new Mat();
+        Cv2.CvtColor(decoded, source, ColorConversionCodes.BGR2BGRA);
+        if (!source.GetArray(out Vec4b[] pixels)) return null;
         var bgra = System.Runtime.InteropServices.MemoryMarshal.AsBytes(pixels.AsSpan()).ToArray();
         return new Frame(0, shot.CapturedMs, shot.CapturedMs, source.Width, source.Height, 4 * source.Width,
             bgra, new PixelRect(0, 0, source.Width, source.Height), CaptureMode.Auto, pooled: false);
     }
+
+    private static bool SameIcon(IconHit a, IconHit b) =>
+        a.Kind == b.Kind && double.Hypot(a.Dx - b.Dx, a.Dy - b.Dy) <= 2;
 
     private static IconHit? Corroborate(TrackedIcon source, IconHit[] replayed, long capturedMs,
         Dictionary<string, long> verified)
@@ -208,13 +234,14 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
         if (!source.Hit.InWorld || source.Hit.Kind == DiscoveryVision.Special &&
             (!verified.TryGetValue(source.Track, out long eligible) || capturedMs < eligible))
             return null;
-        var matches = replayed.Where(h => h.Kind == source.Hit.Kind &&
-            double.Hypot(h.Dx - source.Hit.Dx, h.Dy - source.Hit.Dy) <= 2).ToArray();
+        var matches = replayed.Where(h => SameIcon(h, source.Hit)).ToArray();
         return matches.Length == 1 ? matches[0] with { InWorld = true } : null;
     }
 
     public sealed record Audit(string File, string MapId, WorldPoint Position, bool Valid,
         int Live, int Detected, int Matched);
+    private sealed record ReviewCandidate(string File, DateTimeOffset Time, WorldPoint Observer, IconHit Icon,
+        IconLocation? Suspect);
 
     /// <summary>Read-only inspection of a single archive. Metadata can never add a discovery to a journal.</summary>
     public static IEnumerable<Audit> Inspect(string folder, DiscoveryVision vision)
@@ -226,7 +253,7 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
             ?? throw new InvalidDataException("Invalid manifest")).ToArray();
         if (entries.Length == 0 || entries.Any(x => string.IsNullOrEmpty(x.File) ||
             Path.GetFileName(x.File) != x.File || x.File.Contains(':') ||
-            !x.File.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
+            Path.GetExtension(x.File).ToLowerInvariant() is not (".png" or ".jpg") ||
             x.MapId != entries[0].MapId || x.Run != entries[0].Run || x.Hits == null || x.Approved == null))
             throw new InvalidDataException("Invalid archive");
         var approved = new Dictionary<string, long>();
@@ -247,31 +274,58 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
     {
         if (!_queue.Writer.TryComplete()) return;
         if (_writer == null) return;
-        await _writer.ConfigureAwait(false);
+        try { await ReviewAsync(vision).ConfigureAwait(false); }
+        finally { if (Folder != null) OpenFolders.TryRemove(Folder, out _); }
+    }
+
+    private async Task ReviewAsync(DiscoveryVision vision)
+    {
+        await _writer!.ConfigureAwait(false);
         if (_dropped > 0) log.Add("discovery.archiveBusy", _dropped.ToString());
         if (Folder == null || Count == 0) return;
+        log.Add("discovery.archiveStart", Count.ToString());
         var groups = new Dictionary<(DateTime, string), List<(long At, WorldPoint Origin, IconHit Hit)>>();
         var results = new List<IconLocation>();
+        var frames = new List<Audit>(Count);
+        var reviewOnly = new List<ReviewCandidate>();
+        var survey = new DiscoverySurvey(atlas, miniMetersPerPixel);
         int rejected = 0;
         foreach (var shot in _entries)
         {
+            int matched = 0;
             try
             {
                 using var frame = Restore(Folder, shot);
-                if (frame == null) { rejected++; continue; }
+                if (frame == null) throw new InvalidDataException("Invalid archive image");
                 var icons = vision.Observe(frame, frame.Content, miniOnly: true);
                 Rechecked++;
+                // Save newly visible icons for manual inspection, even if there was no
+                // live detection. A JPG cannot supply the missing world-marker vote.
+                var missed = icons.Where(icon => !shot.Hits.Any(live => SameIcon(icon, live.Hit)))
+                    .Select((icon, i) => (Icon: icon, Track: $"review-{shot.Sha256}-{i}")).ToArray();
+                foreach (var (icon, track) in missed)
+                {
+                    var peers = shot.Hits.Where(h => h.Hit.Kind == icon.Kind).Select(h => h.Track)
+                        .Concat(missed.Where(m => m.Icon.Kind == icon.Kind && m.Track != track).Select(m => m.Track));
+                    var suspect = survey.Suspect(shot.CapturedMs, shot.Position, icon, shot.Sha256, track, [.. peers]);
+                    reviewOnly.Add(new(shot.File, shot.Time, shot.Position, icon, suspect));
+                }
                 foreach (var live in shot.Hits)
                 {
                     if (Corroborate(live, icons, shot.CapturedMs, _verified) is not { } match) continue;
+                    matched++;
                     var key = (shot.Time.Date, live.Track);
                     if (!groups.TryGetValue(key, out var points)) groups[key] = points = [];
                     points.Add((shot.CapturedMs, shot.Position, match));
                 }
+                frames.Add(new(shot.File, shot.MapId, shot.Position, true, shot.Hits.Length, icons.Length, matched));
             }
-            catch (Exception ex) when (IsFailure(ex)) { rejected++; }
+            catch (Exception ex) when (IsFailure(ex) || ex is InvalidDataException)
+            {
+                rejected++;
+                frames.Add(new(shot.File, shot.MapId, shot.Position, false, shot.Hits.Length, 0, 0));
+            }
         }
-        var survey = new DiscoverySurvey(atlas, miniMetersPerPixel);
         foreach (var ((day, track), points) in groups)
         {
             if (survey.Refine(track, points) is not { } fix) continue;
@@ -283,12 +337,26 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
             journal.RecordDiscovery(KiboResources.Origin(runId, exploring), fix.Kind, fix.Position, atlas.Id, fix.Detail, fix.Quality, proof, capture.Time);
             results.Add(fix with { Proof = proof });
         }
+        int suspectHits = 0;
+        foreach (var candidate in reviewOnly)
+        {
+            if (candidate.Suspect is not { } hit) continue;
+            journal.RecordDiscovery(KiboResources.Origin(runId, exploring), hit.Kind, hit.Position, atlas.Id,
+                hit.Detail, hit.Quality, hit.Proof, candidate.Time);
+            suspectHits++;
+        }
+        if (results.Count != 0 || suspectHits != 0)
+        {
+            try { await journal.FlushAsync(CancellationToken.None).ConfigureAwait(false); }
+            catch (TimeoutException) { log.Add("discovery.reviewPending"); }
+        }
         try
         {
             using var file = new FileStream(Path.Combine(Folder, "review.json"), FileMode.CreateNew, FileAccess.Write);
-            JsonSerializer.Serialize(file, new { runId, atlas.Id, Count, Rechecked, rejected, dropped = _dropped, results },
-                JsonSerializerOptions.Web);
+            JsonSerializer.Serialize(file, new { runId, atlas.Id, sampleMeters, Count, Rechecked, rejected,
+                dropped = _dropped, matched = frames.Sum(f => f.Matched), frames, reviewOnly, suspectHits, results }, JsonSerializerOptions.Web);
             log.Add("discovery.archive", $"{Rechecked}/{Count}");
+            if (suspectHits > 0) log.Add("discovery.reviewOnly", suspectHits.ToString());
         }
         catch (Exception ex) when (IsFailure(ex)) { log.Add("discovery.archiveFailed", ex.GetType().Name); }
     }

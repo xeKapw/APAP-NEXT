@@ -1,0 +1,955 @@
+{
+  "words": {
+    "homeEntry": {
+      "area": "homeEntry",
+      "positive": [
+        "ホーム中枢"
+      ],
+      "exact": true
+    },
+    "manage": {
+      "area": "homeTools",
+      "positive": [
+        "建築管理"
+      ],
+      "exact": true
+    },
+    "sale": {
+      "area": "homeTools",
+      "positive": [
+        "商品売却"
+      ],
+      "exact": true
+    },
+    "farmTab": {
+      "area": "tabs",
+      "positive": [
+        "耕作小屋"
+      ],
+      "exact": true
+    },
+    "productionTab": {
+      "area": "tabs",
+      "positive": [
+        "生産施設"
+      ],
+      "exact": true
+    },
+    "furnaceTitle": {
+      "area": "facility",
+      "positive": [
+        "溶鉱炉"
+      ],
+      "exact": true
+    },
+    "foundryTitle": {
+      "area": "facility",
+      "positive": [
+        "製錬所"
+      ],
+      "exact": true
+    },
+    "metal0": {
+      "area": "product",
+      "positive": [
+        "木炭"
+      ],
+      "exact": true
+    },
+    "metal1": {
+      "area": "product",
+      "positive": [
+        "風銅インゴット"
+      ],
+      "exact": true
+    },
+    "metal2": {
+      "area": "product",
+      "positive": [
+        "塵石レンガ"
+      ],
+      "exact": true
+    },
+    "metal3": {
+      "area": "product",
+      "positive": [
+        "青銅インゴット"
+      ],
+      "exact": true
+    },
+    "metal4": {
+      "area": "product",
+      "positive": [
+        "鏡鉄インゴット"
+      ],
+      "exact": true
+    },
+    "metal5": {
+      "area": "product",
+      "positive": [
+        "堅岩レンガ"
+      ],
+      "exact": true
+    },
+    "metal6": {
+      "area": "product",
+      "positive": [
+        "空鉄インゴット"
+      ],
+      "exact": true
+    },
+    "millTitle": {
+      "area": "facility",
+      "positive": [
+        "製粉所"
+      ],
+      "exact": true
+    },
+    "qualityHigh": {
+      "area": "qualityToggle",
+      "positive": [
+        "高品質優先",
+        "優先高品質",
+        "highquality",
+        "prioritizehigh"
+      ]
+    },
+    "qualityLow": {
+      "area": "qualityToggle",
+      "positive": [
+        "低品質優先",
+        "優先低品質",
+        "lowquality",
+        "prioritizelow"
+      ]
+    },
+    "shortage": {
+      "area": "millOptions",
+      "positive": [
+        "素材不足",
+        "食材不足",
+        "原料不足"
+      ],
+      "exact": false
+    },
+    "hatchTitle": {
+      "area": "facility",
+      "positive": [
+        "孵化台",
+        "孵化の巣"
+      ],
+      "exact": true
+    },
+    "hatchInfo": {
+      "area": "hatchInfo",
+      "positive": [
+        "孵化効率"
+      ],
+      "exact": false
+    },
+    "produce": {
+      "area": "startAction",
+      "positive": [
+        "生産開始"
+      ],
+      "exact": true
+    },
+    "incubate": {
+      "area": "startAction",
+      "positive": [
+        "孵化開始"
+      ],
+      "exact": true
+    },
+    "duration": {
+      "area": "duration",
+      "positive": [
+        "分",
+        "秒",
+        "時",
+        "時間",
+        "分"
+      ],
+      "exact": false
+    },
+    "idleSlot": {
+      "area": "queue",
+      "positive": [
+        "待機中"
+      ],
+      "exact": true
+    },
+    "readySlot": {
+      "area": "queue",
+      "positive": [
+        "孵化完了",
+        "生産完了",
+        "製作完了"
+      ],
+      "exact": false
+    },
+    "resultClose": {
+      "area": "resultClose",
+      "positive": [
+        "空白部分をタップして閉じる"
+      ],
+      "exact": true
+    },
+    "resultTools": {
+      "area": "resultTools",
+      "positive": [
+        "一括放生",
+        "小屋を選択",
+        "詳細"
+      ],
+      "exact": false
+    },
+    "confirmCard": {
+      "area": "cardPrompt",
+      "positive": [
+        "確認"
+      ],
+      "negative": ["幻彩"],
+      "exact": true
+    },
+    "product0": {
+      "area": "product",
+      "positive": [
+        "塩"
+      ],
+      "exact": true
+    },
+    "product1": {
+      "area": "product",
+      "positive": [
+        "金麦粉"
+      ],
+      "exact": true
+    },
+    "product2": {
+      "area": "product",
+      "positive": [
+        "マッシュポテト"
+      ],
+      "exact": true
+    },
+    "product3": {
+      "area": "product",
+      "positive": [
+        "狼椒パウダー"
+      ],
+      "exact": true
+    },
+    "product4": {
+      "area": "product",
+      "positive": [
+        "トマトソース"
+      ],
+      "exact": true
+    },
+    "product5": {
+      "area": "product",
+      "positive": [
+        "コーン粉"
+      ],
+      "exact": true
+    },
+    "product6": {
+      "area": "product",
+      "positive": [
+        "パイパイ粉"
+      ],
+      "exact": true
+    },
+    "mailTitle": {
+      "area": "header",
+      "positive": [
+        "メール",
+        "メールボックス",
+        "受信箱",
+        "メール一覧"
+      ],
+      "negative": [
+        "未読メール",
+        "なし",
+        "ありません",
+        "削除",
+        "受取",
+        "添付",
+        "郵送",
+        "チャット"
+      ]
+    },
+    "empty": {
+      "area": "body",
+      "positive": [
+        "メールはありません",
+        "メールボックスは空",
+        "メールがありません",
+        "メールはありません",
+        "表示できるメールはありません",
+        "受信箱は空"
+      ]
+    },
+    "dailyTitle": {
+      "area": "header",
+      "positive": [
+        "活躍度",
+        "デイリー活躍",
+        "活躍",
+        "デイリー報酬",
+        "デイリー報酬",
+        "デイリー任務"
+      ],
+      "negative": [
+        "受取",
+        "現在",
+        "強化",
+        "残り",
+        "獲得",
+        "本日既に",
+        "イベント"
+      ]
+    },
+    "dailyPanel": {
+      "area": "dailyArea",
+      "positive": [
+        "デイリー活躍度",
+        "本日の活躍度",
+        "本日の活躍",
+        "毎日の活躍",
+        "デイリーミッション"
+      ],
+      "negative": [
+        "受取",
+        "完了",
+        "毎週",
+        "+"
+      ]
+    },
+    "menuTitle": {
+      "area": "bottom",
+      "positive": [
+        "星源の庭",
+        "星臨図鑑",
+        "ホーム中枢"
+      ]
+    },
+    "loading": {
+      "area": "footer",
+      "positive": [
+        "ロード中",
+        "ロード中",
+        "読み込み中",
+        "読み込み中",
+        "LOADING"
+      ]
+    },
+    "sproutCard": {
+      "area": "sproutLabel",
+      "positive": [
+        "芽吹の谷",
+        "芽吹の"
+      ]
+    },
+    "felisCard": {
+      "area": "felisLabel",
+      "positive": [
+        "都市国家フリス",
+        "都市国家"
+      ]
+    },
+    "worldTitle": {
+      "area": "header",
+      "positive": [
+        "世界マップ",
+        "ワールドマップ"
+      ],
+      "fragment": "ワールド"
+    },
+    "mapSwitch": {
+      "area": "changeWorld",
+      "positive": [
+        "世界マップ",
+        "ワールドマップ"
+      ],
+      "fragment": "ワールド"
+    },
+    "adventureMap": {
+      "area": "header",
+      "positive": [
+        "冒険マップ"
+      ]
+    },
+    "mapName.felis": {
+      "area": "activeRegion",
+      "positive": [
+        "都市国家フリス",
+        "フリス城",
+        "都市国家"
+      ]
+    },
+    "mapName.sprout-valley": {
+      "area": "activeRegion",
+      "positive": [
+        "芽吹の谷",
+        "芽吹の"
+      ]
+    },
+    "atlasTitle": {
+      "area": "header",
+      "positive": [
+        "世界マップ",
+        "マップ",
+        "芽吹の谷",
+        "星原マップ",
+        "冒険マップ",
+        "都市国家フリス",
+        "ワールドマップ"
+      ],
+      "negative": [
+        "探索度が",
+        "報酬",
+        "にワープ",
+        "解放条件"
+      ]
+    },
+    "localTitle": {
+      "area": "header",
+      "positive": [
+        "ローカルマップ",
+        "エリアマップ",
+        "エリア詳細",
+        "エリア探索",
+        "現在のエリア",
+        "階層選択"
+      ],
+      "negative": [
+        "移動"
+      ]
+    },
+    "mapTools": {
+      "area": "mapMargin",
+      "positive": [
+        "マップピン",
+        "ワープ地点",
+        "探索進捗",
+        "アイコン表示",
+        "マップ拡大",
+        "エリア切替",
+        "フィルター",
+        "探索完了"
+      ],
+      "negative": [
+        "戦闘",
+        "解放条件",
+        "任務追跡"
+      ]
+    },
+    "region": {
+      "area": "regionEntry",
+      "positive": [
+        "芽吹の谷",
+        "エリアマップ",
+        "エリア切替"
+      ],
+      "negative": [
+        "ワープ",
+        "解放",
+        "報酬"
+      ]
+    },
+    "world": {
+      "area": "mapMargin",
+      "positive": [
+        "世界マップ",
+        "マップに戻る",
+        "世界マップに戻る",
+        "ワールドマップ"
+      ],
+      "negative": [
+        "ゲームを終了",
+        "ゲーム終了"
+      ]
+    },
+    "customMarker": {
+      "area": "details",
+      "positive": [
+        "カスタムピン",
+        "ピンを追加",
+        "ピンを削除",
+        "ピン名",
+        "作成して追跡"
+      ]
+    },
+    "nodeOption": {
+      "area": "mapOptions",
+      "positive": [
+        "星脈ノード",
+        "簡易星脈",
+        "簡易ノード",
+        "ワープポイント",
+        "星脈",
+        "ノード",
+        "フリス市街星脈ノード",
+        "フリス市街・星脈ノード"
+      ],
+      "negative": [
+        "未解放",
+        "未開放",
+        "対決",
+        "ショップ",
+        "挑戦",
+        "移動",
+        "有料",
+        "消費",
+        "キボファイト"
+      ]
+    },
+    "otherOption": {
+      "area": "mapOptions",
+      "positive": [
+        "対決",
+        "キボ",
+        "秘境",
+        "ダンジョン",
+        "挑戦",
+        "ショップ"
+      ]
+    },
+    "teleportTitle": {
+      "area": "panelHeader",
+      "positive": [
+        "ワープ地点",
+        "転送装置",
+        "転送ノード",
+        "転送陣",
+        "ワープポイント",
+        "ゲート",
+        "簡易ノード",
+        "星脈ノード"
+      ],
+      "negative": [
+        "未解放",
+        "未開放",
+        "ワープできません"
+      ]
+    },
+    "transportCost": {
+      "area": "details",
+      "positive": [
+        "消費",
+        "費用",
+        "コスト",
+        "支払い",
+        "差し引く",
+        "有料",
+        "消費",
+        "消耗品",
+        "使用しますか",
+        "アイテム不足",
+        "未解放",
+        "未起動",
+        "未開放"
+      ],
+      "negative": [
+        "消費しません",
+        "消費不要"
+      ]
+    },
+    "teleport": {
+      "area": "teleportButton",
+      "positive": [
+        "ワープ",
+        "今すぐワープ",
+        "ワープ確認",
+        "ワープする",
+        "ファストトラベル"
+      ],
+      "negative": [
+        "費用",
+        "消費",
+        "有料",
+        "回数不足",
+        "未解放",
+        "できません",
+        "不可",
+        "ロック中",
+        "有効化",
+        "未起動",
+        "ワープ済み",
+        "解放",
+        "起動する",
+        "ワープできません",
+        "未開放",
+        "距離",
+        "レベル",
+        "開放済み",
+        "クールタイム",
+        "封鎖"
+      ],
+      "exact": true
+    },
+    "claim": {
+      "area": "rewardActions",
+      "positive": [
+        "受取",
+        "一括受取",
+        "すべて受取",
+        "全て受け取る",
+        "報酬受取",
+        "添付を受け取る",
+        "添付一括受取",
+        "報酬一括受取"
+      ],
+      "negative": [
+        "受取済み",
+        "受取済",
+        "不可",
+        "未達成",
+        "未完了",
+        "できません",
+        "なし",
+        "不足",
+        "必要",
+        "報酬プレビュー",
+        "解放",
+        "受取条件",
+        "受取上限",
+        "全て",
+        "未開放",
+        "回数",
+        "到達済み",
+        "有料",
+        "消費",
+        "獲得",
+        "残り",
+        "受取完了",
+        "完了",
+        "レベル"
+      ],
+      "exact": true
+    },
+    "claimed": {
+      "area": "rewardState",
+      "positive": [
+        "受取済み",
+        "全て受取済み",
+        "報酬受取済み",
+        "全て受取済",
+        "受取完了",
+        "受取済",
+        "受取完了",
+        "本日受取済み"
+      ],
+      "negative": [
+        "未受取",
+        "未受取あり",
+        "残り",
+        "受取可能",
+        "未受取あり",
+        "未完了"
+      ]
+    },
+    "unavailable": {
+      "area": "rewardState",
+      "positive": [
+        "受取可能な報酬がありません",
+        "受取不可",
+        "条件未達成",
+        "未達成",
+        "受取可能なものはありません",
+        "期限切れ",
+        "未完了"
+      ],
+      "negative": [
+        "未完了の任務"
+      ]
+    },
+    "subscriptionDays": {
+      "area": "subscriptionArea",
+      "positive": [
+        "定期購入残り"
+      ]
+    },
+    "subscriptionDelivery": {
+      "area": "subscriptionArea",
+      "positive": [
+        "タップして本日の特典を受け取る"
+      ],
+      "negative": [
+        "購入",
+        "再受取",
+        "更新",
+        "継続購入",
+        "加入",
+        "支払",
+        "消費"
+      ]
+    },
+    "receiptTitle": {
+      "area": "receiptHeader",
+      "positive": [
+        "獲得"
+      ],
+      "exact": true
+    },
+    "receiptBlank": {
+      "area": "receiptFooter",
+      "positive": [
+        "下の空白をタップして閉じる"
+      ],
+      "exact": true
+    },
+    "purchaseOffer": {
+      "area": "all",
+      "positive": [
+        "購入",
+        "再受取",
+        "更新",
+        "継続購入",
+        "加入",
+        "差し引く",
+        "消費",
+        "支払",
+        "チャージ",
+        "交換確認",
+        "使用しますか"
+      ]
+    },
+    "settlement": {
+      "area": "dialog",
+      "positive": [
+        "報酬獲得",
+        "獲得しました",
+        "受取成功",
+        "以下のアイテムを獲得",
+        "以下のアイテムを獲得",
+        "アイテム獲得",
+        "報酬精算"
+      ],
+      "negative": [
+        "消費",
+        "プレビュー",
+        "獲得可能",
+        "予定",
+        "確率",
+        "追加購入",
+        "完了後"
+      ]
+    },
+    "dismiss": {
+      "area": "dismissArea",
+      "positive": [
+        "空白をタップして閉じる",
+        "空白部分をタップして閉じる",
+        "タップして続行",
+        "タップして閉じる",
+        "空白をタップして続行",
+        "画面をタップ",
+        "受け取る",
+        "閉じる"
+      ],
+      "negative": [
+        "消費",
+        "購入",
+        "終了",
+        "ますか"
+      ]
+    },
+    "safeBlank": {
+      "area": "dismissArea",
+      "positive": [
+        "空白をタップして閉じる",
+        "タップして閉じる",
+        "空白部分をタップして閉じる",
+        "空白をタップして続行"
+      ],
+      "negative": [
+        "消費",
+        "購入",
+        "終了",
+        "ますか"
+      ]
+    },
+    "disconnected": {
+      "area": "dialog",
+      "positive": [
+        "接続切断",
+        "接続が切断",
+        "接続エラー",
+        "通信エラー",
+        "サーバーとの接続が切断",
+        "通信失敗",
+        "サーバーに再接続",
+        "タイムアウト"
+      ]
+    },
+    "reconnect": {
+      "area": "dialogButton",
+      "positive": [
+        "再接続",
+        "再接続",
+        "再ログイン",
+        "再ログイン",
+        "タップして再試行",
+        "リトライ"
+      ],
+      "negative": [
+        "購入",
+        "消費",
+        "消費"
+      ],
+      "exact": true
+    },
+    "defeatTitle": {
+      "area": "revivePanel",
+      "positive": [
+        "CHALLENGE FAILED",
+        "パーティを強化",
+        "以下の方法"
+      ]
+    },
+    "revive": {
+      "area": "reviveAction",
+      "positive": [
+        "蘇生",
+        "復活"
+      ],
+      "exact": true
+    },
+    "danger": {
+      "area": "dialog",
+      "positive": [
+        "購入",
+        "有料",
+        "消費",
+        "消費",
+        "差し引く",
+        "支払",
+        "チャージ",
+        "ゲーム終了",
+        "終了しますか",
+        "戻る",
+        "戻ります",
+        "タイトルに戻る",
+        "ダンジョンを離れる",
+        "ログアウト",
+        "削除",
+        "アイテム使用",
+        "交換する",
+        "交換に必要",
+        "交換確認",
+        "回数リセット",
+        "使用確認",
+        "使用する",
+        "消費確認",
+        "スタミナ回復",
+        "スタミナ補充",
+        "加入",
+        "破棄",
+        "アイテム提出",
+        "アイテム納品",
+        "提出確認",
+        "売却",
+        "分解"
+      ],
+      "negative": [
+        "消費しません",
+        "消費不要",
+        "差し引かれません",
+        "無料受取",
+        "購入済み"
+      ]
+    },
+    "notice": {
+      "area": "dialog",
+      "positive": [
+        "お知らせ",
+        "お知らせ詳細",
+        "イベント情報",
+        "アップデート情報",
+        "今日は表示しない",
+        "本日は表示しない",
+        "ログインボーナス",
+        "ログイン特典"
+      ],
+      "negative": [
+        "購入",
+        "消費"
+      ]
+    },
+    "maintenance": {
+      "area": "dialog",
+      "positive": [
+        "メンテナンス中",
+        "メンテナンスのお知らせ",
+        "メンテナンス情報"
+      ]
+    },
+    "combat": {
+      "area": "combatArea",
+      "positive": [
+        "戦闘離脱",
+        "戦闘中",
+        "戦闘残り時間",
+        "戦闘カウントダウン",
+        "ターゲットロック"
+      ],
+      "negative": [
+        "戦闘に入っていません",
+        "戦闘終了後",
+        "非戦闘",
+        "任務",
+        "戦闘中は",
+        "戦闘終了後"
+      ]
+    },
+    "interact": {
+      "area": "interactArea",
+      "positive": [
+        "インタラクト",
+        "調べる",
+        "話す",
+        "開放",
+        "採集",
+        "拾う"
+      ],
+      "negative": [
+        "消費",
+        "売却",
+        "必要",
+        "購入",
+        "戦闘中",
+        "有料",
+        "確認"
+      ]
+    },
+    "flying": {
+      "area": "rideArea",
+      "positive": [
+        "上昇",
+        "下降"
+      ]
+    },
+    "mounted": {
+      "area": "rideArea",
+      "positive": [
+        "降りる",
+        "ライド終了",
+        "ライド解除"
+      ]
+    },
+    "markerPanel": {
+      "area": "panelHeader",
+      "positive": [
+        "マップピンを作成",
+        "マーカーを作成",
+        "ピンを作成",
+        "ピンを設置",
+        "マークを作成",
+        "作成して追跡"
+      ]
+    }
+  }
+}

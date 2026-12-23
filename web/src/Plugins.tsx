@@ -1,5 +1,7 @@
-import { FileSymlink, Radar } from 'lucide-react'
-import { useSnapshot, useTaskActive } from './bridge'
+import { useState } from 'react'
+import { FileSymlink, Languages, Radar } from 'lucide-react'
+import { useActive, useSnapshot, useTaskActive } from './bridge'
+import { Dialog, report } from './ui'
 import { useWorkspace } from './workspace'
 import { icons } from './WorkflowRows'
 import { utilityKinds } from './workflowPlan'
@@ -7,15 +9,25 @@ import { t } from './text'
 import './plugins.css'
 import { visibleFeature } from './visibility'
 
-const kinds = ['patrol', 'farm', ...utilityKinds, 'convert', 'overlay'] as const
+const kinds = ['patrol', 'farm_shiny', 'farm', ...utilityKinds, 'convert', 'overlay'] as const
 
 export default function Plugins() {
-  const { disabledPlugins, togglePlugin, starting } = useWorkspace()
+  const { disabledPlugins, togglePlugin, starting, japanese, switchJapanese, settingsEdits, savingSettings, resources } = useWorkspace()
+  const [confirm, setConfirm] = useState(false)
+  const busy = useActive() || starting || savingSettings || resources.installing
   const locked = useTaskActive() || starting
   const overlay = useSnapshot()?.overlayOptions?.enabled
   return <div className="page page-scroll plugins">
     <p>{t('plugins.manage')}</p>
-    <div className="plugin-grid">{kinds.filter(visibleFeature).map(id => {
+    <div className="plugin-grid">
+      <section className="panel panel-section stack">
+        <div className="caption"><h2 className="h-stack"><Languages size={20}/>{t('jp.title')}</h2>
+          <label className="switch-field">{t(japanese ? 'plugins.on' : 'plugins.off')}
+            <input role="switch" type="checkbox" checked={japanese} aria-label={t('jp.title')} disabled={busy || !!settingsEdits}
+              onChange={() => japanese ? void switchJapanese(false).catch(report) : setConfirm(true)}/></label></div>
+        <p>{t(settingsEdits ? 'jp.saveFirst' : busy ? 'jp.busy' : 'jp.hint')}</p>
+      </section>
+      {kinds.filter(visibleFeature).map(id => {
       const Icon = id === 'overlay' ? Radar : id === 'convert' ? FileSymlink : icons[id]
       const on = !disabledPlugins.includes(id)
       return <section key={id} className="panel panel-section stack">
@@ -26,6 +38,10 @@ export default function Plugins() {
         <p>{t('wf.hint.' + id)}</p>
       </section>
     })}</div>
+    {confirm && <Dialog title={t('jp.title')} close={() => setConfirm(false)} footer={<>
+      <button className="button" onClick={() => setConfirm(false)}>{t('common.cancel')}</button>
+      <button className="button primary" disabled={busy} onClick={() => { setConfirm(false); void switchJapanese(true).catch(report) }}>{t('jp.enable')}</button>
+    </>}><p>{t('jp.warning')}</p></Dialog>}
     {locked && <p>{t('plugins.locked')}</p>}
   </div>
 }

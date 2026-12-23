@@ -9,6 +9,7 @@ public sealed partial class GameSession : IDisposable
     private readonly string? _modelRoot;
     private readonly GameVision _vision;
     private readonly DeliveryPopup _delivery = new();
+    private readonly HatchCard _card = new();
     private readonly MenuReturn _menu = new();
     private readonly Func<DeviceStatus> _device;
     private readonly Action<string> _startClient;
@@ -34,20 +35,43 @@ public sealed partial class GameSession : IDisposable
     internal FlightSpeed Speed { get; }
     public double? EffectiveFlightSpeed(long at) => Speed.Estimate == null ? null : Speed.Effective(at);
     public (int Milliseconds, double Meters) StationaryAdjustment(long now, double delta, int limitMs) =>
-        VerticalMotion.Adjustment(Speed, now, delta, limitMs);
+        VerticalMotion.Adjustment(Speed, now, delta, limitMs, Hud.Sprinting);
+    public double StationaryRise(long start, int milliseconds) =>
+        Speed.SurveyDelta(start, start, start + milliseconds, AltitudeMode.Stop, true,
+            Hud.Sprinting ? null : Speed.MeasuredRate(AltitudeMode.Stop, start));
     public void ConfirmLaunch(long at) => Speed.Launch(at);
     public SpatialTrack Spatial { get; }
     internal FlightHud Hud { get; }
     public string TargetMap { get; }
+    internal Func<string, RegionDecision?>? NavigationPolicy { get; }
+    public ReadText ReadHudText => _vision.ReadHudText;
     private readonly KiboSite[] _teleports;
     private readonly double _metersPerPixel;
 
     internal KiboSite? TeleportAt(WorldPoint point) => _teleports.FirstOrDefault(n =>
         point.DistanceTo(new(n.X * _metersPerPixel, n.Y * _metersPerPixel)) <= 1);
+    internal double? LaunchGround(WorldPoint here, Waypoint? departure)
+    {
+        double? landing = null;
+        if (departure is { BossName: null, Teleport: { } tp } && TeleportAt(tp) is { } site)
+        {
+            if (site.Landing is { } pad && site.LandingAltitude is double z && double.IsFinite(z) &&
+                Spatial.DistanceMeters(here, new(pad.X * _metersPerPixel, pad.Y * _metersPerPixel)) <= 2)
+                landing = z;
+            else if (Spatial.DistanceMeters(here, tp) <= 2)
+                landing = site.Altitude;
+        }
+        return Spatial.LaunchGround(here, landing);
+    }
+
     public PageNavigation Navigation { get; }
+    internal PinVision? Pin { get; }
     public NavMeshPack? NavMesh { get; }
     public MapLocator? Locator { get; }
     internal PatrolScanner? Scanner { get; }
+    internal Func<Frame, Scene, RunContext, bool>? FarmScan { get; set; }
+    private Farm.FarmVision? _farmView;
+    internal Farm.FarmVision FarmView => _farmView ??= new(Settings.GameLocale);
     public MapFix? CurrentMap { get; private set; }
     private long _mapFrame = -1;
     private MapFix? _mapResult;
@@ -74,15 +98,17 @@ public sealed partial class GameSession : IDisposable
     public GameSession(Settings settings, GameAssets assets, ReadText text,
         Func<DeviceStatus> device, Action<string> startClient, bool needMap,
         Func<Scene, InputAction?>? combat = null, TurnCalibration? calibration = null,
-        FlightSpeed? speed = null, Func<bool>? sprint = null, bool fight = false, bool enableScanner = true)
+        FlightSpeed? speed = null, Func<bool>? sprint = null, bool fight = false, bool enableScanner = true,
+        Func<string, RegionDecision?>? navigation = null)
     {
         _modelRoot = assets.ModelRoot;
         Settings = settings;
         Calibration = calibration ?? new(settings.TurnProfile());
         Speed = speed ?? new();
         Hud = new(text, settings.GameLocale, sprint);
-        Spatial = new(assets.Relief) { ClearPanel = Hud.ClearPanel };
+        Spatial = new(assets.Relief, assets.Atlas, assets.NavMesh) { ClearPanel = Hud.ClearPanel };
         TargetMap = assets.Atlas.Id;
+        NavigationPolicy = navigation;
         _teleports = assets.Teleports;
         _metersPerPixel = assets.Atlas.MetersPerPixel;
         _device = device;
@@ -92,6 +118,7 @@ public sealed partial class GameSession : IDisposable
         NavMesh = assets.NavMesh;
         Navigation = new(assets.Pages, settings);
         _vision = new GameVision(assets.VisualRoot, settings.GameLocale, text, assets.ModelRoot, assets.Pages, settings.OcrEngine);
+        if ((settings.RejoinFlight || settings.CalibrateFlight) && NavMesh?.Layers != null) Pin = PinVision.Open(assets.ModelRoot, _vision, settings.GameLocale);
         if (needMap && assets.MapPath != null)
         {
             Locator = assets.OpenLocator(settings);
@@ -108,13 +135,21 @@ public sealed partial class GameSession : IDisposable
         _mapResult = CurrentMap = null;
         ClearBossEvidence();
         _party = default;
-        _missingSlots = 0;
         _wipeUntil = _reviveUntil = 0;
         SpecialSeen = false;
+        _mobClearedAt = null;
         _lastWatch = -1;
+        _farmView?.ResetConfirm();
         _battleStart = 0;
+        ResetApproach();
+        _lastDecision = -1;
+        _relock.Reset(clearCooldown: true);
+        ResetWalkingLock();
+        _lookStep = 0;
+        _probeAfter = _lookAt = 0;
         Scanner?.Reset();
         _delivery.Reset();
+        _card.Reset();
         _menu.Reset();
         _waitUntil = _missingSince = _obscuredAt = _lastWindow = 0;
         _afterFrame = -1;
@@ -139,6 +174,19 @@ public sealed partial class GameSession : IDisposable
     public void Key(RunContext run, Scene scene, string binding, int settleMs = 320) =>
         Act(run, scene, new(InputKind.Tap, Settings.Bindings[binding], 60), settleMs);
 
+    public void QueueSearchTurn(Base.ActionScript script)
+    {
+        int step = (int)Math.Round(Math.Clamp(60 * Calibration.PixelsPerDegree, 360, 1400));
+        QueueTurn(script, step, 6, 115);
+    }
+
+    private static void QueueTurn(Base.ActionScript script, int dx, int parts, int settleMs)
+    {
+        for (int i = 0; i < parts; i++)
+            script.Add(new(InputKind.Turn, Value: dx / parts + (i == parts - 1 ? dx % parts : 0)),
+                i < parts - 1 ? 8 : settleMs);
+    }
+
     public bool Click(RunContext run, Scene scene, string hit, int settleMs = 320)
     {
         if (!scene.Hits.TryGetValue(hit, out var area)) return false;
@@ -148,9 +196,12 @@ public sealed partial class GameSession : IDisposable
 
     private void Interrupt(RunContext run, string reason)
     {
+        _card.Reset();
         if (reason != "farm.fighting")
         {
-            _missingSlots = 0;
+            if (_disengaged && InStationBattle) run.Release();
+            if (_station != null) ResetApproach();
+            _party.CancelPartial();
             ClearBossEvidence();
         }
         if (!_disengaged)
@@ -199,10 +250,12 @@ public sealed partial class GameSession : IDisposable
         bool awaitingReward = false, bool acceptTeleport = false, bool lookForInteraction = false, bool seekMap = false,
         bool inTransit = false, bool bossDetail = false, string? homeTarget = null, bool pendingCard = false,
         bool pendingHatchResult = false, bool insideMill = false, bool insideHatch = false, bool returningFromHarvest = false,
-        bool identifyingBuilding = false, Positioning? position = null, bool fighting = false, bool millLocal = false)
+        bool identifyingBuilding = false, Positioning? position = null, bool fighting = false, bool millLocal = false,
+        bool checkParty = false, bool readingPin = false, bool waitingPin = false)
     {
         CombatViewMissing = false;
         BlockedReason = null;
+        if (!pendingCard) _card.Reset();
         MinimumSettleMs = homeTarget is "ap.mill" or "ap.hatch" ? 1000 : 0;
         if (frame == null)
         {
@@ -229,48 +282,80 @@ public sealed partial class GameSession : IDisposable
         if (now < _waitUntil) return null;
         // A static window is a valid observation. It cannot confirm a change caused by a later command.
         if (frame.Sequence == _afterFrame && now - _waitUntil < 800) return null;
-        seekMap |= position?.InMap == true;
-        acceptTeleport |= position?.AwaitingDetail == true;
+        seekMap |= readingPin || position?.InMap == true;
+        acceptTeleport |= readingPin || position?.AwaitingDetail == true;
         string? target = homeTarget ?? (lookForInteraction ? "ap.interact" : Navigation.Goal ?? (seekMap ? "ap.map" : null));
         var scene = await _vision.ObserveAsync(frame, _previousPage, target, cancel,
-            position?.ReadDetail ?? (bossDetail ? TeleportRead.Boss : acceptTeleport ? TeleportRead.Options : TeleportRead.None),
-            _wipeUntil > now || _reviveClicks > 0, millLocal).ConfigureAwait(false);
+            readingPin ? TeleportRead.Marker : position?.ReadDetail ?? (bossDetail ? TeleportRead.Boss : acceptTeleport ? TeleportRead.Options : TeleportRead.None),
+            _wipeUntil > now || _reviveClicks > 0, millLocal, pendingCard).ConfigureAwait(false);
         if (millLocal && scene is { Page: "ap.mill", Overlay: null }) MinimumSettleMs = 330;
         CurrentMap = null;
-        if (seekMap && scene is { Page: "ap.unknown", Overlay: null } && Locator != null)
+        if (seekMap && scene is { Page: "ap.unknown", Overlay: null } && Locator != null &&
+            position?.WaitingForWorld(scene) != true)
         {
             CurrentMap = ReadMap(frame, scene, cancel);
             if (CurrentMap != null) scene = scene with { Page = "ap.map" };
         }
         cancel.ThrowIfCancellationRequested();
         if (!IsCurrent(frame)) return null;
+        if ((waitingPin || readingPin && now - _waitUntil < 1050) && scene is { Page: "ap.unknown", Overlay: null }) return null;
         _previousPage = scene.Page;
         if (_block != (scene.Overlay ?? scene.Page) || scene.InCombat) _block = null;
         run.Update(run.Live with { Page = scene.Page, Overlay = scene.Overlay ?? "",
             HeadingDeg = scene.HeadingDeg, CameraDeg = scene.CameraDeg,
             Steering = scene.Page == "ap.world" && scene.Overlay == null ? run.Live.Steering : null,
             Mounted = scene.Mounted, Flying = scene.Flying });
+        if (pendingCard && (scene.Overlay == "ap.cost" || scene.CardReview == "matched"))
+        {
+            var decision = _card.Observe(run.NowMs, scene.FrameId, scene.CardReview == "matched");
+            if (decision == HatchCard.Decision.Stop)
+            {
+                BlockedReason = "hatch.cardBlocked";
+                return null;
+            }
+            if (decision == HatchCard.Decision.Wait || scene.Overlay != "ap.cost")
+            {
+                run.Status("hatch.cardWatching");
+                _waitUntil = now + 200;
+                return null;
+            }
+            if (scene.Hits.ContainsKey("confirmCard"))
+                run.Log.Add("hatch.cardAllowed", $"{_card.Matches}/{_card.Samples}");
+        }
+        else _card.Reset();
         var delivery = _delivery.Observe(scene, frame.Content, run.NowMs, out var blank);
         if (delivery != DeliveryPopup.Decision.Other)
         {
             Interrupt(run, delivery == DeliveryPopup.Decision.Review ? "session.needsReview" :
+                scene.Overlay == "ap.monthlyReceipt" ? "session.monthlyReceipt" :
                 scene.Overlay == "ap.subscription" ? "session.subscription" : "session.receipt");
             _recovering = true;
             _waitUntil = run.NowMs + 260;
             if (delivery == DeliveryPopup.Decision.Close && _device().Foreground && IsCurrent(frame))
             {
                 Act(run, scene, new(InputKind.Click, From: blank), 950);
-                _delivery.Clicked(run.NowMs);
+                _delivery.Clicked(run.NowMs, scene.Overlay == "ap.monthlyReceipt");
             }
             return null;
         }
-        if (_fightMs > 0 && WatchBattle(frame, scene, run, cancel)) return null;
+        if (FarmScan?.Invoke(frame, scene, run) == true) return null;
+        if ((fighting || checkParty && !ReturningFromMob) && WatchParty(frame, scene, run, cancel,
+            scene is { Page: "ap.world", Overlay: null, MiniMap: not null, Mounted: false } &&
+                BossBar.SkillHudVisible(frame), false)) return null;
+        if ((_watch != null || _station != null || ReturningFromMob || FallenParty != 0) && WatchBattle(frame, scene, run, cancel))
+            return null;
         // Without a fighting owner a battle is an interruption: drop the controls and wait for it to end.
         if (scene.InCombat && !_fight)
         {
             Interrupt(run, "session.battle");
             _recovering = true;
             if (_combat?.Invoke(scene) is { } action) Act(run, scene, action, 100);
+            return null;
+        }
+        // An unrecognized selector is not a menu to dismiss.
+        if (position?.WaitForRegion(scene, run) == true)
+        {
+            _waitUntil = run.NowMs + 250;
             return null;
         }
         var menu = Locator == null ? MenuReturn.Action.Continue : _menu.Check(scene, run.NowMs);
@@ -321,7 +406,8 @@ public sealed partial class GameSession : IDisposable
         }
         // The teleport panel fades into artwork without a loading label. Do not send Escape into the transition.
         // A panel the caller is still working on goes through: its own checks retry a button that did not take.
-        if (inTransit && (scene.Overlay == "ap.teleport" && !acceptTeleport || scene is { Page: "ap.unknown", Overlay: null }))
+        if (inTransit && !scene.Hits.ContainsKey("danger") &&
+            (scene.Overlay == "ap.teleport" && !acceptTeleport || scene is { Page: "ap.unknown", Overlay: null }))
         {
             Interrupt(run, "nav.teleporting");
             _waitUntil = run.NowMs + 180;
@@ -353,6 +439,8 @@ public sealed partial class GameSession : IDisposable
         {
             if (pendingCard || pendingHatchResult)
             {
+                if (pendingCard && scene.Overlay == "ap.cost" && run.Live.Status != "session.needsReview")
+                    run.Log.Add("hatch.cardMissing", $"{scene.CardReview ?? "prompt"} / {frame.Content.Width}x{frame.Content.Height}");
                 run.Status("session.needsReview");
                 _waitUntil = now + 280;
                 return null;
@@ -421,12 +509,14 @@ public sealed partial class GameSession : IDisposable
     public void Dispose()
     {
         _watch?.Dispose();
+        _farmView?.Dispose();
         try { Spatial.Attach(null); }
         finally
         {
             try { Scanner?.Dispose(); }
             finally
             {
+                Pin?.Dispose();
                 _vision.Dispose();
                 Locator?.Dispose();
             }

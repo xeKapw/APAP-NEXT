@@ -4,25 +4,43 @@ namespace Apap.Games.AzurPromilia;
 
 public sealed record PatrolDuration(long DurationMs, int Samples)
 {
-    public static string Key(Route route, bool precise) =>
-        (route.SpatialVersion != null && precise ? "precise:" : "standard:") + route.ContentKey();
+    public static string Key(Route route) =>
+        (route.SpatialVersion != null && route.FlightReference == null ? "precise:" : "standard:") + route.ContentKey();
 
-    public static PatrolDuration For(Route route, bool precise, ILookup<string, long> history,
+    public static PatrolDuration For(Route route, ILookup<string, long> history,
         double walkingSpeed, double panel, TerrainGrid? terrain)
     {
-        var recent = history[Key(route, precise)].Take(5).ToArray();
+        var recent = history[Key(route)].Take(5).ToArray();
         if (recent.Length > 0) return new((long)Math.Round(recent.Average()), recent.Length);
 
-        double scale = Math.Clamp(panel / 900, .55, 1.85);
+        double scale = Math.Clamp(panel / FlightSpeed.ReferencePanel, .55, 1.85);
         double flightSpeed = (route.MapId == "felis" ? 6.7 : 7.6) * scale;
         var first = route.Points[0];
         double seconds = first.Teleport != null ? 16 : route.Flight ? 2 : 0;
         double? height = terrain?.Elevation(first.Position) + FlightHeight.GroundRise;
+        double outgoing = 0;
         for (int index = 0; index < route.Points.Length; index++)
         {
             var point = route.Points[index];
             double travel = index == 0 ? 0 : route.Points[index - 1].Position.DistanceTo(point.Position) /
                 (point.Travel == Travel.Air ? flightSpeed : walkingSpeed);
+            if (route.FlightReference != null)
+            {
+                // Timed actions belong to the departure point. A smooth hold overlaps the next leg.
+                seconds += Math.Max(travel, outgoing) + (point.DwellSeconds ?? 0);
+                int reference = Altitude.ReferenceIndex(point, index);
+                double? floor = point.HoldTarget?.AboveGround != null && reference < route.Points.Length
+                    ? terrain?.Elevation(route.Points[reference].Position) : null;
+                double? targetDelta = Altitude.Adjustment(point, height, floor);
+                double meters = targetDelta ?? FlightSpeed.Meters(point.AltitudeSeconds, point.AltitudeMode);
+                height += meters;
+                bool moving = point.AltitudeMode == AltitudeMode.Smooth && index + 1 < route.Points.Length;
+                double hold = meters == 0 && !targetDelta.HasValue ? Math.Abs(point.AltitudeSeconds) :
+                    Math.Abs(FlightSpeed.Seconds(meters / scale, moving ? AltitudeMode.Smooth : AltitudeMode.Stop));
+                outgoing = moving ? hold : 0;
+                if (!moving) seconds += hold;
+                continue;
+            }
             double vertical = 0;
             bool stationary = index == 0 || point.StationaryAltitude;
             if (route.SpatialVersion != null && point.Vertical is { } target)
@@ -30,10 +48,9 @@ public sealed record PatrolDuration(long DurationMs, int Samples)
                 var next = target.Absolute(terrain?.Elevation(point.Position));
                 if (next - height is double delta)
                 {
-                    var speed = FlightSpeed.PredictVerticalSpeed((int)Math.Round(panel),
-                        delta >= 0 ? VerticalDirection.Up : VerticalDirection.Down,
-                        stationary ? AltitudeMode.Stop : AltitudeMode.Smooth);
-                    if (speed.HasValue) vertical = Math.Max(0, Math.Abs(delta) - target.Tolerance) / Math.Abs(speed.Value);
+                    double distance = Math.Max(0, Math.Abs(delta) - target.Tolerance);
+                    vertical = Math.Abs(FlightSpeed.Seconds(Math.CopySign(distance / scale, delta),
+                        stationary ? AltitudeMode.Stop : AltitudeMode.Smooth));
                 }
                 height = next;
             }

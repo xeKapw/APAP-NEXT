@@ -2,8 +2,6 @@ using Apap.Core;
 
 namespace Apap.Games.AzurPromilia.Vision;
 
-public readonly record struct BossReading(int Dots, double? Ratio);
-
 public static class BossBar
 {
     public static bool SkillHudVisible(Frame frame)
@@ -27,16 +25,23 @@ public static class BossBar
     }
 
     // Fixed top HUD. Coordinates are relative to the captured game content.
-    public static BossReading? Read(Frame frame)
+    public static BossReading? Read(Frame frame, bool bossSite = false) =>
+        Read(frame, bossSite, out _);
+
+    internal static BossReading? Read(Frame frame, bool bossSite, out int pips)
     {
+        pips = 0;
         var rect = frame.Content;
         if (rect.Width < 640 || rect.Height < 360) return null;
         int X(int x) => rect.X + (int)Math.Round(rect.Width * (x / 1920d));
         int Y(int y) => rect.Y + (int)Math.Round(rect.Height * (y / 1080d));
-        int left = X(651), right = X(1271), top = Y(92), end = Y(103);
+        int left = X(BossReading.Left), right = X(BossReading.Right);
+        int top = Y(BossReading.Top), end = Y(BossReading.Bottom);
         int width = right - left, height = end - top;
         int redColumns = 0, start = -1, last = -1, track = 0, white = 0;
-        int breakTop = Y(116), breakEnd = Math.Max(breakTop + 1, Y(121));
+        int breakTop = Y(BreakTop), breakEnd = Math.Max(breakTop + 1, Y(BreakBottom));
+        int thinTop = Y(105), thinEnd = Math.Max(thinTop + 1, Y(107)), thinWhite = 0;
+        int minRed = bossSite ? 150 : 165;
         var pixels = frame.Pixels;
         for (int x = left; x < right; x++)
         {
@@ -45,7 +50,7 @@ public static class BossBar
             {
                 int i = y * frame.Stride + x * 4;
                 int b = pixels[i], g = pixels[i + 1], r = pixels[i + 2];
-                if (r >= 165 && r - g >= 42 && r - b >= 30) red++;
+                if (r >= minRed && r - g >= 42 && r - b >= 30) red++;
                 else
                 {
                     int max = Math.Max(r, Math.Max(g,b));
@@ -58,6 +63,16 @@ public static class BossBar
                 if (start < 0) start = x;
                 last = x;
                 redColumns++;
+            }
+            if (bossSite)
+            {
+                int light = 0;
+                for (int y = thinTop; y < thinEnd; y++)
+                {
+                    int i = y * frame.Stride + x * 4;
+                    if (Math.Min(pixels[i], Math.Min(pixels[i + 1], pixels[i + 2])) >= 180) light++;
+                }
+                if (light >= (thinEnd - thinTop) * .45) thinWhite++;
             }
             for (int y = breakTop; y < breakEnd; y++)
             {
@@ -108,14 +123,48 @@ public static class BossBar
             return leftEdge && rightEdge;
         }
 
-        int dots = (Pip(1221) ? 1 : 0) + (Pip(1241) ? 1 : 0) + (Pip(1261) ? 1 : 0);
+        int dots = 0;
+        for (int i = 0; i < 3; i++)
+            if (Pip(1221 + 20 * i)) { pips |= 1 << i; dots++; }
         bool anchored = start >= 0 && start - left < Math.Max(10, width * .12)
             && redColumns >= (last - start + 1) * .8;
+        // A known boss site can have one bar and no pips. The break gauge may
+        // be empty, so it only corroborates a sliver, never gates a regular fill.
         bool regular = anchored && redColumns >= Math.Max(12, width * .03)
-            && track >= width * .60 && white >= width * .05;
-        if (!regular && dots < 2 && !(dots == 1 && (white >= 6 || anchored && redColumns >= 2)))
+            && (bossSite || track >= width * .60 && white >= width * .05);
+        bool sliver = bossSite && anchored && redColumns >= 2 && track >= width * .60 &&
+            (thinWhite >= 6 || white >= width * .05);
+        bool pip = dots == 1 && (white >= 6 || anchored && redColumns >= 2 ||
+            bossSite && (thinWhite >= 6 || track >= width * .30));
+        if (!regular && !sliver && dots < 2 && !pip)
             return null;
         double? ratio = anchored && redColumns >= 2 ? (last - left + 1d) / width : null;
         return new BossReading(dots, ratio);
+    }
+
+    internal const int BreakTop = 116, BreakBottom = 121;
+
+    // Diagnostic only. The two ornaments interrupt the fill. Track the end
+    // of the left-aligned strip, ignoring isolated highlights beyond it.
+    internal static double BreakRatio(Frame frame, PixelRect slot)
+    {
+        int end = 0, run = 0;
+        int gap = Math.Max(3, (int)Math.Round(slot.Width * .035));
+        int needed = Math.Max(2, slot.Width / 150);
+        var pixels = frame.Pixels;
+        for (int x = 0; x < slot.Width && x - end <= gap; x++)
+        {
+            int bright = 0;
+            for (int y = slot.Y; y < slot.Bottom; y++)
+            {
+                int i = y * frame.Stride + (slot.X + x) * 4;
+                int b = pixels[i], g = pixels[i + 1], r = pixels[i + 2];
+                int min = Math.Min(r, Math.Min(g, b));
+                if (min >= 185 && Math.Max(r, Math.Max(g, b)) - min <= 35) bright++;
+            }
+            run = bright * 2 >= slot.Height ? run + 1 : 0;
+            if (run >= needed) end = x + 1;
+        }
+        return slot.Width == 0 ? 0 : (double)end / slot.Width;
     }
 }

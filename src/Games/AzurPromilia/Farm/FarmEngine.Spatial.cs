@@ -17,7 +17,6 @@ public sealed partial class FarmEngine
     private void ConfigureFlight()
     {
         _game.Spatial.Requested |= SpatialFields.Panel;
-        if (!_bindings.PreciseFlight) return;
         _height = FlightHeight.Attach(_game.Spatial, _game.Speed);
     }
 
@@ -36,37 +35,39 @@ public sealed partial class FarmEngine
         if (index == _goalIndex) return _goalZ;
         var point = _route.Points[index];
         _goalIndex = index;
-        return _goalZ = point.Vertical?.Absolute(point.Vertical.AboveGround.HasValue
-            ? _game.Spatial.Elevation(point.Position) : null);
+        return _goalZ = _game.Spatial.TargetZ(point);
     }
 
     private bool FreshFix(long now, long since) => _located && _picture is { } frame && _game.IsCurrent(frame) &&
         frame.CapturedMs == _lastFixAt && FarmGuard.LaunchFix(now, _lastFixAt, since);
 
+    private double? LaunchFloor() => _game.LaunchGround(_here, _departure ? _route.Points[0] : null);
+
     private bool RecordGround(RunContext run)
     {
         // Every launch, including retries after a fight, starts from this measured XY.
         _groundAt = _lastFixAt;
-        _ground = !_flying && !run.Live.Mounted ? _game.Spatial.Elevation(_here) : null;
-        return _ground is double z && double.IsFinite(z) && _bindings.TakeoffRise is >= 0 and <= 100;
+        _ground = !_flying && !run.Live.Mounted ? LaunchFloor() : null;
+        return _ground is double z && double.IsFinite(z);
     }
 
     private FarmStep BeginFlight(RunContext run, long now, bool recovery)
     {
         // The optional first Z is a target, never a launch measurement.
         bool airArrival = CheckingArrival && _flying;
-        double? floor = airArrival ? _game.Spatial.Elevation(_here)
+        double? floor = airArrival ? LaunchFloor()
             : now - _groundAt is >= 0 and <= 3500 ? _ground : null;
-        double? rise = airArrival ? _bindings.AirTeleportRise : _bindings.TakeoffRise;
-        if (floor is not double z || !double.IsFinite(z) || rise is not (>= 0 and <= 100))
+        if (floor is not double z || !double.IsFinite(z))
             return Failed(run, "nav.heightUnavailable");
         if (!airArrival) _game.Speed.Launch(_groundAt);
-        _height?.Launch(z, rise);
-        _plannedZ = z + rise;
+        var launch = FlightHeight.Begin(_height, z, airArrival);
+        _plannedZ = launch.Start;
         if (_departure)
         {
             var origin = _route.Points[0];
-            _departureZ = origin.Vertical == null ? _plannedZ + (airArrival ? 3 : 0) : GoalZ(0);
+            _departureZ = origin.Vertical == null ? _plannedZ + launch.Lift : GoalZ(0);
+            if (_departureZ.HasValue && _plannedZ is double start)
+                _departureZ = FlightHeight.DepartureGoal(_departureZ, start, launch.Lift, z);
         }
         // After landing the previous waypoint's planned clearance no longer exists.
         _launchClearance = null;
@@ -120,7 +121,7 @@ public sealed partial class FarmEngine
         }
         var point = _route.Points[_departure ? 0 : _index];
         double? goal = _departure ? _departureZ : GoalZ(_index);
-        double? predicted = _bindings.PreciseFlight ? _height?.Read(now).Z : null;
+        double? predicted = _height?.Read(now).Z;
         if (goal is not double target || (predicted ?? _plannedZ) is not double start)
             return Failed(run, "nav.heightUnavailable");
         bool inside = _departure ? _here.DistanceTo(point.Position) <= point.Radius : reached;
@@ -142,20 +143,20 @@ public sealed partial class FarmEngine
         if (_verticalAt == 0)
         {
             if (VerticalMotion.Plan(_game.Speed, now, delta, point.Vertical?.Tolerance ?? .1,
-                _adjustments, !inside) is not double seconds) return Failed(run, "nav.heightUnavailable");
-            if (seconds == 0)
+                _adjustments, !inside, _game.Hud.Sprinting) is not { } plan) return Failed(run, "nav.heightUnavailable");
+            if (plan.Seconds == 0)
             {
                 if (!_departure) return null;
                 _departure = false;
                 _adjustments = 0;
                 return FarmStep.Running;
             }
-            _vertical.Start(seconds);
+            _vertical.StartDistance(plan);
             _verticalAt = now;
             _adjustments++;
-            run.Log.Add("nav.flightHold", $"point={(_departure ? 1 : _index + 1)} precise={predicted.HasValue} target={target:F2} delta={delta:F2} hold={seconds:F3}s");
+            run.Log.Add("nav.flightHold", $"point={(_departure ? 1 : _index + 1)} precise={predicted.HasValue} target={target:F2} delta={delta:F2} hold={plan.Seconds:F3}s");
         }
-        else if (_vertical.Pending && predicted.HasValue && (_vertical.Ascending ? delta <= 0 : delta >= 0))
+        else if (_vertical.Pending && predicted.HasValue && _vertical.Reached(delta))
         {
             run.Send(Drop(_vertical.Ascending ? "jump" : "descend"));
             _vertical.Cancel();
@@ -167,7 +168,7 @@ public sealed partial class FarmEngine
             _stuck.Pause(now / 1000d);
             bool up = _vertical.Ascending;
             run.Send(Hold(up ? "jump" : "descend", ms));
-            _height?.Hold(now, ms, up ? VerticalDirection.Up : VerticalDirection.Down, AltitudeMode.Stop);
+            _vertical.TrackHold(_height, now, ms);
             run.Status(up ? "nav.ascend" : "nav.descend");
             return FarmStep.Running;
         }

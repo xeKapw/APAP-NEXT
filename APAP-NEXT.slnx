@@ -4,6 +4,7 @@
     <Project Path="src/Windows/Windows.csproj" />
     <Project Path="src/Games/AzurPromilia/AzurPromilia.csproj" />
     <Project Path="src/Plugins/Patrol/Patrol.csproj" />
+    <Project Path="src/Plugins/JapaneseClient/JapaneseClient.csproj" />
     <Project Path="src/Plugins/Farm/Farm.csproj" />
     <Project Path="src/Plugins/Rewards/Rewards.csproj" />
     <Project Path="src/Plugins/Home/Home.csproj" />

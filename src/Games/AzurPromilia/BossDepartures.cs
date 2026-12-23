@@ -22,7 +22,7 @@ internal sealed record BossDepartures(string MapId, string Revision, double Mete
         var options = Sites.Where(s => s != null && !string.IsNullOrWhiteSpace(s.Name) && s.Name.Length <= 64 &&
             s.Samples >= 3 && atlas.Contains(s.Pin) && atlas.Contains(s.Landing) &&
             s.Pin.DistanceTo(first.Position) < .25 && s.Pin.DistanceTo(s.Landing) <= 100 &&
-            first.Interaction.EndsWith(s.Name, StringComparison.Ordinal)).Take(2).ToArray();
+            ChineseText.Simplify(first.Interaction).EndsWith(ChineseText.Simplify(s.Name), StringComparison.Ordinal)).Take(2).ToArray();
         if (options.Length != 1) return route;
         var site = options[0];
         var points = route.Points.ToArray();
@@ -52,12 +52,14 @@ internal static class DepartureCheck
 
     internal static bool LabelMatches(IReadOnlyList<string> labels, string bossName)
     {
-        string target = TextMatch.Compact(bossName);
+        string target = ChineseText.Simplify(TextMatch.Compact(bossName));
         if (target.Length == 0) return false;
         string? clipped = target.Length >= 3 ? target[1..] : null;
-        return labels.Any(text =>
-            Names(text, target) ||
-            clipped != null && text.Contains(clipped, StringComparison.Ordinal));
+        return labels.Any(label =>
+        {
+            string text = ChineseText.Simplify(label);
+            return Names(text, target) || clipped != null && text.Contains(clipped, StringComparison.Ordinal);
+        });
     }
 
     private static bool Names(string text, string name)

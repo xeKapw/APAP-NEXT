@@ -10,6 +10,115 @@ internal static partial class Program
 {
     private static void BossCamping()
     {
+        var strip = new BossReading(0, .1);
+        Check(BossOutcome.Continues(strip, true, true) && !BossOutcome.Continues(strip, true, false) &&
+            !BossOutcome.Continues(strip, false, true) && !BossOutcome.Continues(new(1, null), true, true),
+            "only an engaged locked single bar can bridge a short generic contour");
+        Check(BossOutcome.MayReview(0, .25, true, true, false, 1600) &&
+            !BossOutcome.MayReview(0, null, true, true, false, 3200, true),
+            "no pips is valid for a single bar but never evidence of zero health");
+        var phase = new BossPhase();
+        phase.Observe(3, .01);
+        phase.Observe(2, 1);
+        phase.Observe(2, .04);
+        phase.Observe(0, .02);
+        phase.Observe(1, .01);
+        Check(phase.AwaitingRefill, "losing pips on an old sliver does not prove a new final bar");
+        phase.Observe(1, .98);
+        Check(!phase.AwaitingRefill, "a visible final refill resolves a three-bar transition");
+        phase.Observe(2, .66);
+        phase.Observe(0, .62);
+        Check(phase.AwaitingRefill, "a pip dropout on a healthy bar is not a refill");
+        phase.Observe(1, .67);
+        Check(phase.AwaitingRefill, "a few extra fill columns cannot confirm a new bar");
+        phase.Observe(2, null);
+        phase.Observe(1, .63);
+        Check(phase.AwaitingRefill, "pip-only observations preserve the previous measurable bar");
+        phase.Observe(2, .03);
+        phase.Observe(2, null);
+        phase.Observe(0, .95);
+        Check(!phase.AwaitingRefill, "a clear refill can be recognized without a final pip");
+        phase.Observe(2, null);
+        phase.Observe(1, .29);
+        Check(phase.AwaitingRefill, "a new ambiguous multi-bar reading still requires a refill");
+        Check(strip.MatchesFill(651, 97, 62) && strip.MatchesFill(653, 94, 59) &&
+            !strip.MatchesFill(651, 167, 62) && !strip.MatchesFill(832, 97, 62) &&
+            !strip.MatchesFill(651, 97, 29) && !new BossReading(1, null).MatchesFill(651, 97, 62),
+            "only the matching native top fill is fixed, including a short bar with no remaining pips");
+        var evidence = new ShinyBossEvidence();
+        evidence.BreakObservation(new BossReading(2, .67));
+        evidence.BreakObservation();
+        evidence.Read(10, 1, .66, true, true);
+        evidence.Read(20, 1, .07, true, true);
+        Check(!evidence.Pending, "S keeps a multi-bar sighting across an add or an opening retry");
+        evidence.BreakObservation(new BossReading(1, .98));
+        evidence.Read(30, 1, .06, false, true);
+        Check(!evidence.Pending, "a refill during search does not start combat");
+        evidence.Read(40, 1, .05, true, true);
+        Check(evidence.Pending, "the refilled bar can later be confirmed by a new locked fight");
+        evidence = default;
+        evidence.Read(100, 2, .04, true, true);
+        evidence.BreakObservation();
+        evidence.Read(200, 0, .01, true, true);
+        Check(!evidence.Pending, "a HUD gap cannot turn an obscured second pip into a single-bar finish");
+        evidence.Read(300, 1, .98, true, true);
+        evidence.Read(400, 1, .09, false, true);
+        Check(evidence.Pending, "a refilled last bar can fall to a sliver");
+        evidence.BreakObservation();
+        Check(!evidence.Pending, "a HUD gap discards an unconfirmed terminal reading");
+        evidence.Read(440, 1, .08, false, true);
+        Check(!evidence.Pending, "combat cannot be borrowed from before a HUD gap");
+        evidence.Read(470, 1, .08, true, true);
+        Check(evidence.Pending, "a new locked fight can confirm its own final segment");
+        evidence.Read(500, 1, null, true, true);
+        Check(!evidence.Pending, "a remaining pip without readable HP blocks the earlier candidate");
+        foreach (var (dots, health, fighting, locked) in new[] {
+            (2, .01, true, true), (1, .26, true, true), (1, .01, false, true), (1, .01, true, false) })
+        {
+            evidence = default;
+            evidence.Read(1000, dots, health, fighting, locked);
+            Check(!evidence.Pending, "S only keeps a locked terminal bar in combat");
+        }
+        evidence.Read(1000, 1, .25, true, true);
+        for (int t = 1100; t <= 2600; t += 100) evidence.Missing(t, false, false, false);
+        Check(!evidence.Confirmed(2600, 3, false), "1.5 s of clean evidence is insufficient");
+        evidence.Missing(2700, false, false, false);
+        Check(evidence.Confirmed(2700, 3, false) && !evidence.Confirmed(2701, 3, false) &&
+            !evidence.Confirmed(2700, 2, false) && !evidence.Confirmed(2700, 3, true),
+            "S needs a current sample, full residual checks and no new lock");
+        evidence.Read(2800, 1, .83, true, true);
+        Check(!evidence.Pending, "a bar refill cancels the old terminal reading");
+        evidence.Read(3000, 1, .05, true, true);
+        evidence.Missing(4201, false, false, false);
+        Check(!evidence.Pending, "missing observations cannot confirm a boss");
+        evidence.Read(5000, 0, .05, true, true);
+        for (int t = 5100; t <= 10300; t += 100)
+            evidence.Missing(t, false, false, t == 6000);
+        Check(evidence.Confirmed(10300, 3, false), "a brief combo can decay within the existing residual window");
+        evidence.Missing(10400, false, false, false);
+        Check(!evidence.Pending, "an expired check never creates a late S kill");
+        evidence.Read(11000, 0, .1, true, true);
+        evidence.Missing(11200, false, true, false);
+        evidence.Missing(11400, false, false, false);
+        Check(evidence.Pending && !evidence.Confirmed(11400, 3, false), "a fading star contributes no clear time");
+        evidence.Missing(11600, false, true, false);
+        Check(!evidence.Pending, "a new lock cancels the earlier boss observation");
+        evidence.Read(12000, 0, .45, true, true);
+        evidence.Read(12200, 0, .12, false, true);
+        evidence.Read(12400, 0, .04, false, true);
+        Check(evidence.Pending, "a continuously locked shrinking strip can outlive the generic combat contour");
+        evidence.Read(12600, 0, .24, false, true);
+        Check(!evidence.Pending, "a refill cannot borrow prior combat");
+        evidence.Read(13000, 1, .48, true, true);
+        evidence.Read(13200, 0, .10, false, true);
+        Check(!evidence.Pending, "a new pip count requires its own combat evidence");
+        evidence.Read(14000, 0, .38, true, true);
+        evidence.Missing(14200, false, false, false);
+        evidence.Read(14400, 0, .06, false, true);
+        Check(!evidence.Pending, "a missing sample breaks the borrowed combat chain");
+        evidence.Read(15000, 0, .38, true, true);
+        evidence.Read(16201, 0, .06, false, true);
+        Check(!evidence.Pending, "a long gap also breaks the chain without an explicit missing sample");
         var party = new PartyEvidence();
         party.SuspectWipe(.03,0,0);
         Check(!party.Alive, "unknown team health cannot confirm a kill");
@@ -24,6 +133,22 @@ internal static partial class Program
         Check(party.Partial(2) && !PartyEvidence.RecoveredSlots(party.Fallen,.7,.2,.4), "two fallen require both recovered");
         Check(PartyEvidence.RecoveredSlots(party.Fallen,.7,.21,.4), "same slots recovered");
         Check(party.SuspectWipe(0,0,0) && !party.Partial(1), "wipe precedes partial recovery");
+        party.SuspectWipe(.8, 0, .4);
+        Check(!party.ConfirmPartial(1, 1, 1000) && party.CheckingPartial &&
+            !party.ConfirmPartial(1, 1, 1400) && !party.ConfirmPartial(1, 2, 1319),
+            "a static reading or a short flicker cannot start healing");
+        party.SuspectWipe(.8, .5, 0);
+        Check(!party.ConfirmPartial(1, 3, 1320) && !party.ConfirmPartial(1, 4, 1639) &&
+            party.ConfirmPartial(1, 5, 1640) && party.Fallen == 4 && !party.CheckingPartial,
+            "changing casualties restarts the 320 ms check for the same slots");
+        party.ConfirmPartial(1, 6, 1700);
+        party.CancelPartial();
+        Check(!party.ConfirmPartial(1, 7, 2100) && !party.ConfirmPartial(2, 8, 2450) && !party.CheckingPartial,
+            "station exit, hidden HUD or a higher threshold cancels a pending check");
+        party.SuspectWipe(0, .5, 0);
+        party.ConfirmPartial(2, 9, 2800);
+        Check(party.SuspectWipe(0, 0, 0) && !party.ConfirmPartial(2, 10, 3200) && !party.CheckingPartial,
+            "a full wipe during the check supersedes partial healing");
         var start = new WorldPoint(150,150);
         var line = new Route("r","r","m","1",1,[new(150,150,Teleport:start)]);
         Check(line.HealingPin(null) == start, "ordinary start pin");

@@ -23,6 +23,7 @@ public sealed class Workshop
     private readonly string _game;
     private readonly Version _version;
     private readonly string _locale;
+    private readonly string? _routeLocale;
     private readonly Action<PackManifest, string> _inspect;
     private readonly RecentLog _log;
     private Shelf _shelf;
@@ -31,11 +32,12 @@ public sealed class Workshop
     private string Cached => Path.Combine(_root, "catalog.json");
 
     public Workshop(string root, string game, Version version, string locale,
-        Action<PackManifest, string> inspect, RecentLog log)
+        Action<PackManifest, string> inspect, RecentLog log, string? routeLocale = null)
     {
         _root = Directory.CreateDirectory(root).FullName;
         _game = game;
         _locale = locale;
+        _routeLocale = routeLocale;
         _version = version;
         _log = log;
         _inspect = inspect;
@@ -213,7 +215,7 @@ public sealed class Workshop
                     (p.Manifest.Id != pack.Id || p.Manifest.Type != pack.Type)))
                 throw new DataError("pack.versionConflict");
             _inspect(pack, path);
-        });
+        }, _routeLocale);
         var next = _shelf.Versions;
         if (!next.Any(x => x.Manifest.Id == spec.Id && x.Manifest.Version == spec.Version))
             next = [.. next, new(spec, hash, remote == null ? "local" : "catalog")];
@@ -225,7 +227,7 @@ public sealed class Workshop
         var existing = Find(id, version);
         if (_shelf.Blocked.Contains(new(id, version))) throw new DataError("pack.disabled");
         var path = DirectoryFor(id, version);
-        var spec = PackFiles.Check(path, _game, _version, _locale);
+        var spec = PackFiles.Check(path, _game, _version, _locale, _routeLocale);
         if (spec.Id != id || spec.Version != version || PackFiles.Digest(Path.Combine(path, "manifest.json")) != existing.Hash)
             throw new DataError("pack.digest");
         _inspect(spec, path);

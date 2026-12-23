@@ -22,6 +22,7 @@ internal sealed class FlightHud(ReadText read, string locale, Func<bool>? sprint
         _capture == frame.CaptureId && _panel is { } p && frame.CapturedMs - p.At is >= 0 and <= 3500 ? p : null;
 
     // Only return a calibration sample once, and only if its source frame qualified.
+    internal bool Sprinting { get; private set; }
     public (double? Food, (int Speed, long At)? Sample) Observe(Frame frame, Scene scene, CancellationToken token,
         bool calibrating = false, bool cruising = false, bool lightEffect = false)
     {
@@ -32,7 +33,8 @@ internal sealed class FlightHud(ReadText read, string locale, Func<bool>? sprint
             _capture = frame.CaptureId;
             _next = 0;
         }
-        if (sprint?.Invoke() == true) _blockedUntil = now + 3000;
+        Sprinting = sprint?.Invoke() == true;
+        if (Sprinting) _blockedUntil = now + 3000;
         if (!scene.Flying || scene.InCombat || scene.Page != "ap.world" || scene.Overlay != null ||
             now < _blockedUntil || lightEffect || token.IsCancellationRequested)
         {

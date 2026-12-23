@@ -3,11 +3,11 @@
   "name": "009 瀑布湖",
   "mapId": "felis",
   "mapVersion": "1",
-  "revision": 2,
+  "revision": 3,
   "points": [
     {
-      "x": 855.7408936,
-      "y": 1685.0266736,
+      "x": 853.062057,
+      "y": 1681.11993008,
       "kind": "takeoff",
       "radius": 16,
       "layer": 0,
@@ -17,10 +17,8 @@
         "x": 855.7408936,
         "y": 1685.0266736
       },
-      "vertical": {
-        "z": 241.1,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 2.52122383,
+      "altitudeMode": "smooth"
     },
     {
       "x": 836.49010888,
@@ -29,10 +27,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 254.15,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 853.62934845,
@@ -41,10 +37,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 254.15,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 885.52737765,
@@ -53,10 +47,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 254.15,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 930.7559265,
@@ -65,10 +57,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 254.15,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 908.17044087,
@@ -77,10 +67,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 254.15,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 12.7,
+      "altitudeMode": "smooth"
     },
     {
       "x": 890.36745043,
@@ -89,10 +77,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 331.28,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 868.38005513,
@@ -102,10 +88,8 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 1",
-      "vertical": {
-        "z": 331.28,
-        "tolerance": 1
-      }
+      "altitudeSeconds": -3,
+      "altitudeMode": "smooth"
     },
     {
       "x": 848.34792138,
@@ -114,10 +98,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 314.25,
-        "tolerance": 1
-      }
+      "altitudeSeconds": -10,
+      "altitudeMode": "smooth"
     },
     {
       "x": 782.65207286,
@@ -127,10 +109,8 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 2",
-      "vertical": {
-        "z": 254.8,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 715.723616,
@@ -139,10 +119,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 254.8,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 712.391092,
@@ -151,10 +129,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 254.8,
-        "tolerance": 1
-      }
+      "altitudeSeconds": -2,
+      "altitudeMode": "smooth"
     },
     {
       "x": 768.531304,
@@ -163,10 +139,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 243.83,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 816.22822986,
@@ -175,10 +149,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 243.83,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 2.5,
+      "altitudeMode": "smooth"
     },
     {
       "x": 867.34295556,
@@ -187,10 +159,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 257.62,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 905.59863077,
@@ -199,10 +169,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 257.62,
-        "tolerance": 1
-      }
+      "altitudeSeconds": -2.7,
+      "altitudeMode": "smooth"
     },
     {
       "x": 956.39188021,
@@ -211,10 +179,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 242.41,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 1037.7223388,
@@ -224,10 +190,8 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 5",
-      "vertical": {
-        "z": 242.41,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 3.7,
+      "altitudeMode": "smooth"
     },
     {
       "x": 964.0222888,
@@ -237,10 +201,8 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 6",
-      "vertical": {
-        "z": 263.65,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 1000.82979757,
@@ -249,10 +211,8 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "vertical": {
-        "z": 263.65,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     },
     {
       "x": 990.9388288,
@@ -262,18 +222,16 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 7",
-      "vertical": {
-        "z": 263.65,
-        "tolerance": 1
-      }
+      "altitudeSeconds": 0,
+      "altitudeMode": "stop"
     }
   ],
   "fences": [],
   "roads": [],
   "loop": false,
   "flight": true,
-  "previewOnly": true,
   "sourceId": "felis-009",
   "spatialVersion": 1,
-  "purpose": "patrol"
+  "purpose": "patrol",
+  "flightReference": 900
 }

@@ -33,12 +33,24 @@ internal static partial class Program
         var ground = new Route("line", "route", "felis", "1", 1, [new(0, 0), new(30, 40)]);
         var flight = ground with { Flight = true, SpatialVersion = 1,
             Points = [new(0, 0, Teleport: new(0, 0)), new(67, 0, Travel: Travel.Air, DwellSeconds: 4)] };
-        string fast = PatrolDuration.Key(flight, false);
+        var timed = flight with { FlightReference = FlightSpeed.ReferencePanel };
+        string fast = PatrolDuration.Key(timed);
         var history = new long[] { 10000, 20000, 30000, 40000, 50000, 90000 }.ToLookup(_ => fast);
-        PatrolDuration Time(Route route, bool precise = false) => PatrolDuration.For(route, precise, history, 5, 900, null);
-        Check(Time(flight) == new PatrolDuration(30000, 5), "use only the newest five matching samples");
-        Check(Time(flight with { Revision = 2, Id = "copy" }).Samples == 5, "content-equivalent copy");
-        Check(Time(flight, true) == new PatrolDuration(30000, 0), "different mode uses flight, teleport and dwell fallback");
+        PatrolDuration Time(Route route, int panel = 900) => PatrolDuration.For(route, history, 5, panel, null);
+        Check(Time(timed) == new PatrolDuration(30000, 5), "use only the newest five matching samples");
+        Check(Time(timed with { Revision = 2, Id = "copy" }).Samples == 5, "content-equivalent copy");
+        Check(Time(flight) == new PatrolDuration(30000, 0), "different mode uses flight, teleport and dwell fallback");
+        var start = timed.Points[0] with { Kind = WaypointKind.Takeoff, AltitudeSeconds = 4 };
+        var hold = timed with { Points = [start, timed.Points[1]] };
+        Check(Time(hold with { Points = [start with { AltitudeSeconds = -65 }, timed.Points[1]] }).DurationMs == 95000,
+            "patrol estimate includes the entire long descent");
+        var moving = hold with { Points = [start with { AltitudeMode = AltitudeMode.Smooth }, timed.Points[1]] };
+        Check(Time(hold).DurationMs == 34000 && Time(moving).DurationMs == 30000 &&
+            Time(hold, 800).DurationMs - Time(moving, 800).DurationMs > 4000,
+            "900-speed hold adds time at rest and overlaps the outgoing leg in flight");
+        Check(Time(timed with { Points = [timed.Points[0], timed.Points[1] with {
+            AltitudeSeconds = -4, AltitudeMode = AltitudeMode.Smooth }] }).DurationMs > 30000,
+            "the last point brakes before its vertical action");
         Check(Time(flight with { Points = [flight.Points[0], new(134, 0, Travel: Travel.Air)] }).Samples == 0,
             "edited course invalidates history");
         Check(Time(ground).DurationMs == 10000 && Time(ground with { Loop = true }).DurationMs == 20000,

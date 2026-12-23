@@ -16,39 +16,34 @@ internal static class Program
         string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "APAP-NEXT");
         int index = Array.IndexOf(args, "--data");
         if (index >= 0 && index + 1 < args.Length) data = Path.GetFullPath(args[index + 1]);
-        if (Elevation.RelaunchIfNeeded(data, index >= 0 && index + 1 < args.Length)) return 0;
-        using var single = new Mutex(true, @"Local\ApapNext.Workbench", out bool first);
+        bool child = args.FirstOrDefault() == "--next-child";
+        if (!child && Elevation.RelaunchIfNeeded(data, index >= 0 && index + 1 < args.Length)) return 0;
         try
         {
             _words = JsonFile.Read<Dictionary<string, string>>(Path.Combine(Content, "ui", "engine-zh.json"));
             foreach (var entry in JsonFile.Read<Dictionary<string, string>>(Path.Combine(Content, "ui", "zh-CN.json")))
                 _words.TryAdd(entry.Key, entry.Value);
-            if (!first)
+            if (child) return SessionRpc.WorkerAsync(args, data, Content).GetAwaiter().GetResult();
+            using var single = new Mutex(true, @"Global\ApapNext.Workbench", out bool first);
+            using var legacy = new Mutex(true, @"Local\ApapNext.Workbench", out bool localFirst);
+            if (!first || !localFirst)
             {
                 MessageBox.Show(Text("app.duplicate"), Text("app.title"));
                 return 0;
             }
-            var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
-            var workspace = new Workbench(data, Content, Text);
-            try
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            var controller = new SessionController(data, Content);
+            app.DispatcherUnhandledException += (_, error) =>
             {
-                var shell = new Shell(workspace);
-                app.DispatcherUnhandledException += (_, error) =>
-                {
-                    workspace.Pause();
-                    error.Handled = true;
-                    shell.ShowProblem(Text("app.error") + " · " + error.Exception.GetType().Name);
-                };
-                return app.Run(shell);
-            }
-            finally
-            {
-                workspace.Stop();
-                workspace.DisposeAsync().AsTask().GetAwaiter().GetResult();
-            }
+                error.Handled = true;
+                controller.Fault(error.Exception);
+            };
+            controller.Start();
+            return app.Run();
         }
         catch (Exception error)
         {
+            if (child) return 1;
             MessageBox.Show(Text("app.startup") + " · " + error.GetType().Name, Text("app.title"));
             return 1;
         }
@@ -57,14 +52,22 @@ internal static class Program
 
 internal sealed partial class Shell : Window
 {
-    private readonly Workbench _workspace;
+    private readonly Workbench? _workspace;
+    private readonly SessionRpc? _remote;
+    private readonly SessionController _controller;
     private readonly CancellationTokenSource _closing = new();
     private static string T(string key) => Program.Text(key);
 
-    public Shell(Workbench workspace)
+    public Shell(SessionController controller, Workbench? workspace, SessionRpc? remote)
     {
+        _controller = controller;
+        _remote = remote;
         _workspace = workspace;
-        Loaded += (_, _) => new MapOverlay(workspace).Attach(this);
+        if (workspace != null) Loaded += (_, _) =>
+        {
+            new MapOverlay(workspace).Attach(this);
+            new CombatOverlay(workspace).Attach(this);
+        };
         Title = T("app.title");
         var logo = new DrawingGroup();
         using (var draw = logo.Open())
@@ -90,7 +93,7 @@ internal sealed partial class Shell : Window
         Loaded += async (_, _) => await OpenWeb();
         Closed += (_, _) =>
         {
-            _workspace.Stop();
+            _workspace?.Stop();
             _closing.Cancel();
             _web?.Dispose();
         };
@@ -119,9 +122,10 @@ internal sealed partial class Shell : Window
                 catch (System.ComponentModel.Win32Exception) { MessageBox.Show(this, T("app.webviewUrl")); }
             });
         }
-        Control("app.pause", _workspace.Pause);
-        Control("app.stop", _workspace.Stop);
+        Control("app.pause", _controller.Pause);
+        Control("app.stop", _controller.Stop);
         Control("app.reload", () => _ = OpenWeb());
+        ResetView();
         Content = panel;
     }
 }

@@ -216,7 +216,7 @@ function Evidence({ data, locate }: { data: KiboEvidence[]; locate: Locate }) {
 function Observation({ data, item, locate }: { data: KiboDetail; item: Discovery; locate: Locate }) {
   return <>
     <Evidence data={data.evidence} locate={locate}/>
-    {item.kind !== 'discovery.egg' && <div className="related-sites">
+    {item.kind !== 'discovery.egg' && item.kind !== 'discovery.suspectEgg' && <div className="related-sites">
       {data.sites.length ? <>
         <h3>{t(item.habitat ? 'kibo.habitatSpecies' : 'kibo.reference')}</h3>
         <small>{t('kibo.note')}</small>
