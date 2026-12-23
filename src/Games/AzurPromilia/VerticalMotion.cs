@@ -143,6 +143,11 @@ public sealed class VerticalMotion
 
     internal void Advance(long at) => _tracker?.Advance(at);
 
+    internal static bool SmallTimedTail(Waypoint departure, double executed, double left) =>
+        departure is { AltitudeMode: AltitudeMode.Smooth, HoldMeters: null, HoldTarget: null, AutoHold: false,
+            Vertical: null, Altitude: null, AltitudeSeconds: not 0 } &&
+        Math.Abs(left) is > 0 and <= 1.2 && executed * left > 0;
+
     internal double RemainingMeters
     {
         get

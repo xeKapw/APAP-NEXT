@@ -311,7 +311,9 @@ public sealed partial class TimedFlight : IRouteTravel
                 _movement.Halt(run, true);
                 double left = RemainingLift;
                 _vertical.Cancel();
-                if (left != 0)
+                if (CanSkipTail(here, left))
+                    run.Log.Add("nav.flightTailSkipped", $"point={_index + 1} remaining={left:F4}m Z={EstimatedZ:F2}");
+                else if (left != 0)
                 {
                     if (!_game.Speed.FitsHold(left, AltitudeMode.Stop, run.NowMs, _game.Hud.Sprinting))
                         return Skip(run, "nav.heightUnavailable");
@@ -352,6 +354,14 @@ public sealed partial class TimedFlight : IRouteTravel
                 return Arrival.Approaching;
         }
     }
+
+    // Keep the integrated Z: an omitted tail is never credited as executed movement.
+    private bool CanSkipTail(WorldPoint here, double left) =>
+        _route.Purpose == RoutePurpose.Patrol && !_localStop && !_lastPoint &&
+        _index > 0 && _index + 1 < _route.Points.Length &&
+        VerticalMotion.SmallTimedTail(_route.Points[_index - 1], _height.ExecutedMeters, left) &&
+        _route.Points[_index + 1] is { Travel: Travel.Air } next &&
+        EstimatedZ is double z && _terrain?.ClearChord(here, next.Position, z, includeNeighbors: false) == true;
 
     private void StartVertical(double seconds, AltitudeMode mode, RunContext run, double extra, double? residual = null, bool final = false)
     {

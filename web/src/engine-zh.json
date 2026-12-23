@@ -188,6 +188,7 @@
   "nav.pinMiss": "测高证据不足，未调整高度",
   "nav.targetFallback": "当前高度或目标地形缺失，本点按线路保存的基准时长执行",
   "nav.flightHold": "已换算飞行升降时间",
+  "nav.flightTailSkipped": "随飞升降余量在容差内，跳过原地补偿",
   "nav.flightBypass": "前方有障碍，正在平飞绕行",
   "nav.flightRemeasure": "脱困后重新测高",
   "nav.flightHeight": "飞行高度预测记录",

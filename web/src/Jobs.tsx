@@ -14,7 +14,6 @@ export function ImportRoute({ compact = false, onImported }: { compact?: boolean
     const next = await request('importRoute', {})
     if (!next) return
     await refreshRoutes(next.id)
-    if (next.purpose === 'farm_shiny' || next.purpose === 'farm_mixed') return notify(t('plugins.unavailable'))
     onImported?.(next.id)
     notify(t('editor.imported'))
   })

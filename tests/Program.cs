@@ -36,6 +36,7 @@ internal static partial class Program
         MotionChecks();
         TerrainChecks();
         OverlayPins();
+        OverlayStillnessChecks();
         SessionEditions();
         FlightTurnExpiry();
         var course = new MouseCourse();

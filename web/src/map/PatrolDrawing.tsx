@@ -2,7 +2,6 @@ import { useEffect, useMemo } from 'react'
 import L from 'leaflet'
 import { DiscoveryIcon, fromFarmShiny, markerType } from './DiscoveryIcon'
 import { Zap } from 'lucide-react'
-import { visibleFeature } from '../visibility'
 import { DiscoveryPins } from './DiscoveryPins'
 import { readRoute, savedPreview } from './usePlan'
 import type { PointEvents } from './pointEvents'
@@ -26,7 +25,7 @@ export function DiscoveryFilters({ mapId, layers, setLayers }: {
         <b>{today.ready ? marks.filter(mark => markerType(mark) === kind && !fromFarmShiny(mark)).length : '—'}</b>
       </button>
     })}
-    {visibleFeature('farm_shiny') && page !== 'farm' && <button className="farmShiny" type="button" aria-pressed={layers.farmShiny}
+    {page !== 'farm' && <button className="farmShiny" type="button" aria-pressed={layers.farmShiny}
       title={t('layer.farmShiny')} aria-label={t('layer.farmShiny')} onClick={() => setLayers({ ...layers, farmShiny: !layers.farmShiny })}>
       <Zap size={16} /><span>{t('layer.farmShiny')}</span><span className="short-source">{t('kibo.farmSource')}</span>
       <b>{today.ready ? marks.filter(mark => fromFarmShiny(mark)).length : '—'}</b>
@@ -42,7 +41,7 @@ export function PatrolDrawing({ map, atlas, layers, route, selected, events, hov
   const checked = useGroup(map)
   const highlight = useGroup(map)
   const items = useMemo(() => today.marks.filter(mark => mark.mapId === atlas.id && !mark.unlocated &&
-    !!mark.farm === (page === 'farm') && layers[markerType(mark)] && (!fromFarmShiny(mark) || (visibleFeature('farm_shiny') && layers.farmShiny))),
+    !!mark.farm === (page === 'farm') && layers[markerType(mark)] && (!fromFarmShiny(mark) || layers.farmShiny)),
     [today.marks, atlas.id, layers, page])
 
   const current = route?.id

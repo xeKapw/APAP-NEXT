@@ -19,7 +19,6 @@ import { useWorkspace } from '../workspace'
 import { boundsOf, colors, CooldownRings, defaults, Drawing, fitAtlas, fitPoints, fitTrack, latLng, LiveDrawing, RouteTrack,
   type Layers as LayerState } from './Drawing'
 import { EditHint, EditTools } from './EditorPanel'
-import { visibleFeature } from '../visibility'
 import type { Editor } from './useEditor'
 import type { Preview } from './usePlan'
 import { DiscoveryFilters, PatrolDrawing } from './PatrolDrawing'
@@ -59,7 +58,7 @@ function LayerMenu({ shiny, layers, set, editing, catalog, choose }: {
     <h3>{t('map.layers')}</h3>
     {(Object.keys(layers) as (keyof LayerState)[]).filter(key =>
       shiny ? ['image', 'path', 'points', 'farmShiny', 'measured', 'coverage', 'prediction', 'rejoin', 'target'].includes(key) :
-      key !== 'farmShiny' && (!editing || !['history', 'features', 'points', 'otherRoutes', 'special', 'egg', 'suspect', 'farmShiny', 'manual', 'coverage', 'measured'].includes(key))).map(key =>
+      !editing || !['history', 'features', 'points', 'otherRoutes', 'special', 'egg', 'suspect', 'farmShiny', 'manual', 'coverage', 'measured'].includes(key)).map(key =>
         <label key={key} className="check" title={key === 'coverage' ? t('layer.coverageHint') : undefined}>
           <input type="checkbox" checked={layers[key]} onChange={e => set({ ...layers, [key]: e.target.checked })} />
           <span className="fill">{t('layer.' + key)}{key === 'coverage' && <small className="coverage-legend">{t('map.rangeLegend')}</small>}</span>
@@ -335,7 +334,7 @@ export function MapCanvas({ station, records, atlas, visible, reviewing, reviewM
             <ImagePlus size={16} />{t('map.import')}
           </button>
           {imageError ? <button className="button" onClick={() => retry(n => n + 1)}>{t('map.imageRetry')}</button>
-            : visibleFeature('editor') && <button className="button" onClick={() => edit('')}>{t('map.toEditor')}</button>}
+            : <button className="button" onClick={() => edit('')}>{t('map.toEditor')}</button>}
         </div>}
       </div>}
       <div className="map-controls float">

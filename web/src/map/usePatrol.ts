@@ -38,12 +38,11 @@ export function useToday(visible: boolean, markRevision: number, allDates: boole
     async function update() {
       const day = new Date().setHours(0, 0, 0, 0)
       try {
-        const [results, discoveries] = await Promise.all([
+        const [results, marks] = await Promise.all([
           request('patrolResults'),
           readPages(page => request('discoveries', { page, size: 100 }), allDates ? 0 : day, alive),
         ])
         if (!live) return
-        const marks = discoveries.filter(mark => !mark.farm && !mark.source.startsWith('farm_shiny:'))
         setRecords({
           japanese,
           results: new Map<string, Result>(Object.entries(results).map(([id, ok]) => [id, ok ? 'success' : 'failure'])),

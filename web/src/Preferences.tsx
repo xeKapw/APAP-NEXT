@@ -393,6 +393,13 @@ function General({ settings, update }: SectionProps) {
       {settings.gameLocale === home?.settings.gameLocale && settings.ocrEngine === home.settings.ocrEngine && <OcrLine />}
     </section>
     <section className="panel panel-section stack">
+      <Caption>{t('settings.catalog')}</Caption>
+      <Field label={t('settings.catalogUrl')} help={t('settings.urlTip')}>
+        <input type="url" placeholder={t('settings.urlPlaceholder')} value={settings.catalogUrl}
+          onChange={e => update({ catalogUrl: e.target.value })} />
+      </Field>
+    </section>
+    <section className="panel panel-section stack">
       <Caption side={<button className="link" disabled={busy} onClick={() => run(() => request('openData'))}>
         <FolderOpen size={15} />{t('diagnostics.openData')}
       </button>}>{t('settings.devicePath')}</Caption>
