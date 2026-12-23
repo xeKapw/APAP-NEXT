@@ -1,4 +1,3 @@
-import { visibleFeature } from '../visibility'
 import { createPortal } from 'react-dom'
 import { HoldFields, holdLabel } from './FlightControls'
 import { flightFloor } from './flightPlan'
@@ -17,6 +16,7 @@ import { ImportRoute } from '../Jobs'
 import type { PointKind, Waypoint } from '../model'
 import { metric, pointLabel, t } from '../text'
 import { Blank, Dialog, Field, IconButton, Numeric, Segments, Switch, type Icon } from '../ui'
+import { visibleFeature } from '../visibility'
 import { useWorkspace } from '../workspace'
 import { campLimits, validWaypoint, waypointLimits, type Editor, type Shape, type Tool } from './useEditor'
 import type { Preview } from './usePlan'
@@ -357,7 +357,7 @@ function PointFields({ ed, wp, preview }: { ed: Editor; wp: Waypoint; preview: P
         onChange={enabled => patch({ calibrateGround: enabled || undefined })}/>
       {wp.calibrateGround && <small>{t('editor.calibrateGroundHint')}</small>}
     </>}
-    {canCamp && visibleFeature('farm') && <StationFields ed={ed} wp={wp}/>}
+    {canCamp && <StationFields ed={ed} wp={wp}/>}
     {(!xyz && !mixed || !ed.index) && <div className="point-transfer">
       <span className="line fill copy" title={wp.teleport ? pointLabel(wp.teleport, relief) : t('editor.tpHint')}>
         {wp.teleport ? (wp.bossName || t('editor.teleportLabel')) + ' · ' + pointLabel(wp.teleport, relief) : t('editor.teleportLabel')}
@@ -491,7 +491,7 @@ export function EditorPanel({ ed, preview }: { ed: Editor; preview: Preview }) {
     ? [...new Set(species.filter((v): v is string => typeof v === 'string').map(v => v.trim()).filter(Boolean))] : []
   const library = editorRoutes(home?.routes, home?.atlas.id, ed.group)
   return <aside className="inspector editor">
-    <fieldset className="editor-groups" disabled={busy || !home}>
+    {(visibleFeature('farm_shiny') || shiny) && <fieldset className="editor-groups" disabled={busy || !home}>
       <Segments<'shiny' | 'patrol'> label={t('editor.routeType')} value={ed.group}
         items={[{ key: 'patrol', title: t('editor.patrolLines') }, { key: 'shiny', title: t('editor.shinyLines') }]}
         onChange={group => {
@@ -500,7 +500,7 @@ export function EditorPanel({ ed, preview }: { ed: Editor; preview: Preview }) {
           const next = rows.find(row => !row.flight || row.spatialVersion || row.purpose === 'farm_mixed')
           ed.selectRoute(next?.id ?? '', group === 'shiny')
         }} />
-    </fieldset>
+    </fieldset>}
     <div className="editor-head">
       <label htmlFor="editor-route">{t('editor.routes')}</label>
       <select id="editor-route" disabled={busy || !home} value={saved?.id || ''} aria-label={t('editor.choose')}

@@ -6,6 +6,30 @@ internal static partial class Program
 {
     private static void FlightHeights()
     {
+        foreach (int direction in new[] { -1, 1 })
+        {
+            var departure = new Waypoint(0, 0, Travel: Travel.Air, AltitudeSeconds: direction * 4.3,
+                AltitudeMode: AltitudeMode.Smooth);
+            Check(VerticalMotion.SmallTimedTail(departure, direction, direction * 1.2) &&
+                !VerticalMotion.SmallTimedTail(departure, direction, direction * 1.201), "inclusive timed tail limit");
+            Check(!VerticalMotion.SmallTimedTail(departure, 0, direction * .5) &&
+                !VerticalMotion.SmallTimedTail(departure with { HoldMeters = 1 }, direction, direction * .5) &&
+                !VerticalMotion.SmallTimedTail(departure with { HoldTarget = new(.01, Z: 120) }, direction, direction * .5),
+                "never discard an unstarted lift, explicit distance or target");
+        }
+        var valleySpeed = new FlightSpeed(new(884, null, false, DateTimeOffset.UtcNow));
+        var valleyHeight = new FlightHeight(valleySpeed);
+        valleyHeight.Restore(106.6, 0);
+        var valleyLift = new VerticalMotion();
+        valleyLift.StartRoute(valleySpeed, 0, false, 4.3, AltitudeMode.Smooth, tracker: valleyHeight);
+        for (int at = 0; at < 4206; at += 300) valleyLift.Pulse(at, 300);
+        valleyLift.StopPulse(4206);
+        double valleyTail = valleyLift.RemainingMeters;
+        valleyLift.Cancel();
+        Check(Math.Abs(valleyTail - 1.01717) < .00001 && VerticalMotion.SmallTimedTail(
+            new(0, 0, AltitudeSeconds: 4.3, AltitudeMode: AltitudeMode.Smooth), valleyHeight.ExecutedMeters, valleyTail) &&
+            Math.Abs(valleyHeight.Read(5600).Z!.Value - 130.54703) < .00001 && !valleyLift.Settling(4600),
+            "valley 007: skip 458ms tail without claiming unflown height or waiting for a stationary pulse");
         var speed = new FlightSpeed();
         Check(Altitude.Resolve(153.3, .4, 39, .5, 153.3) == 192.3, "measured flag altitude");
         Check(Altitude.Resolve(198, 0, 12, 1, 165) == null, "reject both possible sides of a raised flag");

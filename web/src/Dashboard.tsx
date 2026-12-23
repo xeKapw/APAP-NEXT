@@ -65,9 +65,9 @@ export default function Dashboard() {
             {active || !canStart ? <Compass size={17}/> : <Play fill="currentColor" size={15}/>}
             {t(disabledPlugins.includes('patrol') ? 'nav.plugins' : active ? 'home.monitor' : canStart ? 'home.start' : 'home.choose')}
           </button>
-          {!disabledPlugins.includes('editor') && <button className="button" onClick={() => edit(selected)}>
+          <button className="button" onClick={() => edit(selected)}>
             {selected ? <Waypoints size={16} /> : <Plus size={16} />}{t(selected ? 'editor.open' : 'editor.create')}
-          </button>}
+          </button>
           <button className="link" onClick={() => configure('device')}><Settings2 size={15}/>{t('home.configure')}</button>
         </div>
         <Readiness />
@@ -78,7 +78,7 @@ export default function Dashboard() {
           info={t('home.kinds', { specials, eggs, suspects })} tone="garden" click={() => setHistory('discoveries')}/>
         <Metric glyph={Route} title={t('home.local')} value={local.length}
           info={t('home.localMap', { name: mapName(currentMap), n: local.filter(r => r.mapId === currentMap).length })}
-          tone="lagoon" click={() => go(disabledPlugins.includes('editor') ? 'map' : 'editor')}/>
+          tone="lagoon" click={() => go('editor')}/>
         <Metric glyph={FileClock} title={t('home.records')} value={today.ready ? today.results.size : '—'}
           info={t('home.done', { n: finished })} tone="lilac" click={() => setHistory('history')}/>
         <Metric glyph={Layers} title={t('home.version')} value={home ? 'v' + home.version : '—'}

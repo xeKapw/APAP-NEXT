@@ -325,7 +325,7 @@ internal sealed partial class Workbench
                         capture = frame.CaptureId;
                         sequence = revision = -1;
                     }
-                    delay = view?.Map != null ? 32 : route != null ? 65 : view?.Player != null ? 85 : 150;
+                    delay = view?.Large == true ? 50 : route != null ? 65 : view?.Player != null ? 85 : 150;
                     var map = _wiki;
                     if (map != null && !ReferenceEquals(decoded, map))
                     {
@@ -334,12 +334,13 @@ internal sealed partial class Workbench
                     }
                     var done = _collected;
                     var scanDay = DiscoverySnapshot.ScanDay(DateTimeOffset.Now);
-                    if (sequence != frame.Sequence || prior?.Mini != options.Mini || prior.Large != options.Large ||
+                    if (sequence != frame.Sequence || reader.NeedsUpdate || prior?.Mini != options.Mini || prior.Large != options.Large ||
                         (patrol || scanning) && view?.Player != null && Environment.TickCount64 - run.Live.PoseMs >= (view.Dim ? 1000 : 500) ||
                         lastState != run.State || lastRun != run.RunId || lastPose != run.Live.PoseMs || lastCount != run.MeasuredCount)
                     {
                         view = await reader.Read(frame, active ? run.Live : null,
                             options.Mini, options.Large && !patrol, token, patrol || scanning && run.Live.Page == "ap.world").ConfigureAwait(false);
+                        if (view?.Large == true) delay = 50;
                         sequence = frame.Sequence;
                         lastState = run.State;
                         lastRun = run.RunId;
@@ -397,6 +398,18 @@ internal sealed partial class Workbench
                     var count = Math.Max(0, run.MeasuredCount - (chest?.TrailStart ?? 0));
                     var path = route != null && options.Trail ? trail.Read(run.RunId, run.Round, count, run.Measured) : null;
                     lastCount = run.MeasuredCount;
+                    if (view?.Map != null && previous?.View.Map != view.Map)
+                    {
+                        // A new drag may have started during registration. Check the latest frame before revealing pins.
+                        using var latest = _device.Acquire();
+                        if (latest == null || latest.Sequence != frame.Sequence && !reader.StillCurrent(latest))
+                        {
+                            _sample = null;
+                            sequence = -1;
+                            delay = 0;
+                            continue;
+                        }
+                    }
                     if (Environment.TickCount64 - frame.CapturedMs > 500)
                     {
                         using var latest = _device.Acquire();

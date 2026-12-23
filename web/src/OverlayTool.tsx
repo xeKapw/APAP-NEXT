@@ -7,7 +7,7 @@ import { Dialog, useAction } from './ui'
 import { KeyCapture } from './Preferences'
 
 const groups = {
-  collect: ['chest', 'astraxiom', 'wumi', 'viewpoint', 'reading'],
+  collect: ['chest', 'daily_chest', 'astraxiom', 'wumi', 'viewpoint', 'reading'],
   play: ['challenge', 'kibo_puzzle', 'repair', 'altar_part', 'other_play'],
   creature: ['kibo', 'refresh_egg', 'fixed_egg'],
 }

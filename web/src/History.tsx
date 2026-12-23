@@ -13,6 +13,7 @@ import './history.css'
 const size = 20
 const groups = [
   { key: 'patrol', title: t('history.patrol') },
+  { key: 'farm', title: t('history.farm') },
   { key: 'other', title: t('history.other') },
 ] as const
 
@@ -40,7 +41,7 @@ export default function History({ review, setReview }: { review: Selection; setR
     setHighlight(undefined)
     setError('')
     const query = group === 'other' ? request('history', { page, size, plugin: group }).then(result => ({
-      total: result.total, items: result.items.filter(run => !['farm', 'farm_shiny', 'daily-chests'].includes(run.plugin)).map(run => ({
+      total: result.total, items: result.items.map(run => ({
         id: run.id, time: run.time, closed: 1, legacy: true,
         jobs: [{ index: 0, name: t(run.routeName, undefined, 'task.' + run.plugin), routeId: '', mapId: '', rounds: 1 }],
         attempts: [{ index: 0, round: 1, retry: 0, run }],

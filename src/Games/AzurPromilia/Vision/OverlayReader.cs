@@ -1,10 +1,9 @@
 using Apap.Core;
-using OpenCvSharp;
 
 namespace Apap.Games.AzurPromilia.Vision;
 
 public sealed record OverlayView(MapFix? Map, WorldPoint? Player, double? Heading, bool Detail = false,
-    double Zoom = 1, double X = 0, double Y = 0, bool SettingsOnly = false, bool Dim = false, bool Located = true)
+    bool SettingsOnly = false, bool Dim = false, bool Located = true)
 {
     public bool Large => Map != null || SettingsOnly;
 }
@@ -14,7 +13,7 @@ public sealed class OverlayReader(GameAssets assets, Settings settings, ReadText
 {
     private GameAssets? _display;
     private readonly OverlayPose _pose = new();
-    public void ResetPose() => _pose.Reset();
+    public void ResetPose() { _pose.Reset(); ClearAnchor(); }
     public GameAssets DisplayAssets { get => _display ?? assets; private set => _display = value; }
     public event Action? RegionChanging;
     private MapLocator? _alternateLocator;
@@ -24,17 +23,25 @@ public sealed class OverlayReader(GameAssets assets, Settings settings, ReadText
     private GameAssets? _world;
     private long _probeAt;
     private bool _confirming;
-    private readonly Mat _key = new();
-    private readonly Mat _gray = new(), _small = new(), _scores = new();
-    private Frame? _reference;
+    private readonly OverlayStillness _still = new();
+    private static readonly OverlayView Button = new(null, null, null, SettingsOnly: true);
+    private (long Capture, long Window, int Width, int Height, PixelRect Content) _geometry;
+    public bool NeedsUpdate => _still.Due(Environment.TickCount64);
     private MapLocator? _locator;
     private MapLocator LocatorFor(GameAssets source) => source == assets
         ? _locator ??= source.OpenLocator(settings)
         : _alternateLocator ??= source.OpenLocator(settings);
     private string? _previous;
     private OverlayView? _anchor;
-    private OverlayView? _prediction;
-    private long _at;
+    private long _pageAt;
+
+    public bool StillCurrent(Frame frame)
+    {
+        if (_geometry != (frame.CaptureId, frame.WindowId, frame.Width, frame.Height, frame.Content)) return false;
+        if (_still.Ready(frame.Pixels, frame.Width, frame.Height, frame.Stride, Environment.TickCount64)) return true;
+        _anchor = null;
+        return false;
+    }
 
     public async ValueTask<OverlayView?> Read(Frame frame, ProgressView? live, bool mini, bool large, CancellationToken token,
         bool patrol = false)
@@ -58,13 +65,27 @@ public sealed class OverlayReader(GameAssets assets, Settings settings, ReadText
             var held = _pose.Read(Environment.TickCount64, live.PoseMs, live.Pose);
             return new(null, held.Point, live.HeadingDeg, Dim: held.Dim, Located: live.Pose != null);
         }
-        ResetPose();
-        if (large && _anchor != null && frame.CapturedMs >= _at &&
-            Track(frame, _anchor) is { } tracked) return tracked;
-        ClearAnchor();
+        _pose.Reset();
+        var geometry = (frame.CaptureId, frame.WindowId, frame.Width, frame.Height, frame.Content);
+        if (!large || _geometry != geometry) ClearAnchor();
+        long now = Environment.TickCount64;
+        bool ready = false;
+        if (_anchor != null || _still.Waiting)
+        {
+            ready = _still.Ready(frame.Pixels, frame.Width, frame.Height, frame.Stride, now);
+            if (!ready) _anchor = null;
+            // Keep checking for a return to the world even if the scene never stops moving.
+            if (now - _pageAt < 600)
+            {
+                if (!ready) return Button;
+                if (_anchor != null) return _anchor;
+            }
+        }
+        _pageAt = now;
         var scene = await _vision.ObserveAsync(frame, _previous, null, token).ConfigureAwait(false);
         _previous = scene.Page;
         var region = scene.Page is "ap.map" or "ap.region" ? OverlayRegion.Read(scene.Hits.Keys, scene.Overlay == "ap.teleport") : null;
+        if (region == null) ClearAnchor();
         var previous = DisplayAssets;
         // Browsing a different region does not imply the player has travelled there.
         DisplayAssets = _world ?? (assets.MapPath == null && alternate?.MapPath != null ? alternate : assets);
@@ -113,13 +134,20 @@ public sealed class OverlayReader(GameAssets assets, Settings settings, ReadText
         _confirming = false;
         _probeAt = 0;
         if (region == null) return null;
-        var button = new OverlayView(null, null, null, SettingsOnly: true);
-        if (!large) return button;
+        if (!large) return Button;
         if (region == "") DisplayAssets = previous;
         else if (region == alternate?.Atlas.Id) DisplayAssets = alternate;
         else if (region == assets.Atlas.Id) DisplayAssets = assets;
-        else return button;
-        if (DisplayAssets != previous) RegionChanging?.Invoke();
+        else { ClearAnchor(); return Button; }
+        if (DisplayAssets != previous) { ClearAnchor(); RegionChanging?.Invoke(); ready = false; }
+        _geometry = geometry;
+        if (!ready)
+        {
+            if (!_still.Waiting) _still.Ready(frame.Pixels, frame.Width, frame.Height, frame.Stride, now);
+            return Button;
+        }
+        if (_anchor != null && _anchor.Detail == (scene.Overlay == "ap.teleport")) return _anchor;
+        _anchor = null;
         var map = Locate();
         if (map == null && region == "" && alternate != null && scene.Hits.ContainsKey("mapSwitch"))
         {
@@ -129,10 +157,7 @@ public sealed class OverlayReader(GameAssets assets, Settings settings, ReadText
             map = Locate();
             if (map == null) DisplayAssets = first;
         }
-        if (map == null) return button;
-        Gray(frame, _key);
-        _reference = frame.Retain();
-        _at = frame.CapturedMs;
+        if (map == null) { ClearAnchor(); return Button; }
         return _anchor = new(map, null, null, scene.Overlay == "ap.teleport");
 
         MapFix? Locate()
@@ -144,86 +169,13 @@ public sealed class OverlayReader(GameAssets assets, Settings settings, ReadText
 
     private void ClearAnchor()
     {
-        _reference?.Dispose();
-        _reference = null;
+        _still.Reset();
         _anchor = null;
-        _prediction = null;
-    }
-
-    private void Gray(Frame frame, Mat output)
-    {
-        using var source = frame.View();
-        Cv2.Resize(source, _small, new Size(frame.Width / 3, frame.Height / 3), 0, 0, InterpolationFlags.Area);
-        Cv2.CvtColor(_small, output, ColorConversionCodes.BGRA2GRAY);
-    }
-
-    // Match separated patches against the last registered frame, never integrate successive deltas.
-    private OverlayView? Track(Frame frame, OverlayView anchor)
-    {
-        if (_reference is not { } key || frame.Width != key.Width || frame.Height != key.Height ||
-            frame.Content != key.Content || frame.Stride != key.Stride || frame.CaptureId != key.CaptureId) return null;
-        int length = frame.Stride * frame.Height;
-        if (frame.Pixels.AsSpan(0, length).SequenceEqual(key.Pixels.AsSpan(0, length))) return _prediction = anchor;
-        // A 3:1 crop is pixel-aligned with the key only at divisible resolutions.
-        // The previous transform narrows the search, never supplies a measurement.
-        if (frame.CapturedMs - _at < 600 && frame.Width % 3 == 0 && frame.Height % 3 == 0)
-        {
-            using var source = frame.View();
-            if (Match(anchor, source) is { } fast) return _prediction = fast;
-        }
-        var gray = _gray;
-        Gray(frame, gray);
-        if (gray.Size() != _key.Size()) return null;
-        if (Cv2.Norm(gray, _key, NormTypes.L1) == 0) return _prediction = anchor;
-        // Only reuse unchanged pixels indefinitely. Re-register moving views periodically.
-        if (frame.CapturedMs - _at >= 600) return null;
-        return _prediction = Match(anchor, null);
-    }
-
-    private OverlayView? Match(OverlayView anchor, Mat? source)
-    {
-        var prediction = source == null ? anchor : _prediction ?? anchor;
-        int radius = source == null ? 100 : 34;
-        var v = anchor.Map!.Viewport;
-        var pairs = new List<(double X, double Y, double U, double V)>(4);
-        for (int i = 1; i <= 3; i += 2)
-        for (int j = 1; j <= 3; j += 2)
-        {
-            int x = (v.X + v.Width * i / 4) / 3, y = (v.Y + v.Height * j / 4) / 3;
-            const int r = 18;
-            if (x < r || y < r || x + r >= _key.Width || y + r >= _key.Height) return null;
-            int u = (int)Math.Round(x * prediction.Zoom + prediction.X / 3);
-            int v0 = (int)Math.Round(y * prediction.Zoom + prediction.Y / 3);
-            int l = Math.Max(0, u - radius), t = Math.Max(0, v0 - radius);
-            int w = Math.Min(_key.Width, u + radius) - l, h = Math.Min(_key.Height, v0 + radius) - t;
-            if (w < r * 2 || h < r * 2) return null;
-            using var patch = new Mat(_key, new Rect(x - r, y - r, r * 2, r * 2));
-            using var search = source == null ? new Mat(_gray, new Rect(l, t, w, h)) : null;
-            if (source != null)
-            {
-                using var crop = new Mat(source, new Rect(l * 3, t * 3, w * 3, h * 3));
-                Cv2.Resize(crop, _small, new Size(w, h), 0, 0, InterpolationFlags.Area);
-                Cv2.CvtColor(_small, _gray, ColorConversionCodes.BGRA2GRAY);
-            }
-            Cv2.MatchTemplate(search ?? _gray, patch, _scores, TemplateMatchModes.CCoeffNormed);
-            Cv2.MinMaxLoc(_scores, out _, out double score, out _, out Point peak);
-            if (source != null && score < .96) return null;
-            if (score >= .89) pairs.Add((x * 3, y * 3, (l + peak.X + r) * 3, (t + peak.Y + r) * 3));
-        }
-        if (pairs.Count < (source == null ? 3 : 4)) return null;
-        double a = pairs.Average(p => p.X), b = pairs.Average(p => p.Y);
-        double zoom = pairs.Sum(p => (p.X - a) * p.U + (p.Y - b) * p.V) /
-            pairs.Sum(p => (p.X - a) * (p.X - a) + (p.Y - b) * (p.Y - b));
-        double dx = pairs.Average(p => p.U) - a * zoom, dy = pairs.Average(p => p.V) - b * zoom;
-        if (zoom is < .8 or > 1.2 || pairs.Any(p => Math.Abs(p.X * zoom + dx - p.U) > 4 ||
-            Math.Abs(p.Y * zoom + dy - p.V) > 4)) return null;
-        return anchor with { Zoom = zoom, X = dx, Y = dy };
     }
 
     public void Dispose()
     {
         ClearAnchor();
-        _vision.Dispose(); _locator?.Dispose(); _alternateLocator?.Dispose(); _key.Dispose();
-        _small.Dispose(); _gray.Dispose(); _scores.Dispose();
+        _vision.Dispose(); _locator?.Dispose(); _alternateLocator?.Dispose();
     }
 }

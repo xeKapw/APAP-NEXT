@@ -490,8 +490,8 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
             if (view.Map != null)
             {
                 var p = view.Map.Project(item.Position);
-                x = p.X * view.Zoom + view.X - 40;
-                y = p.Y * view.Zoom + view.Y - 40;
+                x = p.X - 40;
+                y = p.Y - 40;
             }
             else if (view.Player is { } player)
             {

@@ -44,7 +44,7 @@ internal sealed class FlightTerrain(AtlasInfo atlas, NavMeshPack mesh, LayerGrid
         return line.ToArray();
     }
 
-    private bool ClearChord(WorldPoint a, WorldPoint b, double altitude)
+    internal bool ClearChord(WorldPoint a, WorldPoint b, double altitude, bool includeNeighbors = true)
     {
         int count = Math.Max(1, (int)Math.Ceiling(Distance(a, b) * 2));
         Cell? last = null;
@@ -52,6 +52,8 @@ internal sealed class FlightTerrain(AtlasInfo atlas, NavMeshPack mesh, LayerGrid
         {
             var p = Geometry.Lerp(a, b, i / (double)count);
             if (!(mesh.TerrainAt(atlas, p, grid).FlightTop <= altitude - 6)) return false;
+            // An authored leg follows its existing line. A new bypass also needs room for bends.
+            if (!includeNeighbors) continue;
             var cell = CellAt(p);
             if (last == cell) continue;
             last = cell;
