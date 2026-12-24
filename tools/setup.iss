@@ -18,11 +18,16 @@ WizardStyle=modern
 Compression=lzma2/fast
 SolidCompression=yes
 RestartApplications=no
+CloseApplications=no
 
 [Languages]
 Name: "zhCN"; MessagesFile: "{#LanguageFile}"
 
 [CustomMessages]
+ClosePermission=覆盖安装需要管理员权限来检查并关闭旧版工作台。未获得授权或无法启动检查，请重试。
+ClosePending=旧版工作台或子会话仍在运行。请确认工作台中的退出提示，等待游戏和子会话正常退出后重试。安装文件尚未覆盖。
+CloseFailed=无法确认旧版工作台已退出。请手动退出工作台及子会话，检查系统权限后重试。安装文件尚未覆盖。
+CloseProgress=正在等待旧版工作台退出，请留意工作台中的子会话退出确认…
 FileConflict=无法安全覆盖以下路径：%n%1%n文件已修改、不在原发行清单中，或路径不安全。请先备份并移走冲突文件，或选择空目录安装。
 BadManifest=无法读取或验证安装包的 SHA256SUMS.txt，请重新下载安装包。
 MissingRuntime=未检测到以下运行时，程序可能无法启动。请从微软官网下载并安装：%n%1%n仍要继续安装 APAP NEXT 吗？
@@ -149,6 +154,54 @@ begin
   Result := (Files.IndexOf('APAP-NEXT.exe') >= 0) and (Files.IndexOf('APAP-NEXT.dll') >= 0);
 end;
 
+// Keep the per-user installation and uninstall scope. Elevate only the close request.
+function CloseInstalledWorkbench(): String;
+var
+  Target, Units, Script, PreviousStatus: String;
+  Code, I: Integer;
+begin
+  Result := '';
+  Target := ReleasePath('APAP-NEXT.exe');
+  Result := CustomMessage('CloseFailed');
+  if Target = '' then Exit;
+  if not FileExists(Target) then begin
+    Result := '';
+    Exit;
+  end;
+  // Never interpolate a user-selected path as script text, including smart quotes.
+  Units := IntToStr(Ord(Target[1]));
+  for I := 2 to Length(Target) do Units := Units + ',' + IntToStr(Ord(Target[I]));
+  Script :=
+    '$ErrorActionPreference=''Stop''; $exe=-join [char[]](' + Units + '); ' +
+    '$hostExe=[IO.Path]::Combine([IO.Path]::GetDirectoryName($exe),''apap_child_session_host.exe''); ' +
+    '$sid=[Diagnostics.Process]::GetCurrentProcess().SessionId; ' +
+    'function FindInstalled { foreach($file in @($exe,$hostExe)) { ' +
+    'foreach($p in [Diagnostics.Process]::GetProcessesByName([IO.Path]::GetFileNameWithoutExtension($file))) { ' +
+    'try { $path=$p.MainModule.FileName; if(!$path -and !$p.HasExited){exit 21}; if($path -eq $file){$p} } catch {if(!$p.HasExited){throw}} } } }; ' +
+    '$running=@(FindInstalled); foreach($p in $running) { ' +
+    'if(!$p.HasExited -and $p.SessionId -eq $sid -and $p.ProcessName -eq ''APAP-NEXT'' ' +
+    '-and $p.MainWindowHandle -ne 0){[void]$p.CloseMainWindow()} }; ' +
+    '$clock=[Diagnostics.Stopwatch]::StartNew(); foreach($p in $running) { ' +
+    'if(!$p.WaitForExit([Math]::Max(0,90000-[int]$clock.ElapsedMilliseconds))){exit 20} }; ' +
+    'if(@(FindInstalled).Count){exit 20}; exit 0';
+  PreviousStatus := WizardForm.PreparingLabel.Caption;
+  WizardForm.PreparingLabel.Caption := CustomMessage('CloseProgress');
+  try
+    if not ShellExec('runas', ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe'),
+        '-NoProfile -NonInteractive -Command "' + Script + '"', ExpandConstant('{win}'),
+        SW_HIDE, ewWaitUntilTerminated, Code) then begin
+      Log(Format('Close request failed: %d', [Code]));
+      Result := CustomMessage('ClosePermission');
+    end else begin
+      Log(Format('Close request returned: %d', [Code]));
+      if Code = 0 then Result := ''
+      else if Code = 20 then Result := CustomMessage('ClosePending');
+    end;
+  finally
+    WizardForm.PreparingLabel.Caption := PreviousStatus;
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   I, Old: Integer;
@@ -184,7 +237,7 @@ begin
       Exit;
     end;
   end;
-  Result := '';
+  Result := CloseInstalledWorkbench();
 end;
 
 procedure CleanRelease(Uninstalling: Boolean);
