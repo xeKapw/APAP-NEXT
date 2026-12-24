@@ -13,6 +13,12 @@ public readonly record struct BossReading(int Dots, double? Ratio)
 
 public static class BossOutcome
 {
+    public const int TargetGraceMs = 1600;
+
+    // Search within the current fight. Never advance the last target timestamp on a probe.
+    public static bool SearchAgain(long gapMs, long remainingMs) =>
+        gapMs is >= TargetGraceMs and < 10000 && remainingMs > 0;
+
     // A single-bar boss has no pips. A positive reading still belongs to
     // the current encounter when the generic enemy contour gets too short.
     public static bool Continues(BossReading? bar, bool fought, bool locked) =>
@@ -21,6 +27,10 @@ public static class BossOutcome
     // Only a terminal reading can skip the facing and lock check.
     public static bool Terminal(int dots, double? fraction) =>
         dots is 0 or 1 && fraction is >= 0 and <= .25;
+
+    public static bool KeepFinalFill(BossReading measured, BossReading current, long elapsed) =>
+        elapsed is >= 0 and <= 900 && measured.Dots == current.Dots && current.Ratio == null &&
+        measured.Dots is 0 or 1 && measured.Ratio is >= 0 and <= 1;
 
     public static int ClearTime(int dots, double? fraction) =>
         Terminal(dots, fraction) ? 1600 : 3000;
@@ -35,12 +45,64 @@ public static class BossOutcome
     }
 }
 
+// A short loss of the world HUD can interrupt the kill check without ending
+// the fight. Never use this memory as proof of a lock or a defeat.
+public struct BossContact
+{
+    private long? _last;
+    private bool _hadLock;
+
+    public readonly bool Recent(long at) =>
+        _last is long seen && at - seen is >= 0 and < BossOutcome.TargetGraceMs;
+
+    // A cracked fill can leave just the pips. Bridge only an existing fight.
+    // Neither a pip nor a lock refreshes the timestamp of a real HP reading.
+    public readonly bool BridgePips(long at, BossReading? bar, bool locked) =>
+        bar is { Dots: > 0, Ratio: null } && _last is long seen && at >= seen &&
+        (locked || at - seen < 4000);
+
+    public readonly bool CanResume(long at, BossReading? bar) =>
+        BossOutcome.Continues(bar, Recent(at), _hadLock);
+
+    // The skill sequence bounds this pause. It can extend a live contact,
+    // never start one or add a lock observation.
+    public void WaitForSkill(long at)
+    {
+        if (Recent(at)) _last = at;
+    }
+
+    public void Observe(long at, BossReading bar, bool locked)
+    {
+        if (bar.Ratio is not > 0 || _last > at) return;
+        _hadLock = locked || Recent(at) && _hadLock;
+        _last = at;
+    }
+}
+
 // Once extra bars have been seen, losing pips during the old bar's last
 // hit is ambiguous. Require a refill before trusting a low final bar.
 public struct BossPhase
 {
     private double? _lastMulti;
+    private bool _extraPip;
     public bool AwaitingRefill { get; private set; }
+
+    // In the fixed strip an extra pip can flash for a single sample while
+    // the fill stays on exactly the same column. Keep the multi-bar veto
+    // until the next adjacent sample shows the original single pip again.
+    public bool ObserveStation(BossReading? previous, BossReading bar)
+    {
+        bool unchanged = previous is { Ratio: > 0 } last && last.Ratio == bar.Ratio;
+        if (_extraPip && unchanged && previous is { Dots: 2 } && bar.Dots == 1)
+        {
+            this = default;
+            return false;
+        }
+        bool multi = AwaitingRefill;
+        _extraPip = !multi && unchanged && previous is { Dots: 1 } && bar.Dots == 2;
+        Observe(bar.Dots, bar.Ratio);
+        return multi && !AwaitingRefill;
+    }
 
     public void Observe(int dots, double? ratio)
     {
@@ -127,6 +189,12 @@ public struct PartyEvidence
     public readonly bool CheckingPartial => _pending != 0;
     public int Fallen { get; private set; }
     public readonly bool Alive => _known != Fallen;
+    public static int LowSlots(double a, double b, double c) =>
+        (a is > .03 and < .40 ? 1 : 0) | (b is > .03 and < .40 ? 2 : 0) | (c is > .03 and < .40 ? 4 : 0);
+
+    public static bool Restored(int slots, double a, double b, double c) =>
+        slots != 0 && (slots & Mask(a, b, c, .65)) == slots;
+
     public static bool RecoveredSlots(int slots, double first, double second, double third) =>
         slots != 0 && (slots & Mask(first, second, third, .20)) == slots;
 
@@ -151,6 +219,9 @@ public struct PartyEvidence
         CancelPartial();
         return true;
     }
+
+    public static bool LiveCombatHud(bool fighting, bool bossBar, bool transition, int active) =>
+        !transition && (fighting || bossBar) && active is >= 1 and <= 3;
 
     public bool SuspectWipe(double first, double second, double third)
     {

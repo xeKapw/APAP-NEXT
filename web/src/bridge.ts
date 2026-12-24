@@ -22,6 +22,8 @@ const pending = new Map<string, (message: Reply) => void>()
 type Reply = { id: string; ok: boolean; error?: string; data: unknown }
 const listeners = new Set<() => void>()
 let last: Snapshot | undefined
+let controlEpoch: number | undefined
+export const currentControlEpoch = () => controlEpoch
 
 function subscribe(listener: () => void) {
   listeners.add(listener)
@@ -44,6 +46,10 @@ export function receive(snapshot: Snapshot) {
   }
   if (snapshot.explore?.scan && snapshot.coverage == null && last?.runId === snapshot.runId)
     snapshot = { ...snapshot, coverage: last.coverage }
+  if (!snapshot.logs || !snapshot.logIssues || !snapshot.logSession) snapshot = {
+    ...snapshot, logs: snapshot.logs ?? last?.logs ?? [], logIssues: snapshot.logIssues ?? last?.logIssues ?? [],
+    logSession: snapshot.logSession ?? last?.logSession ?? [], logFocus: snapshot.logs ? snapshot.logFocus : last?.logFocus,
+  }
   recordEnd(snapshot)
   last = snapshot.preview === undefined && last?.runId === snapshot.runId
     ? { ...snapshot, preview: last.preview }
@@ -102,10 +108,14 @@ export function useTaskActive() {
 }
 function handleMessage({ data }: MessageEvent) {
   if (!data || typeof data !== 'object') return
-  if (data.event === 'tick') receive(data.data)
+  if (data.event === 'controlEpoch') {
+    if (Number.isInteger(data.epoch) && (controlEpoch === undefined || data.epoch > controlEpoch)) controlEpoch = data.epoch
+  } else if (data.event === 'tick') receive(data.data)
   else pending.get(data.id)?.(data)
 }
 bridge?.addEventListener('message', handleMessage)
+// Subscribe first on every document load, including reloads before the first tick.
+bridge?.postMessage({ controlReady: true })
 window.addEventListener('pagehide', event => {
   if (event.persisted) return
   bridge?.removeEventListener('message', handleMessage)
@@ -116,7 +126,7 @@ window.addEventListener('pagehide', event => {
 
 // 原生文件选择、控制及写入命令等待宿主回执，避免界面超时后操作仍被执行。
 const timedReads = new Set<keyof Commands>([
-  'patrolEstimates', 'sessionCheck', 'planFlight', 'flightLayers',
+  'patrolEstimates', 'sessionCheck', 'planFlight', 'flightLayers', 'planSpawns',
   'init', 'convertRoutes', 'relief', 'kiboCatalog', 'kiboDetail', 'cursorCatalog', 'readiness', 'windows', 'route', 'suggestCircuit', 'preview', 'ping', 'patrolResults', 'lastPatrol', 'batches', 'batchPlan', 'lineEvents', 'history', 'discoveries', 'track', 'playlist', 'cycles',
 ])
 export function request<K extends keyof Commands>(
@@ -124,6 +134,8 @@ export function request<K extends keyof Commands>(
   ...args: Commands[K][0] extends void ? [] : [Commands[K][0]]
 ): Promise<Commands[K][1]> {
   if (!bridge) return Promise.reject(new Error('shell.desktopOnly'))
+  // Never re-stamp an earlier click with an epoch obtained after a stop.
+  const epoch = controlEpoch
   const id = crypto.randomUUID()
   const body = args[0] ?? {}
   const readOnly = timedReads.has(command) || (command === 'workshop' && 'refresh' in body && body.refresh === false)
@@ -139,7 +151,7 @@ export function request<K extends keyof Commands>(
       else reject(new Error(reply.error || 'shell.commandFailed'))
     })
     try {
-      bridge.postMessage({ id, command, body })
+      bridge.postMessage({ id, command, body, epoch })
     } catch {
       pending.get(id)?.({ id, ok: false, error: 'shell.commandFailed', data: null })
     }

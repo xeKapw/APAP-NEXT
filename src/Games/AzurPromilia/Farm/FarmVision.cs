@@ -42,6 +42,26 @@ internal sealed class FarmVision : IDisposable
         }
     }
     public bool Locked => Star != null;
+    private CombatRing? _ring;
+    private readonly GroundStrip _strip = new();
+    internal GroundStrip Strip => _strip;
+    internal Rect RingHit => _ring?.Hit ?? default;
+    public void ResetRing()
+    {
+        _ring?.Reset();
+        _strip.Reset();
+    }
+    public RingColor ReadRing(Frame frame, RingAction enabled)
+    {
+        if (!Prepare(frame) || _frame == null) return RingColor.None;
+        if ((enabled & (RingAction.Gold | RingAction.Red)) != 0)
+        {
+            var ring = (_ring ??= new()).Observe(_frame, Star, frame.CapturedMs, enabled);
+            if (ring != RingColor.None) return ring;
+        }
+        return (enabled & RingAction.Strip) != 0 && _strip.Observe(_frame, frame.CapturedMs)
+            ? RingColor.Strip : RingColor.None;
+    }
     public bool Combo => _frame != null && ComboLabel.Visible(_frame, _templates);
     public void ForgetSliver() => _sliver.Reset();
     private Target[] Bars(Mat image) => _bars ??= EnemyBars.Detect(image, _sliver.Pending(_capturedMs) ? _tracks : null);
@@ -188,6 +208,7 @@ internal sealed class FarmVision : IDisposable
     /// <summary>A menu, a popup or a lost picture interrupts the frame sequence: start the window over.</summary>
     public void ResetConfirm()
     {
+        ResetRing();
         ForgetSliver();
         ResetVotes();
         _frame = null;
@@ -197,6 +218,8 @@ internal sealed class FarmVision : IDisposable
 
     public void Dispose()
     {
+        _strip.Dispose();
+        _ring?.Dispose();
         _bgr.Dispose();
         _scaled.Dispose();
         _templates.Dispose();

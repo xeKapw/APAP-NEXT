@@ -110,6 +110,18 @@ public static class Geometry
         return Cross(a, b, c) * Cross(a, b, d) <= 0 && Cross(c, d, a) * Cross(c, d, b) <= 0;
     }
 
+    public static bool Crosses(WorldPoint a, WorldPoint b, ReadOnlySpan<WorldPoint> polygon)
+    {
+        if (polygon.Length < 3) return false;
+        var previous = polygon[^1];
+        foreach (var p in polygon)
+        {
+            if (Intersects(a, b, previous, p)) return true;
+            previous = p;
+        }
+        return false;
+    }
+
     public static bool Inside(WorldPoint p, ReadOnlySpan<WorldPoint> polygon)
     {
         bool inside = false;
@@ -182,6 +194,7 @@ public sealed class PathCursor(WorldPoint[] path)
         var c = Path[Segment + 2];
         double bend = Math.Abs(Geometry.Turn(Geometry.Bearing(a, b), Geometry.Bearing(b, c)));
         if (bend > 32) return b;
-        return Geometry.Lerp(b, c, Math.Clamp((lookAhead - left) / Math.Max(.01, b.DistanceTo(c)), 0, 1));
+        var ahead = Geometry.Lerp(b, c, Math.Clamp((lookAhead - left) / Math.Max(.01, b.DistanceTo(c)), 0, 1));
+        return canAdvance != null && !canAdvance(p, ahead) ? b : ahead;
     }
 }

@@ -37,6 +37,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     private long _replanAt;
     private long _brakeUntil;
     private long _forwardSince;
+    private long? _forwardCommandAt;
     private bool _passed;
     private double _attemptDistance;
     private bool _moving;
@@ -101,6 +102,15 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         result == DriveResult.Moving && !inRadius && scene.Flying && Cruising(now) &&
         game.Foreground && game.IsCurrent(frame) ? ForwardLease(now) : 0;
 
+    // The first lift after starting W can consume the startup gain. Later waypoints
+    // passed under the same forward command must not earn it again.
+    internal long TakeLiftLead(long now)
+    {
+        if (_forwardCommandAt is not long started || !Cruising(now)) return -1;
+        _forwardCommandAt = null;
+        return now - started;
+    }
+
     internal void FollowLift(VerticalMotion vertical, RunContext run, long now, int lease)
     {
         var key = settings.Bindings[vertical.Ascending ? "jump" : "descend"];
@@ -109,6 +119,9 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             if (vertical.StopPulse(now)) run.Send(new(InputKind.Release, key));
             return;
         }
+        long lead = TakeLiftLead(now);
+        if (lead >= 0 && vertical.BeginForward(flightSpeed, now, lead) is { } leg)
+            run.Log.Add("nav.flightHold", $"startLeadMs={lead} startMeters={leg.StartMeters:F3} adjustedMs={leg.Duration}");
         int ms = vertical.Pulse(now, lease);
         if (ms > 0) run.Send(new(InputKind.Hold, key, ms));
     }
@@ -134,6 +147,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
 
     internal WorldPoint? LastClimb { get; set; }
     internal bool Returning { get; set; }
+    internal bool SprintReady { get; private set; }
     internal bool SustainedFlight(long at) => Cruising(at) && at - _forwardSince >= 600;
     internal bool Cruising(long now) => _moving && now < _pulseUntil && now >= _turnUntil &&
         now >= _brakeUntil && now >= _recoveryUntil && _unorientedAt == 0;
@@ -206,6 +220,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     {
         long now = run.NowMs;
         var goal = target.Position;
+        SprintReady = false;
         planner.Layers?.Observe(p);
         // A spatial pass can become a mandatory stop after a height correction.
         if (target.Kind != WaypointKind.Pass) _passed = false;
@@ -280,7 +295,8 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         }
         double look = Math.Clamp(_speed * 1.7, 4, 22);
         bool walking = !scene.Mounted && !scene.Flying && target.Travel == Travel.Ground;
-        var aim = _path.Aim(p, look, delta, walking && planner.Layers is { } layers ? layers.CanAim : null);
+        var aim = _path.Aim(p, look, delta, walking && planner.Layers is { } layers ? layers.CanAim :
+            _bypass && Terrain != null && FlightZ.HasValue ? ClearFlightBend : null);
         bool clear = planner.Layers?.CanAim(p, aim) ?? planner.Clear(p, aim);
         // A lookahead may cut across a pillar. Keep the reachable bend before replanning.
         if (!clear && planner.Layers is { } ground && ground.CanAim(p, _path.Path[_path.Segment + 1]))
@@ -405,9 +421,10 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
                 return DriveResult.Moving;
             }
             _lastTurn = Geometry.TurnPixels(yaw, calibration.PixelsPerDegree);
-            if (++_turnsWithoutMotion > 10)
+            int turnLimit = MouseCourse.TurnLimit(calibration.PixelsPerDegree);
+            if (++_turnsWithoutMotion > turnLimit)
             {
-                run.Log.Add("nav.cameraFusion", $"reanchor=turnLimit turns={_turnsWithoutMotion - 1} initial={_course.InitialArrow}");
+                run.Log.Add("nav.cameraFusion", $"reanchor=turnLimit turns={_turnsWithoutMotion - 1}/{turnLimit} ppd={calibration.PixelsPerDegree:F2} initial={_course.InitialArrow}");
                 Halt(run, true);
                 run.Status("nav.heading");
                 return DriveResult.Reanchor;
@@ -422,6 +439,15 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             return DriveResult.Moving;
         }
 
+        if (settings.TravelSprint && !planned && !precise && !Returning && !_bypass && !Recovering &&
+            Cruising(now) && now - _forwardSince >= 1000 && now - _turnUntil >= 500 &&
+            now - _lastProgress < 420 && _travelHeading is double heading &&
+            Math.Abs(yaw) <= 6 && Math.Abs(Geometry.Turn(heading, direction)) <= 10)
+        {
+            double room = Math.Max(scene.Flying ? 28 : 15, Speed * 2.5);
+            SprintReady = distance - target.Radius >= room && p.DistanceTo(_path.Path[_path.Segment + 1]) >= room;
+        }
+
         // Inside the approach band, let the bounded pulse run until a measured arrival or expiry.
         if (now < _pulseUntil - (precise ? walking ? 100 : 0 : 450)) return DriveResult.Moving;
         double duration = Geometry.PulseSeconds(walking, distance, aim.DistanceTo(p), aim.DistanceTo(goal) < .01, target.Radius, _speed);
@@ -433,6 +459,8 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             _lastForward = p;
             if (checkDirection) _drift.Aim(aim);
             if (_attemptDistance == 0) _attemptDistance = distance;
+            // A brief lease gap during a renewal is not evidence of a stationary restart.
+            _forwardCommandAt = run.NowMs;
         }
         _moving = true;
         _pulseUntil = now + (int)(duration * 1000);
@@ -441,6 +469,9 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         run.Update(run.Live with { Status = "nav.forward", Prediction = [p, prediction] });
         return DriveResult.Moving;
     }
+
+    private bool ClearFlightBend(WorldPoint from, WorldPoint to) =>
+        planner.Clear(from, to) && Terrain!.ClearChord(from, to, FlightZ!.Value);
 
     // The rungs come from the shared ladder. In the air the point is given up once they are used up;
     // on the ground a target that stays blocked falls back to an anchor.

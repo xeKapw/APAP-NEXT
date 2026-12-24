@@ -73,6 +73,9 @@ internal static partial class Program
             scanPins.OverlayPins(atlas, false, true, day, OverlaySource.Shiny).Single().Id == 8 &&
             scanPins.OverlayPins(atlas, false, true, day, OverlaySource.Patrol).Single().Id == 2, "special pins follow active task");
         var reset = new DateTimeOffset(2026, 12, 20, 4, 0, 0, TimeSpan.FromHours(8));
+        Check(DiscoverySnapshot.ScanDay(reset.ToUniversalTime()) == reset.Date &&
+            DiscoverySnapshot.ScanStartMs(reset.ToOffset(TimeSpan.FromHours(-5))) == reset.ToUnixTimeMilliseconds(),
+            "discovery reset follows Beijing even for foreign timestamps");
         Check(DiscoverySnapshot.ScanStartMs(reset) == reset.ToUnixTimeMilliseconds() &&
             DiscoverySnapshot.ScanStartMs(reset.AddMilliseconds(-1)) == reset.AddDays(-1).ToUnixTimeMilliseconds(), "line holds reset at 04:00");
         var pose = new OverlayPose();

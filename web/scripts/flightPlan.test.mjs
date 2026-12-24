@@ -60,7 +60,7 @@ test('authored 900 patrol holds round trip through meters and cached speeds', ()
       assert.ok(Math.abs(flightTime(local, mode, mode, speed, true) - s) < 1e-9)
     }
   }
-  assert.equal(meters(1.34, 'stop'), 8.74)
+  assert.equal(meters(1.34, 'stop'), 12.06)
 })
 
 test('Felis profiles use scene metres for time and preserve XY and arrival radii in map units', () => {

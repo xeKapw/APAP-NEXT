@@ -59,7 +59,8 @@ public sealed partial class ChestHandoffController
         if (ResolveTouchdownFloorZ() is not { } floorZ) return null;
 
         long now = run.NowMs;
-        int holdMs = _game.StationaryAdjustment(now, -_options.EmptyTouchdownDepthMeters, _options.EmptyTouchdownMaxHoldMs).Milliseconds;
+        double? speed = EffectiveFlightSpeed(now);
+        int holdMs = ChestFlightMath.TouchdownHoldMs(_options.EmptyTouchdownDepthMeters, speed, _options);
         if (holdMs <= 0) return null;
 
         _touchdownCalibrated = true;
@@ -72,11 +73,13 @@ public sealed partial class ChestHandoffController
         _ascendWindow.Reset();
         ClearWait();
 
-        double? speed = EffectiveFlightSpeed(now);
-        string spd = speed is { } s ? $"{s:F0}" : "900";
+        string spd = ChestHeight.Text(speed);
         run.Log.Add("dailyChests.touchdown",
             $"{_spec.ChestId} start floorZ={floorZ:F2} targetZ={TargetZ:F2} depth={_options.EmptyTouchdownDepthMeters:F1}m speed={spd} hold={holdMs}ms");
+        long issued = run.NowMs;
         run.Send(new(InputKind.Hold, _game.Settings.Bindings["descend"], holdMs));
+        double descent = ChestFlightMath.MetersForHold(-holdMs / 1000.0, _options.Flight, speed);
+        ObserveAction(run, "descending", issued, holdMs, floorZ, _z, Math.Clamp(floorZ - _z, descent, 0), speed, "descend");
         _ready = now + Math.Min(150, holdMs);
         return Pending;
     }
@@ -111,6 +114,7 @@ public sealed partial class ChestHandoffController
 
             if (!scene.Flying || now >= _touchdownHoldEndMs)
             {
+                ObservePlan(run, "confirmLanded", _pendingTouchdownFloorZ);
                 _touchdownPhase = TouchdownPhase.ConfirmLanded;
                 _touchdownLandedSince = frame.CapturedMs;
                 _ready = now + 100;
@@ -168,13 +172,16 @@ public sealed partial class ChestHandoffController
             _z = _pendingTouchdownFloorZ + hoverFloor;
             _returnZ = TargetZ;
             double riseDelta = TargetZ - _z;
+            ObserveHeight(run, "touchdown", TargetZ, ground: located && grounded ? _pendingTouchdownFloorZ : null);
             run.Log.Add("dailyChests.touchdown",
                 $"{_spec.ChestId} confirmed floorZ={_pendingTouchdownFloorZ:F2} hover={hoverFloor:F2}m z={_z:F2} fly={scene.Flying} rise={riseDelta:F2}m");
             if (riseDelta <= _options.AltitudeToleranceMeters && scene.Flying)
                 return FinishTouchdownToResweep(now, run);
 
             double commandDelta = Math.Max(riseDelta, 0.5);
-            var (ascendMs, riseMeters) = _game.StationaryAdjustment(now, commandDelta, _options.MaxVerticalHoldMs);
+            var panel = EffectiveFlightSpeed(now);
+            var (ascendMs, riseMeters) = ChestFlightMath.StationaryAdjustment(
+                commandDelta, _options.MaxVerticalHoldMs, _options.Flight, panel);
             _touchdownPhase = TouchdownPhase.Ascending;
             _touchdownWasGrounded = grounded;
             _touchdownRelaunchRetried = false;
@@ -186,7 +193,9 @@ public sealed partial class ChestHandoffController
             _ascendWindow.Reset();
             run.Log.Add("dailyChests.touchdown",
                 $"{_spec.ChestId} ascend baseZ={_z:F2} goalZ={TargetZ:F2} estRise={_touchdownAscendTotalMeters:F2}m ms={ascendMs}");
+            long issued = run.NowMs;
             run.Send(new(InputKind.Hold, _game.Settings.Bindings["jump"], ascendMs));
+            ObserveAction(run, "ascending", issued, ascendMs, TargetZ, _z, _touchdownAscendTotalMeters, panel, "jump");
             _ready = now + Math.Min(120, ascendMs);
             return Pending;
         }
@@ -201,14 +210,16 @@ public sealed partial class ChestHandoffController
         {
             run.Release();
             int held = (int)Math.Clamp(now - _touchdownAscendStartMs, 0, _touchdownAscendEndMs - _touchdownAscendStartMs);
-            _z = _touchdownAscendBaseZ + _game.StationaryRise(_touchdownAscendStartMs, held);
+            _z = _touchdownAscendBaseZ + ChestFlightMath.MetersForHold(
+                held / 1000.0, _options.Flight, EffectiveFlightSpeed(_touchdownAscendStartMs));
             _returnZ = TargetZ;
+            ObservePlan(run, "ascendVisual", TargetZ);
             if (_touchdownWasGrounded) _game.ConfirmLaunch(_touchdownAscendStartMs);
             if (_ascendWindow.Best is { } hit)
                 RememberChest(hit, _ascendWindow.BestHeading ?? scene.CameraDeg, now);
             string hitTag = _ascendWindow.Best is { } hb ? $"{hb.Confidence:F2}@({hb.CenterX:F2},{hb.CenterY:F2})" : "prompt";
             run.Log.Add("dailyChests.touchdown",
-                $"{_spec.ChestId} ascend_visual_hit={hitTag} z={_z:F2} targetZ={TargetZ:F2} held={held}ms");
+                $"{_spec.ChestId} ascend_visual_hit={hitTag} startZ={_touchdownAscendBaseZ:F2} expectedEndZ={_z:F2} dz={_z - _touchdownAscendBaseZ:F2} targetZ={TargetZ:F2} held={held}ms");
             ResetTouchdownState();
             ClearWait();
             _stage = HandoffStage.ApproachAndInteract;
@@ -237,9 +248,14 @@ public sealed partial class ChestHandoffController
                 int retryMs = _options.JumpHoldMs;
                 _touchdownAscendStartMs = now;
                 _touchdownAscendEndMs = now + retryMs;
-                _touchdownAscendTotalMeters = _game.StationaryRise(now, retryMs);
+                var panel = EffectiveFlightSpeed(now);
+                _touchdownAscendTotalMeters = ChestFlightMath.MetersForHold(
+                    retryMs / 1000.0, _options.Flight, panel);
                 run.Log.Add("dailyChests.touchdown", $"{_spec.ChestId} relaunch_retry ms={retryMs}");
+                long issued = run.NowMs;
                 run.Send(new(InputKind.Hold, _game.Settings.Bindings["jump"], retryMs));
+                ObserveAction(run, "relaunchRetry", issued, retryMs, TargetZ, _touchdownAscendBaseZ,
+                    _touchdownAscendTotalMeters, panel, "jump");
                 _ready = now + Math.Min(120, retryMs);
                 return Pending;
             }
@@ -251,8 +267,9 @@ public sealed partial class ChestHandoffController
 
         _z = _touchdownAscendBaseZ + _touchdownAscendTotalMeters;
         _returnZ = TargetZ;
+        ObservePlan(run, "ascended", TargetZ);
         if (_touchdownWasGrounded) _game.ConfirmLaunch(_touchdownAscendStartMs);
-        run.Log.Add("dailyChests.touchdown", $"{_spec.ChestId} relaunched z={_z:F2} targetZ={TargetZ:F2}");
+        run.Log.Add("dailyChests.touchdown", $"{_spec.ChestId} relaunched startZ={_touchdownAscendBaseZ:F2} expectedEndZ={_z:F2} dz={_touchdownAscendTotalMeters:F2} targetZ={TargetZ:F2}");
         return FinishTouchdownToResweep(now, run);
     }
 
@@ -305,14 +322,19 @@ public sealed partial class ChestHandoffController
         if (climb > 0)
         {
             long now = run.NowMs;
-            var (ms, meters) = _game.StationaryAdjustment(now, climb, _options.MaxVerticalHoldMs);
+            var panel = EffectiveFlightSpeed(now);
+            var (ms, meters) = ChestFlightMath.StationaryAdjustment(
+                climb, _options.MaxVerticalHoldMs, _options.Flight, panel);
             if (ms > 0)
             {
                 double before = _z;
                 _z += meters;
                 run.Log.Add("dailyChests.reposition",
                     $"{_spec.ChestId} climb reason={reason} dist={dist:F1}m z={before:F2}->{_z:F2} ms={ms}");
-                return Key(run, "jump", ms, _options.PreDashSettleMs);
+                long issued = run.NowMs;
+                var step = Key(run, "jump", ms, _options.PreDashSettleMs);
+                ObserveAction(run, "reposition", issued, ms, before + climb, before, meters, panel, "jump");
+                return step;
             }
         }
         return AdvanceOverheadReposition(scene, run);
@@ -375,7 +397,8 @@ public sealed partial class ChestHandoffController
             return TrySafeDismount(run, "reposition_turn_cap");
         }
 
-        int hopMs = ChestFlightMath.PlanOverheadHopMs(dist, _options, EffectiveFlightSpeed(run.NowMs));
+        var hopPanel = EffectiveFlightSpeed(run.NowMs);
+        int hopMs = ChestFlightMath.PlanOverheadHopMs(dist, _options, hopPanel);
         if (hopMs <= 0)
         {
             _overheadPhase = OverheadPhase.None;
@@ -386,7 +409,7 @@ public sealed partial class ChestHandoffController
         _overheadBraking = true;
         ClearWait();
         run.Log.Add("dailyChests.reposition",
-            $"{_spec.ChestId} hop={_overheadHops}/{_options.OverheadRepositionMaxHops} dist={dist:F1}m ms={hopMs}");
+            $"{_spec.ChestId} hop={_overheadHops}/{_options.OverheadRepositionMaxHops} dist={dist:F1}m ms={hopMs} baseMps={_options.MountedMetersPerSecond} {ChestHeight.HorizontalSpeedLog(hopPanel)}");
         return Key(run, "forward", hopMs, 0);
     }
 

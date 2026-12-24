@@ -3,9 +3,10 @@ import type { Point, Route, Summary, Waypoint } from '../model'
 
 export type Departure = { id:string; label:string; kind:'tp'|'boss'; pin:Point; landing:Point; landingAltitude?:number; locale?:string|null }
 
-export function departures(nodes: (Point & { id:string; label:string; teleportable:boolean; landing?:Point; landingAltitude?:number })[], rows: Summary[], map?: string, version?: string) {
-  const items: Departure[] = nodes.filter(n => n.teleportable).map(({id,label,x,y,landing,landingAltitude}) =>
-    ({id,label,kind:'tp',pin:{x,y},landing:landing ?? {x,y},landingAltitude}))
+export function departures(nodes: (Point & { id:string; kind?:string; label:string; teleportable:boolean; landing?:Point; landingAltitude?:number })[], rows: Summary[], map?: string, version?: string) {
+  const items: Departure[] = nodes.filter(n => n.teleportable && (n.kind !== 'boss' || n.landing)).map(({id,kind,label,x,y,landing,landingAltitude}) =>
+    ({id,label,kind:kind === 'boss' ? 'boss' : 'tp',pin:{x,y},landing:landing ?? {x,y},landingAltitude,
+      ...(kind === 'boss' && {locale:'zh-CN'})}))
   for (const row of rows) {
     const p = row.bossStart
     if (row.mapId !== map || (version && row.mapVersion !== version) || !p?.teleport || !p.bossName || currentDeparture(items, p.teleport)) continue

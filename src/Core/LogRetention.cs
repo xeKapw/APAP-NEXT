@@ -9,6 +9,36 @@ public static class LogRetention
     public static string NewSession(DateTimeOffset now) =>
         now.ToOffset(Beijing).ToString(Stamp, CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N")[..8];
 
+    public static bool ValidSession(string? id) => id is { Length: 28 } && id[19] == '-' &&
+        id[20..].All(Uri.IsHexDigit) && Parse(id[..19], Stamp, out _);
+
+    internal static bool SafeDirectory(string path)
+    {
+        var dir = new DirectoryInfo(path);
+        for (int i = 0; i < 3 && dir != null; i++, dir = dir.Parent)
+            if (dir.Exists && dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) return false;
+        return true;
+    }
+
+    // Only application-named automatic exports. Always retain the just-written package.
+    public static void TrimExports(string path, string session, string latest)
+    {
+        try
+        {
+            if (!ValidSession(session) || !SafeDirectory(path)) return;
+            long size = 0;
+            int count = 0;
+            foreach (var file in new DirectoryInfo(path).EnumerateFiles($"F11-{session}-*.zip")
+                .Where(f => !f.Attributes.HasFlag(FileAttributes.ReparsePoint) && Identify("F11-", f.Name, f.LastWriteTimeUtc)?.Id == session)
+                .OrderByDescending(f => f.FullName.Equals(latest, StringComparison.OrdinalIgnoreCase)).ThenByDescending(f => f.LastWriteTimeUtc))
+            {
+                size += file.Length;
+                if (++count > 3 || count > 1 && size > 256L * 1024 * 1024) file.Delete();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
     public static void Clean(string home, DateTimeOffset now, string current)
     {
         var files = new List<(FileInfo File, string Id, DateTime Day)>();
@@ -38,7 +68,7 @@ public static class LogRetention
                 foreach (var file in dir.EnumerateFiles())
                 {
                     if (file.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
-                    if (Identify(prefix, file.Name, file.LastWriteTimeUtc) is { } session)
+                    if (Identify(prefix, file.Name, file.LastWriteTimeUtc, includeMarker: true) is { } session)
                         files.Add((file, session.Id, session.Day));
                 }
             }
@@ -46,8 +76,10 @@ public static class LogRetention
         }
     }
 
-    public static (string Id, DateTime Day)? Identify(string prefix, string name, DateTimeOffset modified)
+    public static (string Id, DateTime Day)? Identify(string prefix, string name, DateTimeOffset modified, bool includeMarker = false)
     {
+        if (includeMarker && prefix == "run-" && name.Length == 47 && name.EndsWith(".log.incomplete", StringComparison.Ordinal))
+            name = name[..^11];
         var written = modified.ToOffset(Beijing);
         if (prefix == "events-" && name.Length > 2 && name[^2] == '.' && name[^1] is '1' or '2' or '3')
             name = name[..^2];
@@ -83,7 +115,8 @@ public static class LogRetention
         return null;
     }
 
-    private static bool Positive(string value) => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int n) && n > 0;
+    private static bool Positive(string value) => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int n) &&
+        n > 0 && value == n.ToString(CultureInfo.InvariantCulture);
 
     public static HashSet<string> Retained(IEnumerable<(string Id, DateTime Day)> sessions, DateTimeOffset now, string current)
     {

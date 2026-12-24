@@ -5,6 +5,7 @@ import { desktop, request, useActive, useRetentionRevision, useRunId } from '../
 import type { Discovery, Home, Job, PageResult, Summary } from '../model'
 import { report } from '../ui'
 import { message } from '../text'
+import { scanStart } from './patrolTime'
 
 // 数据库按时间倒序返回。当日记录多于一页时继续读取，跨页期间新增项不能重复出现。
 async function readPages<T extends Discovery>(read: (page: number) => Promise<PageResult<T>>, day: number, alive: () => boolean) {
@@ -24,8 +25,8 @@ export function useToday(visible: boolean, markRevision: number, allDates: boole
   const active = useActive()
   const retentionRevision = useRetentionRevision()
   const runId = useRunId()
-  const [records, setRecords] = useState<{ japanese: boolean; results: Map<string, Result>; marks: Discovery[]; archive?: Discovery[] }>({
-    japanese, results: new Map(), marks: [],
+  const [records, setRecords] = useState<{ japanese: boolean; day: number; results: Map<string, Result>; marks: Discovery[]; archive?: Discovery[] }>({
+    japanese, day: scanStart(), results: new Map(), marks: [],
   })
   const [ready, setReady] = useState(false)
   const [error, setError] = useState('')
@@ -36,17 +37,19 @@ export function useToday(visible: boolean, markRevision: number, allDates: boole
     let live = true, first = true
     const alive = () => live
     async function update() {
-      const day = new Date().setHours(0, 0, 0, 0)
+      const day = scanStart()
+      setRecords(old => old.day === day ? old : { ...old, day, marks: [] })
       try {
         const [results, marks] = await Promise.all([
           request('patrolResults'),
           readPages(page => request('discoveries', { page, size: 100 }), allDates ? 0 : day, alive),
         ])
         if (!live) return
+        const cutoff = scanStart()
         setRecords({
-          japanese,
+          japanese, day: cutoff,
           results: new Map<string, Result>(Object.entries(results).map(([id, ok]) => [id, ok ? 'success' : 'failure'])),
-          marks: allDates ? marks.filter(mark => Date.parse(mark.time) >= day) : marks,
+          marks: allDates || cutoff !== day ? marks.filter(mark => Date.parse(mark.time) >= cutoff) : marks,
           archive: allDates ? marks : undefined,
         })
         setError('')
@@ -58,10 +61,10 @@ export function useToday(visible: boolean, markRevision: number, allDates: boole
         setReady(false)
       }
       // 结束状态有时会先于最后一笔数据库写入，短间隔补读一次。
-      const midnight = new Date().setHours(24, 0, 0, 0)
+      const discoveryReset = day + 86400000
       const now = new Date()
-      const reset = now.setHours(now.getHours() < 4 ? 4 : 28, 0, 0, 0)
-      timer = setTimeout(update, Math.min(Math.min(midnight, reset) - Date.now() + 50, active ? 4000 : first && runId ? 750 : 60000))
+      const routeReset = now.setHours(now.getHours() < 4 ? 4 : 28, 0, 0, 0)
+      timer = setTimeout(update, Math.min(Math.min(discoveryReset, routeReset) - Date.now() + 50, active ? 4000 : first && runId ? 750 : 60000))
       first = false
     }
     void update()

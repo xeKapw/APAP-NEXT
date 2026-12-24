@@ -6,6 +6,7 @@ public sealed class GroundPlanner
 {
     private readonly AtlasInfo _atlas;
     private readonly WorldPoint[][] _fences;
+    private readonly WorldPoint[]? _boundary;
     private readonly int _groundLayer;
     private readonly bool _flight;
     private readonly bool _mixedGround;
@@ -24,9 +25,10 @@ public sealed class GroundPlanner
         var layers = _mixedGround && navMesh?.Layers is { } grid && grid.Matches(atlas) ? grid : null;
         _navMesh = _flight || !executing && _mixedGround && layers == null ? null : navMesh;
         _fences = route.Fences ?? [];
+        _boundary = route.Boundary;
         _groundLayer = route.Points.FirstOrDefault()?.Layer ?? 0;
         List<(WorldPoint A,WorldPoint B)> walls = [], roads = [];
-        foreach (var polygon in _fences)
+        foreach (var polygon in _boundary == null ? _fences : _fences.Append(_boundary))
             for (int i = 0; i < polygon.Length; i++) walls.Add((polygon[i], polygon[(i + 1) % polygon.Length]));
         foreach (var line in _flight ? [] : route.Roads ?? [])
             for (int i = 1; i < line.Length; i++) roads.Add((line[i - 1], line[i]));
@@ -81,9 +83,12 @@ public sealed class GroundPlanner
                 path = Layers.Find(a.Position, b.Position, b.Radius, null, token, false, floor ?? a.Height, b.Height);
                 floor = Layers.PlannedHeight;
             }
+            else if (_boundary != null && b.Travel == Travel.Ground && b.Teleport == null)
+                path = Find(a.Position, b.Position, token);
             else
             {
-                path = [a.Position, b.Position];
+                path = b.Teleport == null && Geometry.Crosses(a.Position, b.Position, _boundary)
+                    ? [] : [a.Position, b.Position];
                 floor = null;
             }
             length += Geometry.Length(path);
@@ -102,6 +107,19 @@ public sealed class GroundPlanner
             }
         }
         return new([.. legs], length, steps, circuits.Count == 0 ? null : [.. circuits], issue);
+    }
+
+    public WorldPoint[] SuggestSpawnCircuit(Waypoint point, CancellationToken token)
+    {
+        if (point.Station is not { } area || Layers == null) return [];
+        int radius = (int)Math.Round(20 * _atlas.UnitsPerMeter);
+        var local = area with { Soft = radius, Laps = 1 };
+        var ring = SuggestCircuit(point with { Station = local }, token);
+        if (ring.Length != 0) return ring;
+        // A single blocked vertex can rule out all three octagons at the edge of a path.
+        // Check an offset four-corner circuit with the same segment and return checks.
+        var corners = Enumerable.Range(0, 4).Select(i => Geometry.Offset(point.Position, i * 90 + 22.5, radius)).ToArray();
+        return SuggestCircuit(point with { Station = local with { Inner = corners } }, token);
     }
 
     public WorldPoint[] SuggestCircuit(Waypoint point, CancellationToken token = default, double inset = .4)
@@ -134,7 +152,7 @@ public sealed class GroundPlanner
         return [];
 
         bool Within(WorldPoint p) => !FarmStation.Outside(area.Inner, area.Soft, center, p)
-            && !FarmStation.Outside(area.Outer, area.Hard, center, p);
+            && !area.OutsideHard(center, p);
 
         bool Fits(WorldPoint[] path)
         {
@@ -143,17 +161,9 @@ public sealed class GroundPlanner
             {
                 var a = path[i-1];
                 var b = path[i];
-                if (!Clear(a, b) || Cuts(area.Inner, a, b) || Cuts(area.Outer, a, b)) return false;
+                if (!Clear(a, b) || Geometry.Crosses(a, b, area.Inner) || Geometry.Crosses(a, b, area.Outer)) return false;
             }
             return true;
-        }
-
-        static bool Cuts(WorldPoint[]? polygon, WorldPoint a, WorldPoint b)
-        {
-            if (polygon == null) return false;
-            for (int i = 0; i < polygon.Length; i++)
-                if (Geometry.Intersects(a, b, polygon[i], polygon[(i+1) % polygon.Length])) return true;
-            return false;
         }
     }
 
@@ -194,6 +204,7 @@ public sealed class GroundPlanner
     {
         if (!_atlas.Contains(a) || !_atlas.Contains(b)) return false;
         if (_walls?.Touches(a, b) == true) return false;
+        if (_boundary != null && !Geometry.Inside(a, _boundary)) return false;
         foreach (var polygon in _fences)
             if (Geometry.Inside(a, polygon)) return false;
         return true;
@@ -259,6 +270,7 @@ public sealed class GroundPlanner
         // Live steering and rejoining call Find directly. Ground snapping and A* cannot describe flight.
         if (_flight) return Clear(start, goal) ? [start, goal] : [];
         if (!_atlas.Contains(start) || !_atlas.Contains(goal)) return [];
+        if (_boundary != null && (!Geometry.Inside(start, _boundary) || !Geometry.Inside(goal, _boundary))) return [];
         foreach (var fence in _fences)
             if (Geometry.Inside(start, fence) || Geometry.Inside(goal, fence)) return [];
 

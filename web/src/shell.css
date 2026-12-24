@@ -22,8 +22,9 @@
 .brand b { display: block; color: var(--sub); font-weight: 600; }
 .brand em { font-weight: 750; color: var(--green-text); font-size: 10px; font-style: normal; }
 .brand .icon-button { color: var(--dim); width: 26px; }
-.rail nav { overflow-x: hidden; flex: 1; min-height: 0; overflow-y: auto; padding: 5px 10px 12px; display: flex; flex-direction: column; gap: 21px; }
-.rail-group { display: flex; flex-direction: column; gap: 3px; }
+.rail nav::-webkit-scrollbar { display: none; }
+.rail nav { scrollbar-width: none; overflow-x: hidden; flex: 1; min-height: 0; overflow-y: auto; padding: 5px 10px 12px; display: flex; flex-direction: column; gap: 21px; }
+.rail-group { flex: none; display: flex; flex-direction: column; gap: 3px; }
 .group-label { color: var(--dim); font-size: 11px; font-weight: 560; padding: 0 13px 5px; }
 .rail-group button {
   display: flex; gap: 11px; height: 40px; align-items: center; padding: 0 14px;
@@ -59,7 +60,8 @@
 .folded .brand-text { width: 0; }
 .folded .brand-label { gap: 0; }
 .folded :is(.rail-tools button span,.rail-footer>span) { display: none; }
-.folded .rail-group button { justify-content: flex-start; padding-inline: 13px 0; }
+.folded .rail-group button { justify-content: center; padding-inline: 0; gap: 0; }
+.folded .rail-group button span { display: none; }
 .rail-footer { min-width: 0; overflow: hidden; }
 .rail-tools { min-width: 0; white-space: nowrap; }
 .rail-tools button { min-width: 0; overflow: hidden; }

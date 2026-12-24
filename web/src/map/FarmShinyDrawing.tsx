@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
 import { Check, X } from 'lucide-react'
 import type { FoundEvents } from '../FarmShinyRecords'
-import { IconButton, useAction } from '../ui'
+import { IconButton, report, useAction } from '../ui'
 import { DiscoveryIcon } from './DiscoveryIcon'
 import { usePointAnchor } from './PointCard'
 import { FIGHT_LEASH_M } from '../farmShinyRange'
@@ -11,8 +11,8 @@ import { useWorkspace } from '../workspace'
 import { discoverySymbol } from './DiscoveryPins'
 import { shinyLines } from './shinyLines'
 import { t, time } from '../text'
-import { fitPoints, latLng, mapPanes, pin, useGroup, type Layers } from './Drawing'
-import { readRoute } from './usePlan'
+import { drawLimits, drawPlan, fitPoints, latLng, pin, routeShape, useGroup, type Layers } from './Drawing'
+import { readRoute, savedPreview } from './usePlan'
 import { farmStops, sweepPath } from '../routes'
 
 const AMBER = '#d9892b', FOUND = '#9245cf'
@@ -65,25 +65,30 @@ export function FarmShinyDrawing({ map, atlas, layers, records }: {
         }
         const stops = farmStops(path)
         if (layers.path) {
-          const tip = document.createElement('span')
-          tip.textContent = t('farmShiny.lineTip', { name: line.name, n: stops.length })
-          const paths = [path.points.map(latLng)]
-          for (const stop of stops) {
-            const ring = sweepPath(stop)
-            if (ring.length) paths.push(ring.map(latLng))
+          try {
+            const plan = await savedPreview(line, atlas.revision)
+            if (!live) return
+            drawPlan(group, path, plan, false, undefined, {
+              mixed: true, tip: t('farmShiny.lineTip', { name: line.name, n: stops.length }),
+            })
+          } catch (error) {
+            // A failed preview must not turn an unknown walk into a passable straight line.
+            if (!live) return
+            report(error)
           }
-          L.polyline(paths, {
-            pane: mapPanes.features, color, opacity: .95, weight: events.length ? 4 : 3,
-          }).bindTooltip(tip, { sticky: true }).addTo(group)
+        }
+        if (layers.features) {
+          if (path.boundary) routeShape(group, path.boundary, 'boundary')
+          for (const points of path.fences ?? []) routeShape(group, points, 'fences')
+          for (const points of path.roads ?? []) routeShape(group, points, 'roads')
         }
         if (!layers.points) continue
         for (const stop of stops) {
           const at = latLng(stop)
-          const radius = stop.station ? stop.station.soft || (stop.station.combat === 's' ? FIGHT_LEASH_M : 0) : FIGHT_LEASH_M
-          if (stop.station?.inner?.length) L.polygon(stop.station.inner.map(latLng), { color, weight: 1,
-            fillOpacity: .12, opacity: .5, interactive: false }).addTo(group)
-          else if (radius) L.circle(at, { radius, color, weight: 1, fillColor: color,
-            fillOpacity: .12, opacity: .5, interactive: false }).addTo(group)
+          drawLimits(group, stop)
+          if (!stop.station || stop.station.combat === 's' && !stop.station.inner?.length && !stop.station.soft)
+            L.circle(at, { radius: FIGHT_LEASH_M, color, weight: 1, dashArray: '2 5',
+              fillOpacity: .04, opacity: .65, interactive: false }).addTo(group)
           L.marker(at, { interactive: false, icon: L.divIcon({
             className: 'farm-shiny-stop' + (events.length ? ' found' : ''), iconSize: [9, 9],
           }) }).addTo(group)
@@ -92,7 +97,7 @@ export function FarmShinyDrawing({ map, atlas, layers, records }: {
     }
     void render()
     return () => { live = false }
-  }, [group, lines, layers.path, layers.points])
+  }, [group, lines, layers.path, layers.points, layers.features, atlas.revision])
 
   useEffect(() => {
     const fit = () => {

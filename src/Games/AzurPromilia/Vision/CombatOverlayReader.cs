@@ -7,7 +7,7 @@ namespace Apap.Games.AzurPromilia.Vision;
 public enum BoxStyle { Region, Hit, Locked, Warning, Discovery }
 public readonly record struct DetectionBox(PixelRect Area, string Label, BoxStyle Style, string Detail = "", bool Circle = false);
 
-// Independent single-frame probes. No votes, cooldowns, OCR or actions from the running job.
+// Independent single-frame probes plus read-only defense events from the running job.
 public sealed class CombatOverlayReader : IDisposable
 {
     private readonly ScreenRules _rules;
@@ -58,6 +58,7 @@ public sealed class CombatOverlayReader : IDisposable
             ReadParty(frame, null);
             return [.. _boxes];
         }
+        ReadDefense(frame);
         var skills = SkillIcons.Read(image);
         if (screen.EnemyBar() is { } generic) Add(generic, "boxes.contour");
         ReadBoss(frame);
@@ -101,6 +102,29 @@ public sealed class CombatOverlayReader : IDisposable
         return [.. _boxes];
     }
 
+    private void ReadDefense(Frame frame)
+    {
+        bool Fresh(RingDiagnostics.Cue cue, int ms) =>
+            cue.Window == frame.WindowId && cue.Capture == frame.CaptureId &&
+            frame.CapturedMs >= cue.At && frame.CapturedMs - cue.At <= ms;
+        if (RingDiagnostics.Pending is { } pending && Fresh(pending, 220))
+            Add(Box(pending.Area), pending.Status, BoxStyle.Warning, $"{pending.Elapsed} ms");
+        if (RingDiagnostics.Latest is not { } cue || !Fresh(cue, 1150)) return;
+        bool strip = cue.Color == RingColor.Strip;
+        string label = cue.Color switch
+        {
+            RingColor.Red => "boxes.redRing",
+            RingColor.Gold => "boxes.goldRing",
+            _ => "boxes.groundStrip"
+        };
+        var style = cue.Status.StartsWith("boxes.skip.", StringComparison.Ordinal) ? BoxStyle.Warning : BoxStyle.Hit;
+        // Keep a short receipt after the telegraph disappears. The rectangle is
+        // the feet search area, not the full extent of the enemy attack.
+        if (Fresh(cue, 300)) Add(Box(cue.Area), "", style, circle: !strip);
+        Add(Box(660, 475, 16, 1), label, style);
+        Add(Box(660, 509, 16, 1), cue.Status, style, $"{cue.Keys}  {cue.Elapsed} ms".TrimStart());
+    }
+
     private void ReadBoss(Frame frame)
     {
         var hp = BossBar.Read(frame, bossSite: true, out int pips);
@@ -120,19 +144,7 @@ public sealed class CombatOverlayReader : IDisposable
         if (fraction > 0) Add(gauge with { Width = (int)Math.Round(fraction * gauge.Width) }, "", BoxStyle.Locked);
         if (!_rules.Areas.TryGetValue("bossFury", out var zone)) return;
         var fury = zone.Bounds(_content);
-        int red = 0, gold = 0;
-        for (int y = fury.Y; y < fury.Bottom; y++)
-        for (int x = fury.X; x < fury.Right; x++)
-        {
-            int i = y * frame.Stride + x * 4;
-            int r = frame.Pixels[i + 2], g = frame.Pixels[i + 1], b = frame.Pixels[i];
-            if (r < 165 || r - g < 55 || r - b < 45) continue;
-            red++;
-            if (g >= 105 && g - b >= 35) gold++;
-        }
-        // The red glow above the strip is not the gold lettering underneath.
-        int needed = Math.Max(16, fury.Width * fury.Height / 10);
-        bool hit = red >= needed && gold >= needed / 3;
+        bool hit = BossBar.Fury(frame, fury, out int red, out int gold, out int needed);
         Add(fury, hit ? "boxes.furyHit" : "boxes.fury", hit ? BoxStyle.Warning : BoxStyle.Region,
             $"{red}/{needed} · {gold}/{needed / 3}");
     }

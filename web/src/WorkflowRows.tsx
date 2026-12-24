@@ -1,5 +1,4 @@
 import { FarmOptions } from './FarmOptions'
-import { visibleFeature } from './visibility'
 import { useEffect, useState } from 'react'
 import { request } from './bridge'
 import type { DailyChestsPlan } from './model'
@@ -21,7 +20,7 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
   const { patrol, go, home, configure } = useWorkspace()
   const lines = r.kind === 'patrol' ? patrolSelection(r, patrol.routes, patrol.checked) : []
   // Special kibo found on the lines of the farm batch. An open record holds its line until it is settled.
-  const records = useFoundEvents(visibleFeature('farm_shiny') && r.kind === 'farm_shiny')
+  const records = useFoundEvents()
   const loop = r.kind === 'loop'
   function number(field: 'repeats' | 'seconds' | 'gap' | 'rounds' | 'quantity', min: number, max: number, key = 'wf.' + field) {
     return <label>{t(key)}<input type="number" min={min} max={max} defaultValue={r[field] || min}
@@ -138,7 +137,7 @@ export function WorkflowRows(props: Props) {
   const { list, set, open, toggle, locked, current, pick, out } = props
   const { home, patrol, farmShiny } = useWorkspace()
   const [chests, setChests] = useState<DailyChestsPlan[]>([])
-  const mapsKey = JSON.stringify([...new Set(list.filter(r => visibleFeature(r.kind) && r.kind === 'dailyChests' && r.route)
+  const mapsKey = JSON.stringify([...new Set(list.filter(r => r.kind === 'dailyChests' && r.route)
     .map(r => r.map || home?.atlas.id || ''))])
   useEffect(() => {
     let live = true
@@ -176,11 +175,6 @@ export function WorkflowRows(props: Props) {
       r.gap > 0 && t('wf.interval', { n: r.gap }), r.skip && t('wf.skip')].filter(Boolean).join(' · ')
   }
   return <div data-sort-list="" className="wf-list">{list.map((r, i) => {
-    if (!visibleFeature(r.kind)) return <article className="wf-row" key={r.id}>
-      <div className="wf-line"><span className="fill">{t('plugins.unavailable')}</span>
-        <button disabled={locked} onClick={() => set(list.filter(s => s !== r))}>{t('common.delete')}</button>
-      </div>
-    </article>
     const Glyph = icons[r.kind]
     const branch = r.kind === 'condition', loop = r.kind === 'loop', power = r.kind === 'shutdown', shown = open.includes(r.id)
     const title = t('task.' + r.kind)

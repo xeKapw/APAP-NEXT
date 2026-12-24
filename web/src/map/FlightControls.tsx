@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { EditorHelp } from './EditorHelp'
 import { useSnapshot } from '../bridge'
 import type { Waypoint } from '../model'
 import { maxReferenceSeconds } from '../routes'
@@ -44,9 +45,7 @@ export function LiftInput({ seconds, mode, direction, amount, change }: {
   const speed = panel ?? 900
   const distance = (s: number) => sign * meters(sign * s, mode)
   const local = (s: number, inverse = false) => sign * flightTime(sign * s, mode, mode, speed, inverse)
-  const measured = mode === 'smooth' ? snapshot?.flightMovingRate : snapshot?.flightStopRate
-  const estimate = amount != null ? sign * distanceTime(sign * amount, mode, speed, measured) : local(seconds)
-  const tiny = seconds !== 0 && distance(seconds) === 0
+  const estimate = amount != null ? sign * distanceTime(sign * amount, mode, speed) : local(seconds)
   const [selected, select] = useState<Unit>(amount == null && seconds !== 0 ? 'reference' : 'meters')
   const unit = selected === 'local' && (!panel || panel === 900) ? 'reference' : selected
   const convert = (s: number) => unit === 'meters' ? sign * meters(sign * s, mode) : unit === 'reference' ? s : local(s)
@@ -62,7 +61,7 @@ export function LiftInput({ seconds, mode, direction, amount, change }: {
     <Segments<Unit> label={t('profile.unit')} value={unit} onChange={select}
       items={[{ key: 'meters', title: t('profile.unitMeters') }, { key: 'reference', title: t('mixed.sec') },
         ...(panel && panel !== 900 ? [{ key: 'local' as const, title: t('profile.local') }] : [])]}/>
-    {tiny && <small>{t('profile.tap', { s: seconds })}</small>}
+    <EditorHelp label={t('profile.manual')}><p>{t('profile.signed')}</p></EditorHelp>
     {Math.abs(seconds) > maxReferenceSeconds && <small className="warn-ink">{t('profile.limitHold')}</small>}
   </div>
 }
@@ -76,14 +75,13 @@ export function HoldFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
   const terrain = useRouteRelief(ed.route)
   const start = holdStart(ed.route!.points, ed.index, terrain)
   const offset = holdOffset(ed.route!.points, ed.index, terrain, start)
-  const measured = mode === 'smooth' ? snapshot?.flightMovingRate : snapshot?.flightStopRate
   function patch(values: Partial<Waypoint>, group?: string) {
     ed.patch({ ...values, autoHold: undefined }, group)
   }
   const pin = wp.holdTarget
   const control = !pin ? 'time' : pin.z != null ? 'z' : 'clearance'
   const distance = wp.holdMeters ?? meters(seconds, mode)
-  const estimate = distanceTime(distance, mode, speed, measured)
+  const estimate = distanceTime(distance, mode, speed)
   const clearance = offset == null ? NaN : offset + distance
   const target = mode === 'smooth' && !last ? ed.index + 1 : ed.index
   const z = (start ?? NaN) + distance
@@ -121,7 +119,6 @@ export function HoldFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
         patch({ altitudeSeconds: v, holdMeters: unit === 'meters' || v === 0 ? input : undefined }, 'hold-' + unit)}/>
       {Number.isFinite(clearance) ? <small>{t('profile.predicted', { z: z.toFixed(1), h: clearance.toFixed(1) })}</small>
         : <small>{t('profile.noFloor')}</small>}
-      <small>{t('profile.signed')}</small>
     </>}
     {clearance < -1e-6 && <small>{t('profile.belowSurface')}</small>}
   </>

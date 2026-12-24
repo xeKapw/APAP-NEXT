@@ -1,6 +1,7 @@
 import type { Atlas, Plan, Point, Route } from './model'
 
 export const plannedColor = '#67d5ff'
+export const travelColors = { air: plannedColor, ground: '#62df90' }
 export const sketchWidth = 352, sketchHeight = 212
 
 export function sketchBox(route: Route, plan?: Plan) {

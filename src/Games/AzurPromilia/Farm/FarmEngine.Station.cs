@@ -11,7 +11,7 @@ public sealed partial class FarmEngine
     private bool _walkingEntry;
     private PatrolRotation? _arrivalRotation;
     private long _scannedAt = -1;
-    private bool _bossPoint;
+    private bool _bossPoint, _bossEngaged;
     private BossReading? _bossBar;
     private ShinyBossEvidence _bossEvidence;
     private WorldPoint _bossHit;
@@ -25,6 +25,7 @@ public sealed partial class FarmEngine
             throw new DataError("route.purpose");
         _index = index;
         _bossPoint = fight && _route.Points[index].Station?.Mode == "boss";
+        _bossEngaged = false;
         _bossEvidence = default;
         BossFinish = null;
         _mode = Mode.Land;
@@ -66,6 +67,7 @@ public sealed partial class FarmEngine
             // A thin final strip can lose the generic combat contour. Keep the
             // native lock across the preceding bar so that continuation works.
             bool locked = _game.ConfirmFarmLock(frame);
+            _bossEngaged |= reading.Ratio > 0 && (_inCombat || locked);
             _bossEvidence.Read(frame.CapturedMs, reading.Dots, reading.Ratio, _inCombat, locked);
             if (_bossEvidence.Pending) _bossHit = _here;
             return locked && reading.Ratio > 0;

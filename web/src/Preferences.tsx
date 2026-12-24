@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { AppWindow, Check, FolderOpen, Keyboard, Languages, Map, Monitor, RefreshCw, RotateCcw, Settings2 } from 'lucide-react'
+import { AppWindow, Check, FolderOpen, HardDrive, Keyboard, Languages, Map, Monitor, RefreshCw, RotateCcw, Settings2 } from 'lucide-react'
 import { receive, request, useActive, useSnapshot } from './bridge'
 import { ThirdParty } from './Diagnostics'
 import { UpdatePanel } from './UpdatePanel'
-import type { Channel, CombatDisplay, DeviceOptions, Settings, WindowItem } from './model'
-import { t } from './text'
+import type { Channel, CombatDisplay, Commands, DeviceOptions, Settings, WindowItem } from './model'
+import { t, time } from './text'
 import { Blank, Caption, Dialog, Fact, Field, IconButton, notify, Numeric, report, Segments, Switch, useAction, validNumber } from './ui'
 import { useWorkspace } from './workspace'
 import { OcrLine } from './Readiness'
@@ -15,6 +15,7 @@ const tabs = [
   { key: 'device', title: t('settings.device'), icon: Monitor },
   { key: 'keys', title: t('settings.keys'), icon: Keyboard },
   { key: 'map', title: t('settings.map'), icon: Map },
+  { key: 'storage', title: t('storage.title'), icon: HardDrive },
   { key: 'general', title: t('settings.general'), icon: Settings2 },
 ] as const
 type SectionProps = { settings: Settings; update: (fields: Partial<Settings>) => void }
@@ -114,6 +115,15 @@ function Device({ settings, update }: SectionProps) {
           if (gameExe) update({ gameExe })
         })}><FolderOpen size={16} />{t('settings.chooseExe')}</button>
       </div>
+      <div className="h-stack bottom">
+        <Field label={t('settings.launcherPath')} className="fill">
+          <input value={settings.launcherExe} readOnly placeholder={t('settings.launcherPlaceholder')} />
+        </Field>
+        <button className="button" disabled={busy} onClick={() => run(async () => {
+          const launcherExe = await request('chooseLauncher')
+          if (launcherExe) update({ launcherExe })
+        })}><FolderOpen size={16} />{t('settings.chooseLauncher')}</button>
+      </div>
     </section>
   </>
 }
@@ -167,8 +177,8 @@ function captureKeyName(event: KeyboardEvent): string | undefined {
   return undefined
 }
 
-export function KeyCapture({ value, onChange, hotkey = false, combination = false }: {
-  value: string; onChange: (key: string) => void; hotkey?: boolean; combination?: boolean
+export function KeyCapture({ value, onChange, hotkey = false, combination = false, mouse = false }: {
+  value: string; onChange: (key: string) => void; hotkey?: boolean; combination?: boolean; mouse?: boolean
 }) {
   const [listening, setListening] = useState(false)
   useEffect(() => {
@@ -201,11 +211,24 @@ export function KeyCapture({ value, onChange, hotkey = false, combination = fals
 
   return <button type="button" className={'key-capture' + (listening ? ' listening' : '')}
     aria-pressed={listening}
-    onClick={() => setListening(active => !active)}
+    onClick={() => {
+      if (mouse && listening) {
+        onChange('LButton')
+        setListening(false)
+      } else setListening(active => !active)
+    }}
+    onContextMenu={event => {
+      if (!mouse) return
+      event.preventDefault()
+      if (listening) {
+        onChange('RButton')
+        setListening(false)
+      }
+    }}
     onBlur={() => setListening(false)}>
-    {listening ? <span className="key-prompt"><i className="key-pulse" />{t(combination ? 'hud.shortcutPress' : hotkey ? 'settings.stopKeyCancel' : 'settings.keyPress')}</span>
+    {listening ? <span className="key-prompt"><i className="key-pulse" />{t(combination ? 'hud.shortcutPress' : hotkey ? 'settings.stopKeyCancel' : mouse ? 'settings.mousePress' : 'settings.keyPress')}</span>
       : <>
-        <kbd className="key-badge">{value || t('settings.neutral')}</kbd>
+        <kbd className="key-badge">{value === 'LButton' || value === 'RButton' ? t('key.' + value) : value || t('settings.neutral')}</kbd>
         <span className="key-hint">{t('settings.keyClick')}</span>
       </>}
   </button>
@@ -213,6 +236,13 @@ export function KeyCapture({ value, onChange, hotkey = false, combination = fals
 function Keys({ settings, update }: SectionProps) {
   const { home } = useWorkspace()
   const { device, bindings } = settings
+  const legacyMovement = Object.entries({ forward: 'W', backward: 'S', left: 'A', right: 'D' })
+    .filter(([key, standard]) => bindings[key] && bindings[key] !== standard).map(([key]) => key)
+  const groups = [
+    ['base', ['interact', 'jump', 'mount', 'descend', ...legacyMovement]],
+    ['combat', ['attack', 'skillE', 'skillR', 'skillQ', 'counter', 'sprint', 'combo']],
+    ['interface', ['menu', 'map', 'rewards']],
+  ] as const
   return <>
     <section className="panel panel-section stack">
       <Caption>{t('settings.input')}</Caption>
@@ -235,11 +265,15 @@ function Keys({ settings, update }: SectionProps) {
     <section className="panel panel-section stack">
       <Caption>{t('settings.binding')}</Caption>
       <p>{t('settings.keyHelp')}</p>
-      <div className="three">
-        {Object.entries(bindings).map(([key, value]) => <Field key={key} label={t('key.' + key)}>
-          <KeyCapture value={value} onChange={next => update({ bindings: { ...bindings, [key]: next } })} />
-        </Field>)}
-      </div>
+      {groups.map(([name, keys]) => <div className="binding-group" key={name}>
+        <strong>{t('keys.' + name)}</strong>
+        <div className="three">
+          {keys.map(key => <Field key={key} label={t('key.' + key)}>
+            <KeyCapture value={bindings[key]} mouse={key === 'attack' || key === 'counter'}
+              onChange={next => update({ bindings: { ...bindings, [key]: next } })} />
+          </Field>)}
+        </div>
+      </div>)}
     </section>
   </>
 }
@@ -275,15 +309,13 @@ function PatrolOptions({ settings, update }: SectionProps) {
         <Numeric value={settings.reviewMeters} {...limits.reviewMeters} onChange={reviewMeters => update({ reviewMeters })} />
       </Field>
     </div>
-    <Field label={t('settings.patrolRetention')} help={t(settings.gameLocale === 'ja-JP' ? 'jp.retention' : 'settings.patrolRetentionHelp')}>
-      <select disabled={settings.gameLocale === 'ja-JP'} value={settings.patrolRetentionDays} onChange={e => update({ patrolRetentionDays: Number(e.target.value) })}>
-        {[1, 3, 7, 15].map(days => <option key={days} value={days}>{t('settings.retentionDays', { days })}</option>)}
-        <option value={0}>{t('settings.retentionNever')}</option>
-      </select>
-    </Field>
     <small>{t('settings.timedHelp')}</small>
     <Switch label={t('settings.calibrateFlight')} help={t('settings.calibrateHelp')} checked={settings.calibrateFlight}
       onChange={calibrateFlight => update({ calibrateFlight })} />
+    <Switch label={t('settings.healBetweenBosses')} help={t('settings.healBetweenBossesHelp')} checked={settings.healBetweenBosses}
+      onChange={healBetweenBosses => update({ healBetweenBosses })} />
+    <Switch label={t('settings.travelSprint')} help={t('settings.travelSprintHelp')} checked={settings.travelSprint}
+      onChange={travelSprint => update({ travelSprint })} />
     <Switch label={t('settings.rejoinFlight')} help={t('settings.rejoinHelp')} checked={settings.rejoinFlight}
       onChange={rejoinFlight => update({ rejoinFlight })} />
     <Switch label={t('settings.switchParty')} help={t('settings.switchHelp')} checked={settings.switchParty}
@@ -409,25 +441,182 @@ function General({ settings, update }: SectionProps) {
   </>
 }
 
+const storageGroups = ['maps', 'review', 'legacy', 'shots', 'logs', 'exports', 'database', 'cache', 'webview', 'calibration', 'backups', 'other']
+type StorageScope = Commands['previewStorage'][0]['scope']
+const storageScopes: StorageScope[] = ['history', 'images', 'legacy', 'logs', 'exports', 'shots', 'cache']
+
+function fileSize(bytes: number) {
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
+  let unit = 0
+  while (bytes >= 1024 && unit < units.length - 1) {
+    bytes /= 1024
+    unit++
+  }
+  return bytes.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) + ' ' + units[unit]
+}
+
+function StorageUsage({ revision }: { revision: number }) {
+  const { home } = useWorkspace()
+  const [refresh, setRefresh] = useState(0)
+  const [usage, setUsage] = useState<Commands['storageUsage'][1]>()
+  const [loading, setLoading] = useState(true)
+  useEffect(() => {
+    let current = true
+    setLoading(true)
+    request('storageUsage').then(data => {
+      if (current) setUsage(data)
+    }).catch(() => {
+      if (current) setUsage(undefined)
+    }).finally(() => { if (current) setLoading(false) })
+    return () => { current = false }
+  }, [revision, refresh])
+  const rows = storageGroups.map(key => ({ key, ...usage?.groups[key] }))
+  const total = rows.reduce((sum, row) => sum + (row.bytes ?? 0), 0)
+  return <section className="panel panel-section stack storage-usage" aria-busy={loading}>
+    <Caption side={<div className="h-stack">
+      <button className="link" onClick={() => void request('openData').catch(report)} title={home?.dataRoot}>
+        <FolderOpen size={15} />{t('diagnostics.openData')}
+      </button>
+      <IconButton icon={RefreshCw} label={t('storage.refresh')} disabled={loading} onClick={() => setRefresh(n => n + 1)} />
+    </div>}>{t(usage?.partial ? 'storage.partialUsage' : 'storage.usage')} {usage && <strong>{loading ? t('common.loading') : fileSize(total)}</strong>}</Caption>
+    {usage ? <>
+      <small>{t('storage.usageHelp')}</small>
+      <div className="storage-bar" aria-hidden="true">
+        {rows.map(row => <i key={row.key} className={row.key} style={{ flexGrow: row.bytes ?? 0 }} />)}
+      </div>
+      <div className="storage-items">
+        {rows.map(row => <div key={row.key}>
+          <i className={row.key} /><span>{t('storage.group.' + row.key)}</span>
+          <small>{t('storage.fileCount', { count: (row.count ?? 0).toLocaleString('zh-CN') })}</small>
+          <strong>{fileSize(row.bytes ?? 0)}</strong>
+          <small className="storage-rule">{t('storage.rule.' + row.key)}</small>
+        </div>)}
+      </div>
+      <small className="copy">{t(usage.partial ? 'storage.partial' : 'storage.current')} {home?.dataRoot}</small>
+    </> : <p role="status">{t(loading ? 'common.loading' : 'storage.scanFailed')}</p>}
+  </section>
+}
+
+function Storage({ settings, update }: SectionProps) {
+  const active = useActive()
+  const { busy, run } = useAction()
+  const [scope, setScope] = useState<StorageScope>('history')
+  const [days, setDays] = useState(7)
+  const [preview, setPreview] = useState<Commands['previewStorage'][1]>()
+  const [confirmed, setConfirmed] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const [result, setResult] = useState('')
+  const history = preview?.history
+  const hasItems = history ? history.runs + history.batches + history.discoveries > 0 : !!preview?.count
+  const close = () => { setPreview(undefined); setConfirmed(false) }
+  const scopeName = t('storage.' + scope)
+  const scopeHelp = t(`storage.${scope}Help`)
+  const reviewImages = scope === 'images' || scope === 'legacy'
+  const age = days === 0 ? t('storage.allClosed') : t('storage.olderThan', { days })
+  async function clean() {
+    if (!preview || !confirmed || active) return
+    try {
+      const done = await request('cleanStorage', { id: preview.id })
+      setResult(history ? t('storage.done', { runs: history.runs, discoveries: history.discoveries })
+        : t('storage.filesDone', { scope: scopeName, count: done.count, size: fileSize(done.bytes), skipped: done.skipped }))
+    } finally {
+      setRevision(n => n + 1)
+      close()
+    }
+  }
+  return <>
+    <StorageUsage revision={revision} />
+    <section className="panel panel-section stack">
+      <Caption>{t('storage.manual')}</Caption>
+      <div className="two">
+        <Field label={t('storage.scope')}>
+          <select disabled={busy} value={scope} onChange={e => {
+            const next = e.target.value as StorageScope
+            setScope(next)
+            setDays(next === 'images' ? 1 : 7)
+            setResult('')
+          }}>
+            {storageScopes.map(key => <option key={key} value={key}>{t('storage.' + key)}</option>)}
+          </select>
+        </Field>
+        <Field label={t('storage.age')}>
+          <select disabled={busy} value={days} onChange={e => { setDays(Number(e.target.value)); setResult('') }}>
+            {reviewImages && <option value={0}>{t('storage.allClosed')}</option>}
+            {[1, 3, 7, 15, 30].map(n => <option key={n} value={n}>{t('storage.olderThan', { days: n })}</option>)}
+          </select>
+        </Field>
+      </div>
+      <p>{scopeHelp}</p>
+      <small className={scope === 'history' ? 'warning' : undefined}>{t(scope === 'history' ? 'storage.shared' : 'storage.manualFiles')}</small>
+      <div className="h-stack">
+        <button className="button primary" disabled={active || busy} onClick={() => run(async () => {
+          setResult('')
+          setPreview(await request('previewStorage', { scope, days }))
+        })}>{t(busy ? 'common.loading' : 'storage.preview')}</button>
+        <small role="status">{result}</small>
+      </div>
+    </section>
+    <section className="panel panel-section stack">
+      <Caption>{t('storage.auto')}</Caption>
+      <small>{t('storage.globalRetention')}</small>
+      <Field label={t('settings.patrolRetention')} help={t(settings.gameLocale === 'ja-JP' ? 'jp.retention' : 'settings.patrolRetentionHelp')}>
+        <select disabled={settings.gameLocale === 'ja-JP'} value={settings.patrolRetentionDays} onChange={e => update({ patrolRetentionDays: Number(e.target.value) })}>
+          {[1, 3, 7, 15].map(days => <option key={days} value={days}>{t('settings.retentionDays', { days })}</option>)}
+          <option value={0}>{t('settings.retentionNever')}</option>
+        </select>
+      </Field>
+      <div className="storage-retention">
+        <b>{t('storage.group.review')}</b><small>{t('storage.imageRetention')}</small>
+        <b>{t('storage.group.logs')}</b><small>{t('storage.logRetention')}</small>
+        <b>{t('storage.group.exports')}</b><small>{t('storage.exportRetention')}</small>
+      </div>
+    </section>
+    {preview && <Dialog className="storage-preview" title={t('storage.preview')} close={close} busy={busy} focusBody footer={<>
+      <button className="button" disabled={busy} onClick={close}>{t('common.cancel')}</button>
+      {hasItems && <button className="button danger" disabled={active || busy || !confirmed} onClick={() => run(clean)}>{t('storage.confirm')}</button>}
+    </>}>
+      <strong>{scopeName} · {age}</strong>
+      <p>{scopeHelp}</p>
+      {history && <small>{t('storage.shared')}</small>}
+      {days > 0 && <p>{t(history || reviewImages ? 'storage.before' : 'storage.modifiedBefore', { time: time(preview.cutoff, true) })}</p>}
+      <div className="stat-grid">
+        {history ? (['batches', 'runs', 'defaultRuns', 'japaneseRuns', 'samples', 'moduleLogs', 'discoveries', 'reviewed'] as const)
+          .map(key => <Fact key={key} label={t('storage.' + key)}>{history[key].toLocaleString('zh-CN')}</Fact>) : <>
+          <Fact label={t('storage.eligible')}>{t('storage.fileCount', { count: preview.count.toLocaleString('zh-CN') })}</Fact>
+          <Fact label={t('storage.reclaimable')}>{fileSize(preview.bytes)}</Fact>
+        </>}
+      </div>
+      {hasItems ? <>
+        <p className="warning">{t(`storage.${scope}Warning`)}</p>
+        <label className="storage-consent">
+          <input type="checkbox" checked={confirmed} disabled={busy || active} onChange={e => setConfirmed(e.target.checked)} />
+          {history ? t('storage.consent') : t('storage.fileConsent', { scope: scopeName })}
+        </label>
+      </> : <p>{t('storage.empty')}</p>}
+    </Dialog>}
+  </>
+}
+
 export default function Preferences() {
   const { home, saveSettings, savingSettings, tab, setTab, settingsEdits, setSettingsEdits } = useWorkspace()
   const draft = home && { ...home.settings, ...settingsEdits }
   const { run } = useAction()
-  const [cpuConsent, setCpuConsent] = useState(false)
+  const [saveConsent, setSaveConsent] = useState(false)
   const active = useActive()
   const dirty = !!settingsEdits
   const warnCore = !!(draft?.excludeFirstCore && !home?.settings.excludeFirstCore)
   const warnHigh = draft?.gamePriority === 'high' && home?.settings.gamePriority !== 'high'
+  const warnRetention = !!(draft?.patrolRetentionDays && draft.patrolRetentionDays !== home?.settings.patrolRetentionDays)
   const persist = () => {
     if (!draft || active || savingSettings || invalid) return
-    setCpuConsent(false)
+    setSaveConsent(false)
     run(async () => {
       await saveSettings(draft, true)
       notify(t('common.saved'))
     })
   }
   const invalid = draft && (!!partyIssue(draft) || scales.some(key => !validNumber(draft[key], limits[key])))
-  const Section = { device: Device, keys: Keys, map: Calibration, general: General }[tab]
+  const Section = { device: Device, keys: Keys, map: Calibration, storage: Storage, general: General }[tab]
   return <div className="page preferences">
     <div className="toolbar">
       <Segments label={t('settings.tabs')} items={tabs} value={tab} onChange={setTab} />
@@ -444,14 +633,15 @@ export default function Preferences() {
         <button className="button" disabled={savingSettings || !dirty} onClick={() => setSettingsEdits(undefined)}>
           <RotateCcw size={15} />{t('common.reset')}
         </button>
-        <button className="button primary" disabled={savingSettings || active || invalid || !dirty} onClick={() => { if (warnCore || warnHigh) setCpuConsent(true); else persist() }}><Check size={16} />{t('settings.save')}</button>
+        <button className="button primary" disabled={savingSettings || active || invalid || !dirty} onClick={() => { if (warnCore || warnHigh || warnRetention) setSaveConsent(true); else persist() }}><Check size={16} />{t('settings.save')}</button>
       </div>
-      {cpuConsent && <Dialog title={t('settings.cpuConfirm')} close={() => setCpuConsent(false)}
+      {saveConsent && <Dialog title={t(warnRetention ? 'storage.auto' : 'settings.cpuConfirm')} close={() => setSaveConsent(false)}
         footer={<>
-          <button className="button" onClick={() => setCpuConsent(false)}>{t('common.cancel')}</button>
+          <button className="button" onClick={() => setSaveConsent(false)}>{t('common.cancel')}</button>
           <button className="button primary" disabled={active || savingSettings} onClick={persist}>{t('settings.save')}</button>
         </>}>
         {warnCore && <p>{t('settings.cpuWarnCore')}</p>}
+        {warnRetention && <p className="warning">{t('storage.globalRetention')} {t('storage.autoWarning', { days: draft.patrolRetentionDays })}</p>}
         {warnHigh && <p>{t('settings.cpuWarnHigh')}</p>}
       </Dialog>}
     </> : <div className="panel fill"><Blank icon={AppWindow}

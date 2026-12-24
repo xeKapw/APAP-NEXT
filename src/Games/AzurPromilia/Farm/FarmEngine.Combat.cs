@@ -26,6 +26,7 @@ public sealed partial class FarmEngine
     private long? _absentSince;
     private SkillReadiness _skills;
     private long _gapCloseAt, _skillCastAt, _lastRAt, _lastEAt, _checkStarAt;
+    private long _defenseUntil;
     private readonly PartyChange _opener = new();
     private bool _retryOpener;
     private double SpotSeconds => Mixed && _route.Points[_index].Station is { Seconds: > 0 } area
@@ -280,6 +281,10 @@ public sealed partial class FarmEngine
 
     private FarmStep BeginLoop(RunContext run, long now)
     {
+        _defenseUntil = 0;
+        _vision.ResetRing();
+        _game.Defense.Begin(_bossPoint ? _outputPlan?.Defense ?? RingAction.Off : RingAction.Off, run.NowMs);
+        if (_bossPoint) run.Log.Add("farm.ringMode", $"S defense={_outputPlan?.Defense ?? RingAction.Off}");
         if (_outputPlan != null) (_output ??= new()).Restart();
         _vision.ForgetSliver();
         _bossEvidence.BreakObservation();
@@ -292,6 +297,31 @@ public sealed partial class FarmEngine
         _gapCloseAt = now;
         if (Mixed) _game.CombatGround.Reset(_route.Points[_index].Height);
         return FarmStep.Running;
+    }
+
+    private bool CheckDefense(Frame frame, Scene scene, RunContext run, CancellationToken cancel)
+    {
+        if (run.NowMs < _defenseUntil - GameSession.GuardReleaseGapMs) return true;
+        var color = _game.Defense.Read(_vision, frame, run);
+        if (color == RingColor.None) return run.NowMs < _defenseUntil;
+        string? side = null;
+        string reason = "";
+        if (color != RingColor.Gold)
+        {
+            if (!_located) reason = "position";
+            else if (_yaw is not { } yaw) reason = "heading";
+            else
+            {
+                var area = new CombatArea(_route.Points[_index], _route.Fences, _origin, _settings.MaxLeashM);
+                side = _game.CombatGround.DodgeSide(area, _here, yaw, _vision.Star?.X, out reason);
+            }
+        }
+        cancel.ThrowIfCancellationRequested();
+        _defenseUntil = _game.Defend(frame, scene, run, side, color, reason);
+        if (_defenseUntil == 0) return false;
+        _keys.Forget();
+        _combatTiming.Released(run.NowMs);
+        return true;
     }
 
     /// <summary>The fight itself, one decision per 115 ms: a skill when one is ready, attacks in between.</summary>
@@ -448,6 +478,7 @@ public sealed partial class FarmEngine
 
     private FarmStep LeaveFight(RunContext run, FightExit exit)
     {
+        _game.Defense.Report(run);
         _vision.ForgetSliver();
         run.Release();
         _keys.Forget();
@@ -477,6 +508,12 @@ public sealed partial class FarmEngine
 
     private FarmStep SpotDone(RunContext run, long now, FightExit? exit = null)
     {
+        if (_bossPoint && BossFinish == null && (_bossEngaged || exit == FightExit.TimedOut))
+        {
+            run.Log.Add(exit == FightExit.TimedOut ? "farm.timeout" : "farm.bossLost",
+                $"line={_route.Id} point={_index + 1} id={_route.Points[_index].PointId} exit={exit} engaged={_bossEngaged} pending={_bossEvidence.Pending} dots={_bossBar?.Dots} hp={_bossBar?.Ratio:F3}");
+            return EndStation(run, FarmStep.Failed);
+        }
         if (_clearedRounds > 0)
         {
             SpotsCleared++;

@@ -55,6 +55,7 @@ public sealed partial class GroundTravel : IRouteTravel
     private bool _localStop, _optional;
 
     private readonly (double TeleportLiftMeters, double GroundAdjustSeconds)? _commandLaunch;
+    private readonly Func<double, double, double, double?>? _stationaryHold;
     private bool Mixed => _route.Purpose == RoutePurpose.Mixed;
 
     public GroundTravel(GameSession game, AtlasInfo atlas, Route route) : this(game, atlas, route, null) { }
@@ -62,19 +63,19 @@ public sealed partial class GroundTravel : IRouteTravel
     void IRouteTravel.Target(int index, WorldPoint? lastMeasured, bool continuous, bool lastPoint) =>
         Target(index, lastMeasured, continuous, lastPoint);
 
-    void IRouteTravel.Resume(long releasedAt, WorldPoint? checkpoint, bool targetSet) => Reobserve(releasedAt);
-
     ValueTask<Arrival> IRouteTravel.AdvanceAsync(Frame? frame, RunContext run, CancellationToken token) =>
         AdvanceAsync(frame, run, token);
 
     // Only generated segments carry signed, stationary hold commands.
     public static GroundTravel ForStationaryCommands(GameSession game, AtlasInfo atlas, Route segment,
-        double mountedTeleportLiftMeters, double groundLaunchAdjustSeconds)
+        double mountedTeleportLiftMeters, double groundLaunchAdjustSeconds,
+        Func<double, double, double, double?>? stationaryHold = null)
     {
         if (segment.SpatialVersion != null || segment.Points.Any(p => p.AltitudeMode != AltitudeMode.Stop))
             throw new DataError("route.flight");
         return new(game, atlas, segment, (Math.Clamp(mountedTeleportLiftMeters, 0, 12),
-            double.IsFinite(groundLaunchAdjustSeconds) ? Math.Clamp(groundLaunchAdjustSeconds, -10, 10) : 0));
+            double.IsFinite(groundLaunchAdjustSeconds) ? Math.Clamp(groundLaunchAdjustSeconds, -10, 10) : 0),
+            stationaryHold: stationaryHold);
     }
 
     // Two movement profiles share the same measured position throughout the line. Only
@@ -83,11 +84,13 @@ public sealed partial class GroundTravel : IRouteTravel
         new(game, atlas, route with { Flight = air, SpatialVersion = air && MixedRoute.SpatialFlight(route) ? 1 : null }, air ? (FlightHeight.HoverLift, 0) : null, position);
 
     private GroundTravel(GameSession game, AtlasInfo atlas, Route route,
-        (double TeleportLiftMeters, double GroundAdjustSeconds)? commandLaunch, Positioning? position = null)
+        (double TeleportLiftMeters, double GroundAdjustSeconds)? commandLaunch, Positioning? position = null,
+        Func<double, double, double, double?>? stationaryHold = null)
     {
         if (commandLaunch == null && route.Flight && route.SpatialVersion != 1)
             throw new DataError("route.spatialVersion");
         _commandLaunch = commandLaunch;
+        _stationaryHold = stationaryHold;
         _game = game;
         _groundRefresh = game.Fights && !route.Flight ? BattlePlan.GroundRefreshMs(route) : null;
         _rotation = _groundRefresh.HasValue ? new(true, 1.8, "1,2,3") :
@@ -108,8 +111,11 @@ public sealed partial class GroundTravel : IRouteTravel
         };
         if (route.Flight && Spatial)
             _height = FlightHeight.Attach(game.Spatial, game.Speed);
-        if (route.Flight && Spatial && game.NavMesh is { Layers: { } layers } mesh && layers.Matches(atlas))
-            _movement.Terrain = _pinTerrain = new(atlas, mesh, layers);
+        if (route.Flight && (Spatial || Mixed) && game.FlightTerrainFor(atlas) is { } terrain)
+        {
+            _movement.Terrain = terrain;
+            _return = new(game, _movement.Terrain, _movement, _planner, _position);
+        }
         _anchors = Mixed ? [] : route.Points.Where(p => p.Teleport.HasValue).DistinctBy(p => p.Teleport).ToArray();
     }
 
@@ -132,7 +138,9 @@ public sealed partial class GroundTravel : IRouteTravel
         _checkedLeg = false;
         _movingLimit = null;
         _goalZ = _game.Spatial.TargetZ(point);
-        if (index == 0) _plannedZ = null;
+        if (Mixed ? point.Kind == WaypointKind.Takeoff : index == 0)
+            _plannedZ = null;
+        if (point.Kind == WaypointKind.Takeoff) _lastFlightFix = null;
         _lastPoint = lastPoint;
         _arrived = _finishAfterVertical = false;
         _used.Clear();
@@ -231,7 +239,8 @@ public sealed partial class GroundTravel : IRouteTravel
         Measured = null;
         var target = _target!;
         if (Spatial && target.Vertical != null && _goalZ == null) return Skip(run, "nav.heightUnavailable");
-        var scene = await _game.ObserveAsync(frame, run, token, position: _position, readingPin: _pin?.OnMap == true, waitingPin: _pin?.WaitingForHud(run.NowMs) == true,
+        var scene = await _game.ObserveAsync(frame, run, token, position: _return?.Pin == null ? _position : null,
+            readingPin: _return?.Pin?.OnMap == true, waitingPin: _return?.Pin?.WaitingForHud(run.NowMs) == true,
             lookForInteraction: _atDestination && target.Kind == WaypointKind.Interact, checkParty: checkParty)
             .ConfigureAwait(false);
         if (guardWalk && scene != null && frame != null && _game.ReviewMixedLock(frame, scene, run, token, leaving: false))
@@ -239,6 +248,7 @@ public sealed partial class GroundTravel : IRouteTravel
         if (_game.Discontinuity != _continuity)
         {
             _launchGround = null;
+            _return?.Interrupt(run);
             // Never replay movement samples or a half-completed interaction after combat or capture loss.
             if (_wasControlling) Reobserve();
             _continuity = _game.Discontinuity;
@@ -254,14 +264,14 @@ public sealed partial class GroundTravel : IRouteTravel
             _movement.SuspendFlight();
             return Arrival.Approaching;
         }
-        if (_pin != null) return await ReadPin(frame, scene, run, token).ConfigureAwait(false);
+        if (_return?.Pin != null) return await _return.ReadAltitude(frame, scene, run, token).ConfigureAwait(false);
         if (_route.Flight && (_game.Spatial.Requested & SpatialFields.Panel) != 0 && _game.IsCurrent(frame))
         {
             // Settle the preceding interval before a new HUD estimate can change its rate.
             _height?.Advance(frame.CapturedMs);
             _vertical.Advance(frame.CapturedMs);
             var (food, sample) = _game.Hud.Observe(frame, scene, token, calibrating: true,
-                cruising: _movement.Cruising(run.NowMs) && !_reviewing, lightEffect: _rotation.LightEffect(frame.CapturedMs));
+                cruising: _movement.Cruising(run.NowMs) && !_reviewing, lightEffect: _rotation.FlightGrace(frame.CapturedMs));
             if (food is { } ratio) _game.Speed.Food(ratio);
             if (sample is { } p && _game.Speed.Observe(p.At, p.Speed, DateTimeOffset.UtcNow))
                 run.Log.Add("nav.flightSpeed", $"panel={p.Speed} base={_game.Speed.Estimate?.Base} stacking={_game.Speed.Estimate?.Stacking}");
@@ -291,7 +301,8 @@ public sealed partial class GroundTravel : IRouteTravel
             }
         }
         if (!current) return Arrival.Approaching;
-        if (state == LocationState.Unavailable) return Recovery(run, "nav.locationFailed");
+        if (state == LocationState.Unavailable)
+            return _return?.Point != null ? _return.Review(run, "location") : Recovery(run, "nav.locationFailed");
         if (state == LocationState.Observing)
         {
             _dwellStart = null;
@@ -300,6 +311,7 @@ public sealed partial class GroundTravel : IRouteTravel
             if (_position.InMap) _wasControlling = false;
             if (_position.InMap || (_position.Failures >= 2 && !_rotation.FlightGrace(run.NowMs)))
             {
+                _return?.LostPosition(run);
                 // Invalidate before any blind nudge, even if XY returns within one second.
                 // Keep the planned Z and outstanding timed budget until a new launch/teleport.
                 if (_height is { Calibrated: true })
@@ -314,7 +326,7 @@ public sealed partial class GroundTravel : IRouteTravel
                 bool releaseVertical = _vertical.Pending;
                 if (releaseVertical) _vertical.Interrupt(run.NowMs);
                 _movement.Halt(run, scene.Page == "ap.world", releaseAll: releaseVertical);
-                if (!_position.InMap && !_arrived && !_finishAfterVertical && !_localStop &&
+                if (!_position.InMap && !_arrived && !_finishAfterVertical && !_localStop && _return?.Point == null &&
                     _position.RecoveryPoint is { } measured)
                     _movement.TryNudge(_game, scene, run, target, measured, _vertical, _index);
             }
@@ -322,7 +334,12 @@ public sealed partial class GroundTravel : IRouteTravel
         }
         _wasControlling = true;
         var here = _position.Position;
+        if (Spatial && run.Live.Height is { } observation && observation.AtMs == frame.CapturedMs)
+            run.Update(run.Live with { Height = observation with { TargetZ = _return?.Point != null ? null : _goalZ } });
         Measured = here;
+        if (RouteMovement.StopOutsideBoundary(_route, here, run)) return Arrival.Review;
+        if (_return != null && await RecoverFlight(frame, scene, here, run, token).ConfigureAwait(false) is { } recovery)
+            return recovery;
         if (_route.Flight && _rotation.Checking)
             _rotation.ObserveFlight(run, frame.CapturedMs, PartyHealth.Active(frame));
         if (locateOnly) return Arrival.Approaching;
@@ -375,13 +392,13 @@ public sealed partial class GroundTravel : IRouteTravel
         }
         _missingFlightAt = 0;
         if (RecoverEscape(here, target, scene, run) is { } escape) return escape;
-        if (Spatial && _vertical.Pending && (_escapeZ ?? _goalZ) is double goal &&
+        if (Spatial && _vertical.Pending && _goalZ is double goal &&
             _height?.Read(run.NowMs).Z is double z && _vertical.Reached(goal - z))
         {
             _movement.Halt(run, true, releaseAll: true);
             _vertical.Cancel();
         }
-        if (_vertical.Pending && !_legMeters.HasValue && (!Spatial || _escapeZ.HasValue || _vertical.Ascending || inRadius && _atDestination))
+        if (_vertical.Pending && !_legMeters.HasValue && (!Spatial || _vertical.Ascending || inRadius && _atDestination))
         {
             long at = run.NowMs;
             int ms = _vertical.Pulse(at);
@@ -401,7 +418,6 @@ public sealed partial class GroundTravel : IRouteTravel
             }
         }
         if (_vertical.Settling(run.NowMs)) return Arrival.Approaching;
-        _escapeZ = null;
         if (_finishAfterVertical) return Arrival.Confirmed;
         if (_arrived) return FinishFlight(target, run);
 
@@ -417,7 +433,7 @@ public sealed partial class GroundTravel : IRouteTravel
                 bool compensate = !_departureHandled && _launchedAt == 0 && _position.Teleported && _index == 0;
                 bool groundLaunch = !_departureHandled && _launchedAt != 0;
                 double liftAtOrigin = 0;
-                if (compensate && Spatial)
+                if (compensate && (Spatial || Mixed))
                 {
                     (_plannedZ, liftAtOrigin) = FlightHeight.Begin(_height, DepartureFloor(here, target),
                         true);
@@ -468,7 +484,7 @@ public sealed partial class GroundTravel : IRouteTravel
             }
             if (scene.Mounted) return Skip(run, "nav.stillMounted");
             run.Status("nav.takeoff");
-            double? ground = Spatial ? DepartureFloor(here, target) : null;
+            double? ground = Spatial || Mixed ? DepartureFloor(here, target) : null;
             if (Spatial && ground == null) return Skip(run, "nav.heightUnavailable");
             _launchedAt = run.NowMs;
             if (await Base.TakeoffTiming.LaunchAsync(_game, frame, scene, run, token).ConfigureAwait(false))
@@ -535,6 +551,10 @@ public sealed partial class GroundTravel : IRouteTravel
             else _rotation.Tick(run, scene, target, remaining, _movement.Speed, _movement.Cruising(run.NowMs),
                 _vertical.BlocksParty(frame.CapturedMs) || frame.CapturedMs < _switchAfter,
                 scene.Flying ? PartyHealth.Active(frame) : 0);
+            if ((_commandLaunch == null || Mixed) && !_reviewing && !MovingAction &&
+                _movingLimit == null && _descentStop == null && frame.CapturedMs >= _switchAfter &&
+                !_vertical.BlocksParty(frame.CapturedMs) && !_vertical.Settling(run.NowMs))
+                _game.TryTravelSprint(run, scene, target, here, _movement, _rotation);
         }
         switch (result)
         {
@@ -627,17 +647,19 @@ public sealed partial class GroundTravel : IRouteTravel
             if (lease == 0 || !_movement.Cruising(now)) return;
             _movingDelta = limit - start;
             if (Math.Abs(_movingDelta) <= target.Vertical!.Tolerance ||
-                _game.Speed.DurationForDistance(_movingDelta, AltitudeMode.Smooth, now, _game.Hud.Sprinting) is not double seconds)
+                _game.Speed.DurationForDistance(_movingDelta, AltitudeMode.Smooth, now) is not double seconds)
             {
                 _movingLimit = null;
                 return;
             }
             _movingStart = now;
             int duration = Math.Max(1, (int)Math.Round(Math.Abs(seconds) * 1000));
-            _movingEnd = now + duration;
-            _movingAction = new(_movingDelta, AltitudeMode.Smooth, duration,
-                _game.Hud.Sprinting ? null : _game.Speed.MeasuredRate(AltitudeMode.Smooth, now));
-            run.Log.Add("nav.flightHold", $"point={_index + 1} mode=Smooth precise={_height?.Calibrated == true} target={limit:F2} delta={_movingDelta:F2} hold={seconds:F3}s");
+            long lead = _movement.TakeLiftLead(now);
+            _movingAction = new FlightDisplacement(_movingDelta, AltitudeMode.Smooth, duration)
+                .AtForwardStart(_game.Speed, now, lead);
+            _movingEnd = now + _movingAction.Duration;
+            run.Log.Add("nav.flightHold", $"point={_index + 1} mode=Smooth precise={_height?.Calibrated == true} target={limit:F2} delta={_movingDelta:F2} hold={seconds:F3}s " +
+                $"startLeadMs={lead} startMeters={_movingAction.StartMeters:F3} adjustedMs={_movingAction.Duration}");
         }
         else if (lease == 0 || now > _movingUntil || now >= _movingEnd || (_movingDelta > 0 ? start >= limit : start <= limit))
         {
@@ -699,7 +721,7 @@ public sealed partial class GroundTravel : IRouteTravel
             if (!_atDestination || _position.Position.DistanceTo(point.Position) > point.Radius)
                 return Arrival.Approaching;
         }
-        if (VerticalMotion.Plan(_game.Speed, now, delta, tolerance, _adjustments, climbOnly, _game.Hud.Sprinting) is not { } plan)
+        if (VerticalMotion.Plan(_game.Speed, now, delta, tolerance, _adjustments, climbOnly) is not { } plan)
             return Skip(run, "nav.heightUnavailable");
         if (plan.Seconds == 0) return null;
         _movement.Halt(run, true);
@@ -708,18 +730,6 @@ public sealed partial class GroundTravel : IRouteTravel
         _plannedZ = goal;
         _adjustments++;
         run.Log.Add("nav.flightHold", $"point={_index + 1} mode=Stop precise={predicted.HasValue} target={goal:F2} delta={delta:F2} hold={plan.Seconds:F3}s");
-        return Arrival.Approaching;
-    }
-
-    private Arrival FinishFlight(Waypoint point, RunContext run, double extra = 0)
-    {
-        if (Spatial) return AdjustSpatial(run, point) ?? Arrival.Confirmed;
-        if (MovingAction) return FinishLeg(run);
-        if (_commandLaunch == null || point.AltitudeSeconds == 0 && extra == 0) return Arrival.Confirmed;
-        _movement.Halt(run, true);
-        if (Mixed && point.HoldMeters is double meters) return FinishDisplacement(run, meters);
-        if (!StartStationaryHold(point.AltitudeSeconds, run, extra)) return Skip(run, "nav.heightUnavailable");
-        _finishAfterVertical = true;
         return Arrival.Approaching;
     }
 

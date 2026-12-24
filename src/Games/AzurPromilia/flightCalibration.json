@@ -1,0 +1,10 @@
+{
+  "panelPerMeterPerSecond": 100,
+  "movingBonusSeconds": 0.06,
+  "groundRise": 5.7,
+  "hoverLift": 6.3,
+  "stopUpOffset": 0.06,
+  "stopDownOffset": 0.03,
+  "movingUpOffset": 0.28,
+  "movingDownOffset": 0.19
+}

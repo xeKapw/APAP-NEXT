@@ -87,7 +87,7 @@ public static partial class FlightPlanner
         {
             if (index >= 0) indices[index] = result.Count;
             double delta = target - level;
-            double seconds = Math.Abs(delta) <= .01 ? 0 : Math.Round(FlightSpeed.Seconds(delta, mode), 8);
+            double seconds = Math.Abs(delta) <= .01 ? 0 : Math.Round(FlightSpeed.ReferenceSeconds(delta, mode), 8);
             if (seconds == 0 && index < 0) return;
             result.Add(point with
             {
@@ -95,7 +95,7 @@ public static partial class FlightPlanner
                 AltitudeMode = seconds == 0 ? AltitudeMode.Stop : mode, AltitudeSeconds = seconds,
                 AutoHold = seconds != 0, HoldTarget = seconds == 0 ? null : new(.01, Z: target)
             });
-            level += FlightSpeed.Meters(seconds, mode);
+            level += FlightSpeed.ReferenceMeters(seconds, mode);
         }
 
         // A manual hold owns its outgoing leg. Never split it or change its height reference.
@@ -108,11 +108,11 @@ public static partial class FlightPlanner
                 int at = Altitude.ReferenceIndex(p, i);
                 var amount = Altitude.Adjustment(p, level, at < count ? surface[at] : null);
                 if (p.HoldTarget != null && (at >= count || amount == null)) return null;
-                double seconds = amount.HasValue ? Math.Round(FlightSpeed.Seconds(amount.Value, p.AltitudeMode), 8)
+                double seconds = amount.HasValue ? Math.Round(FlightSpeed.ReferenceSeconds(amount.Value, p.AltitudeMode), 8)
                     : p.AltitudeSeconds;
                 indices[i++] = result.Count;
                 result.Add(p with { AltitudeSeconds = seconds });
-                level += p.HoldMeters ?? FlightSpeed.Meters(seconds, p.AltitudeMode);
+                level += p.HoldMeters ?? FlightSpeed.ReferenceMeters(seconds, p.AltitudeMode);
                 continue;
             }
             var nodes = new List<Node> { new(points[i], i, ground[i]) };
@@ -141,7 +141,7 @@ public static partial class FlightPlanner
                 if (delta < -.01 && span > 0)
                 {
                     double offset = span - (b.Point.Radius + PassRadius) / units -
-                        Math.Abs(FlightSpeed.Seconds(delta, AltitudeMode.Smooth)) * Forward;
+                        Math.Abs(FlightSpeed.ReferenceSeconds(delta, AltitudeMode.Smooth)) * Forward;
                     if (!launch) Add(a.Point, level, AltitudeMode.Stop, a.Index);
                     Add(Pass(a.Point, b.Point, offset / span), end, AltitudeMode.Smooth);
                 }
@@ -228,7 +228,7 @@ public static partial class FlightPlanner
     }
 
     private static double Capacity(double distance, bool up) =>
-        Math.Abs(FlightSpeed.Meters((up ? 1 : -1) * Math.Max(distance / Forward, 0), AltitudeMode.Smooth));
+        Math.Abs(FlightSpeed.ReferenceMeters((up ? 1 : -1) * Math.Max(distance / Forward, 0), AltitudeMode.Smooth));
 
     private static bool Sample(List<Node> nodes, Waypoint target, int index, double end,
         Func<WorldPoint, double?> elevation, FlightLayers? layers, double offset, double units, CancellationToken cancel)

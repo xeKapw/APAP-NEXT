@@ -1,11 +1,35 @@
 #Requires -Version 7.4
 [CmdletBinding()]
-param([switch]$CheckOnly, [switch]$Installer)
+param([switch]$CheckOnly, [switch]$Installer, [switch]$WithChild, [switch]$LocalOnly)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if (!$IsWindows -or ![Environment]::Is64BitProcess) { throw '需要 Windows x64 PowerShell' }
 $root = Split-Path $PSScriptRoot
+if ($WithChild -and $LocalOnly) { throw '-WithChild 与 -LocalOnly 不能同时使用' }
+if ($CheckOnly -and $Installer) { throw '-CheckOnly 与 -Installer 不能同时使用' }
+if (!$CheckOnly) {
+    if (!$Installer -and !$WithChild -and !$LocalOnly) { throw '发布请选择 -WithChild（带子会话宿主）或 -LocalOnly（仅本机）' }
+    $withChild = !$LocalOnly
+    if ($withChild) {
+        foreach ($line in Get-Content -LiteralPath "$PSScriptRoot/ChildHost.sha256") {
+            $file = "$root/.local/session/net10/$($line.Substring(66))"
+            if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-FileHash -LiteralPath $file).Hash -ne $line.Substring(0,64)) {
+                throw "宿主缺失或摘要不符：$file。请先运行 tools/build-child.ps1，或用 -LocalOnly 发布本机版。"
+            }
+        }
+        foreach ($line in Get-Content "$PSScriptRoot/ChildHost.sources.sha256") {
+            $file = "$root/.local/session/source/$($line.Substring(66))"
+            if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-FileHash -LiteralPath $file).Hash -ne $line.Substring(0,64)) {
+                throw "宿主源码缺失或版本不符：$file。请重新运行 tools/build-child.ps1。"
+            }
+        }
+        if ((Get-FileHash "$root/.local/session/source/SessionCompatibility.cs").Hash -ne (Get-FileHash "$root/src/Windows/SessionCompatibility.cs").Hash) {
+            throw '工作台与宿主兼容性规则不一致，请同步两个工程再发布。'
+        }
+    }
+    Write-Host "发布包含子会话宿主：$withChild"
+}
 $props = [xml](Get-Content -LiteralPath "$root/Directory.Build.props" -Raw)
 $version = $props.SelectSingleNode('/Project/PropertyGroup/Version').InnerText.Trim()
 $stage = $props.SelectSingleNode('/Project/PropertyGroup/ReleaseStage').InnerText.Trim()
@@ -38,10 +62,15 @@ try {
     if ($CheckOnly) { return }
 
     $name = "APAP-NEXT-$version-win-x64"
+    if ($LocalOnly) { $name += '-local' }
     $out = Join-Path $root ("artifacts/" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
     if (Test-Path -LiteralPath $out) { throw "输出目录已存在 $out" }
     $folder = [IO.Directory]::CreateDirectory("$out/APAP-NEXT").FullName
     dotnet publish src/Desktop/Desktop.csproj -c Release -r win-x64 --self-contained --no-build -p:DebugType=None -p:PublishSingleFile=false -p:PublishTrimmed=false -o $folder
+    # Desktop.csproj also copies a locally staged host for development builds.
+    if ($LocalOnly) {
+        Get-ChildItem -LiteralPath $folder -File -Filter 'apap_child_session_host.*' | Remove-Item
+    }
 
     # Import libraries and IntelliSense XML are for development only.
     Get-ChildItem -LiteralPath $folder -File | Where-Object { $_.Name -like 'onnxruntime*.lib' -or $_.Name -like 'Microsoft.Web.WebView2.*.xml' } | ForEach-Object {
@@ -61,7 +90,6 @@ try {
         (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $rel
     }
     [IO.File]::WriteAllLines("$folder/SHA256SUMS.txt", [string[]]$hashes)
-    $withChild = Test-Path -LiteralPath "$PSScriptRoot/../.local/session/net10/apap_child_session_host.exe" -PathType Leaf
     & "$PSScriptRoot/verify.ps1" -Path $folder -ReleaseTag $releaseTag -WithChild:$withChild
 
     $zip = Join-Path $out "$name.zip"

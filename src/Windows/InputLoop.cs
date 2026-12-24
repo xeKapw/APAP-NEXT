@@ -16,6 +16,8 @@ internal sealed class InputLoop : IDisposable
     private static readonly uint[] ExportModifiers = [0, 0x0002, 0x0004, 0x0006]; // plain, Ctrl, Shift, Ctrl+Shift
     private const uint ShotKey = 0x77; // F8
     internal const int QuickCaptureKey = 0x7A; // F11
+    internal const int AnomalyMarkKey = 0xDC; // Backslash / Pipe (VK_OEM_5)
+    private const long AnomalyMarkDebounceMs = 250;
     private const uint HotkeyMessage = 0x312;
     private const int MaxHoldMs = 2000;
     private readonly Lock _gate = new();
@@ -26,10 +28,11 @@ internal sealed class InputLoop : IDisposable
     private readonly bool _globalHotkeys;
     private readonly Action? _screenshot;
     private readonly Action? _quickCapture;
+    private readonly Action? _anomalyMark;
     private volatile bool _shotRegistered;
     public bool ScreenshotKeyReady => _shotRegistered;
     private readonly NativeInput _native = new();
-    private bool _closing;
+    private bool _closing, _finished;
     private long _owner, _revision, _captureId;
     private long _releasedRevision = -1;
     private Client _target;
@@ -48,7 +51,8 @@ internal sealed class InputLoop : IDisposable
     private int _stopKey = -1;
     private readonly List<int> _exportKeys = new();
     private bool _awaitingExportMessage;
-    private bool _down, _quickCaptureDown, _foreground;
+    private bool _down, _quickCaptureDown, _anomalyMarkDown, _foreground;
+    private long _lastAnomalyMarkMs;
     private volatile int _heldCount;
     private volatile bool _registered;
     private long _lastActionMs;
@@ -61,12 +65,13 @@ internal sealed class InputLoop : IDisposable
     internal static bool ShiftDown() => GetAsyncKeyState(0x10) < 0;
 
     public InputLoop(Action onEmergency, string stopKey, Action? screenshot, Action? quickCapture = null,
-        bool globalHotkeys = true)
+        bool globalHotkeys = true, Action? anomalyMark = null)
     {
         _globalHotkeys = globalHotkeys;
         _emergency = onEmergency;
         _screenshot = screenshot;
         _quickCapture = quickCapture;
+        _anomalyMark = anomalyMark;
         _configuredStop = NativeInput.Key(stopKey);
         _thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "APAP input" };
         _thread.Start();
@@ -253,7 +258,7 @@ internal sealed class InputLoop : IDisposable
                 if (next.HasValue) continue;
                 // Poll stop & F11 quick-capture keys periodically even when RegisterHotKey succeeded, because
                 // held modifiers (e.g. Ctrl while descending or Shift/WASD/Space) suppress plain WM_HOTKEY delivery.
-                bool poll = _globalHotkeys && (_stopKey != 0 || _quickCapture != null || shortcuts.Length > 0);
+                bool poll = _globalHotkeys && (_stopKey != 0 || _quickCapture != null || _anomalyMark != null || shortcuts.Length > 0);
                 uint delay = _heldCount > 0 ? 4u : poll ? 16u : uint.MaxValue;
                 if (MsgWaitForMultipleObjectsEx(1, ref signal, delay, 0x80, 4) == uint.MaxValue)
                 {
@@ -269,7 +274,11 @@ internal sealed class InputLoop : IDisposable
             if (_shotRegistered) UnregisterHotKey(0, ShotKeyId);
             foreach (int id in _exportKeys) UnregisterHotKey(0, id);
             _shotRegistered = _registered = false;
-            _signal.Dispose();
+            lock (_gate)
+            {
+                _finished = true;
+                _signal.Dispose();
+            }
         }
     }
 
@@ -340,6 +349,21 @@ internal sealed class InputLoop : IDisposable
         }
         if (!_quickCaptureDown || delivered) _awaitingExportMessage = false;
         else if (physicalEdge) _awaitingExportMessage = true;
+        if (_anomalyMark != null && _stopKey != AnomalyMarkKey)
+        {
+            // Sample physical VK_OEM_5 (\ |) independently of held modifiers or IME mode without interrupting execution.
+            bool prevMark = _anomalyMarkDown;
+            _anomalyMarkDown = GetAsyncKeyState(AnomalyMarkKey) < 0;
+            if (_anomalyMarkDown && !prevMark && !stop)
+            {
+                long now = Now;
+                if (now - _lastAnomalyMarkMs >= AnomalyMarkDebounceMs)
+                {
+                    _lastAnomalyMarkMs = now;
+                    _anomalyMark.Invoke();
+                }
+            }
+        }
         return stop;
     }
 
@@ -479,14 +503,20 @@ internal sealed class InputLoop : IDisposable
         _heldCount = 0;
     }
 
-    public void Dispose()
+    internal void BeginStop()
     {
         lock (_gate)
         {
-            if (_closing) return;
+            if (_finished) return;
             _closing = true;
+            _owner = 0;
             Invalidate();
         }
+    }
+
+    public void Dispose()
+    {
+        BeginStop();
         if (Thread.CurrentThread != _thread) _thread.Join();
     }
 

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CircleHelp, Egg, MapPin, Sparkles } from 'lucide-react'
+import { CircleHelp, Egg, MapPin, Sparkles, Zap } from 'lucide-react'
 import type { Discovery } from '../model'
 
 export const categories = ['special', 'egg', 'suspect', 'manual'] as const
@@ -8,8 +8,11 @@ export function markerType(mark: Discovery): Category {
   if (mark.kind === 'discovery.suspectSpecial' || mark.kind === 'discovery.suspectEgg') return 'suspect'
   return mark.kind === 'discovery.egg' ? 'egg' : mark.kind === 'discovery.special' ? 'special' : 'manual'
 }
-// A special kibo found by the farm batch carries its line in its source. It belongs to the special
-// layer and to the layer of the batch, so either one can hide it.
+export function FarmDiscoveryIcon() {
+  return <i className="farm-discovery-icon" aria-hidden="true">
+    <DiscoveryIcon kind="special"/><Zap className="farm-bolt" size={13} fill="#ffda21" stroke="#a96000" strokeWidth={1.5}/>
+  </i>
+}
 export function fromFarmShiny(mark: Discovery) {
   return mark.kind === 'discovery.special' && mark.source.startsWith('farm_shiny:')
 }

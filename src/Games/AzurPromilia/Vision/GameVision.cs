@@ -5,6 +5,8 @@ namespace Apap.Games.AzurPromilia.Vision;
 public sealed partial class GameVision : IDisposable
 {
     private readonly ScreenRules rules;
+    internal bool Fury(Frame frame) => rules.Areas.TryGetValue("bossFury", out var zone) &&
+        BossBar.Fury(frame, zone.Bounds(frame.Content), out _, out _, out _);
     private readonly ReadText readText;
     private readonly string? modelRoot;
     private readonly PageGraph? graph;

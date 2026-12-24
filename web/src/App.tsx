@@ -63,16 +63,16 @@ function Rail({ folded, toggle }: { folded: boolean; toggle: () => void }) {
         {!hidden.includes('dailyChests') && item('dailyChests', 'dailyChests', Package)}
         {(!hidden.includes('overlay') || !hidden.includes('convert') || utilityKinds.some(key => key !== 'dailyChests' && !hidden.includes(key))) && item('tools', 'tools', LayoutGrid)}
         {item('workflow', 'workflow', ListOrdered)}
-        {item('plugins', 'plugins', Puzzle)}
       </div>
       <div className="rail-group"><span className="group-label">{t('nav.results')}</span>
         {item('history', 'discover', MapPin, 'discoveries')}
         {item('history', 'runs', BookMarked, 'history')}
       </div>
-      {(!hidden.includes('editor') || !hidden.includes('workshop')) && <div className="rail-group"><span className="group-label">{t('nav.creative')}</span>
-        {!hidden.includes('editor') && item('editor', 'lines', Waypoints)}
-        {!hidden.includes('workshop') && item('workshop', 'catalog', Boxes)}
-      </div>}
+      <div className="rail-group"><span className="group-label">{t('nav.creative')}</span>
+        {item('editor', 'lines', Waypoints)}
+        {item('workshop', 'catalog', Boxes)}
+        {item('plugins', 'plugins', Puzzle)}
+      </div>
     </nav>
     <div className="rail-footer">
       {updateStatus?.release && updateStatus.state !== 'installing' && <div className="rail-tools rail-update">
@@ -132,7 +132,8 @@ function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
     seenMark.current = feedbackMark.sequence
     if (!feedbackMark.file) notify(t('task.captureFeedbackFailed'))
     else if (!feedbackMark.complete) notify(t('diagnostics.partial', { path: feedbackMark.file }))
-    else notify(t(feedbackMark.hasImage ? 'task.captureFeedbackDone' : 'task.captureFeedbackLogOnly', { path: feedbackMark.file }))
+    else if (feedbackMark.reason) notify(t('task.captureFeedbackReason', { reason: t(feedbackMark.reason), path: feedbackMark.file }))
+    else notify(t('task.captureFeedbackDone', { path: feedbackMark.file }))
   }, [feedbackMark])
   const active = data?.state === 'running' || data?.state === 'paused'
   const paused = data?.state === 'paused'
@@ -141,11 +142,13 @@ function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
     switch (status) {
       case 'device.idle': status = active || starting ? 'session.waitingGame' : 'session.connected'; break
       case 'device.missing': status = 'session.waitingGame'; break
-      case 'device.live': status = 'session.captureLive'; break
       case 'device.noFrame': case 'device.black': status = 'session.captureError'; break
     }
   }
-  const indicator = ['device.live', 'session.connected', 'session.captureLive'].includes(status) ? 'good'
+  if (status === 'device.live' && data?.pageCurrent) {
+    status = data.overlay ? 'vision.overlay' : !data.page || data.page === 'ap.unknown' ? 'vision.unread' : 'vision.recognized'
+  }
+  const indicator = ['vision.recognized', 'session.connected'].includes(status) ? 'good'
     : ['device.noFrame', 'device.black', 'session.captureError'].includes(status) ? 'failed'
       : status === 'session.waitingGame' || data?.device.windowId ? 'paused' : ''
   return <header className="topbar">
@@ -158,7 +161,7 @@ function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
       time: new Date(data.hatchVisit).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
     })}</small>}
     {page === 'home' && <><SessionSwitch /><PaletteChoice /></>}
-    {page === 'home' ? <MapPicker /> : <button className="device-link" onClick={() => configure('device')} title={t('settings.device')}>
+    {page === 'home' ? <MapPicker /> : <button className="device-link" onClick={() => configure('device')} title={`${t(status)} · ${t('settings.device')}`}>
       <Monitor size={16} /><i className={'dot ' + indicator} />
       <span>{t(status)}</span><ChevronRight size={14} />
     </button>}

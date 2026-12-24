@@ -70,7 +70,8 @@ public sealed class Exploration(Settings settings, GameAssets assets, ReadText r
                 _position.Reset();
                 _scanner?.Reset();
             }
-            run.Update(new("explore.world", scene.Page, scene.Overlay ?? ""));
+            run.Update(new("explore.world", scene.Page, scene.Overlay ?? "",
+                PageCapture: frame.CaptureId, PageMs: frame.CapturedMs, PageSource: frame.Source));
             return StepResult.Continue;
         }
 
@@ -84,7 +85,8 @@ public sealed class Exploration(Settings settings, GameAssets assets, ReadText r
         status = device();
         if (status.CaptureId != frame.CaptureId) return StepResult.Continue;
         var live = new ProgressView("task.explore", scene.Page, HeadingDeg: scene.HeadingDeg, CameraDeg: scene.CameraDeg,
-            Mounted: scene.Mounted, Flying: scene.Flying);
+            Mounted: scene.Mounted, Flying: scene.Flying, PageCapture: frame.CaptureId, PageMs: frame.CapturedMs,
+            PageSource: frame.Source);
         if (mode.Locate || mode.Scan)
         {
             var check = _position.Check(scene, frame.CapturedMs, _capture, 0, fix,

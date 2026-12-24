@@ -7,6 +7,55 @@ namespace Apap.Games.AzurPromilia;
 
 public sealed partial class GameSession
 {
+    private void LockTarget(Frame frame, Scene scene, RunContext run)
+    {
+        Act(run, scene, new(InputKind.Click, "middle", 60, frame.Content.Center), 330);
+        run.Log.Add("farm.acquire");
+    }
+
+    private bool AcquireInBattle(Frame frame, Scene scene, RunContext run, CancellationToken cancel, bool searching = false)
+    {
+        if (!searching && (!BossInView || !_bossFought) || _watchedBoss is not { } site ||
+            _station is not { Station: { } area } anchor) return false;
+        (bool Locked, bool Combo)? evidence = FarmView.Prepare(frame) && FarmView.Locked
+            ? (true, false) : BossMarks(frame);
+        if (evidence is not { } marks) return false;
+        // Keep positive lock evidence for the kill review, but recheck live targeting.
+        long now = frame.CapturedMs;
+        if (marks.Locked || marks.Combo)
+        {
+            _lockMissing = _retryLockAt = 0;
+            _relockTurns = 0;
+            if (marks.Locked)
+            {
+                _bossLocked = true;
+                if (BossInView && _measuredAt == now && _lastBoss is { } hp) _bossContact.Observe(now, hp, true);
+            }
+            return false;
+        }
+        if (_lockMissing == 0) _lockMissing = now;
+        if (now - _lockMissing < 220 || !searching && !_sequence.FreeToLock(run.NowMs)) return false;
+        if (!searching && now - _lockMissing < 650 && now >= _retryLockAt && !_vision.Fury(frame) && now > _phaseUntil)
+            return false;
+        if (now < _retryLockAt) return _relockTurns > 0 || _retryLockAt - now > 1250;
+        _retryLockAt = now + 1800;
+        if (!MeasureFence(frame, scene, site, run, cancel).HasValue || run.Live.Pose is not { } here ||
+            !area.AtBoss(anchor.Position, here, site, _sites)) return false;
+        cancel.ThrowIfCancellationRequested();
+        if (!IsCurrent(frame)) return true;
+        run.Release();
+        if (scene.CameraDeg.HasValue && _relockTurns < 3 &&
+            !FaceBoss(scene, run, here, site, ref _relockTurns))
+        {
+            _retryLockAt = now + 220;
+            run.Log.Add("farm.faceAgain", $"turn={_relockTurns}");
+            return true;
+        }
+        _relockTurns = 0;
+        LockTarget(frame, scene, run);
+        return true;
+    }
+
     private bool ReturningFromMob { get; set; }
     private bool OrdinaryStation => _watchedBoss == null && _station?.Station is { Mode: not "boss" };
     internal bool CheckFarmDirection => ReturningFromMob || Patrolling && OrdinaryStation;
@@ -55,7 +104,7 @@ public sealed partial class GameSession
     private bool ReviewWalkingLock(Frame frame, Scene scene, RunContext run, CancellationToken cancel, bool visible,
         int? limit = null)
     {
-        int timeout = limit ?? _fightMs;
+        int timeout = limit ?? _plan?.FightLimitMs(false) ?? FarmSettings.UnlockTimeoutMs;
         if (!visible || !_walkingLock.Due(frame.CapturedMs))
         {
             if (run.NowMs - _walkingLock.Since >= timeout) BattleError = "farm.lockTimeout";
@@ -150,7 +199,7 @@ public sealed partial class GameSession
         // Keep the disappearance clock running. An unmeasurable cap cannot
         // restart the rotation or supply evidence for a station cooldown.
         if (!_wideStar && !scene.Transition && _positionFrame == frame.Sequence &&
-            _sequence.FreeToLock(now) && !_sequence.WatchingHud && now >= Math.Max(_dodgeUntil, _entryUntil) &&
+            _sequence.FreeToLock(now) && !_sequence.WatchingHud && now >= Math.Max(_defenseUntil, _entryUntil) &&
             _timing.CanAttack(frame.CapturedMs, now) &&
             FinishSliver(frame))
         {
@@ -176,6 +225,7 @@ public sealed partial class GameSession
         long? candidate = FarmScan != null && !_wideStar && _lowMobAt >= _lastTarget - 140 ? _lowMobAt : null;
         long comboUntil = _comboUntil;
         run.Release();
+        Defense.Report(run);
         run.Log.Add("farm.leave");
         _battleStart = 0;
         ResetApproach();

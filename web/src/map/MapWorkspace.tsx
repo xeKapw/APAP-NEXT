@@ -43,7 +43,8 @@ export default function MapWorkspace({ visible }: { visible: boolean }) {
     ? routesFor(home?.routes, shiny ? 'farm_shiny' : page === 'farm' ? 'farm' : 'patrol', atlas?.id) : home?.routes
   const summary = candidates?.find(row => row.id === routeId && row.mapId === atlas?.id)
   const route = editing ? ed.route : summary && view?.row === summary ? view.route : undefined
-  const preview = usePlan(shiny || editing && ed.invalidPoint >= 0 ? undefined : route, atlas?.revision, editing ? undefined : summary)
+  const preview = usePlan(shiny || editing && ed.invalidPoint >= 0 ? undefined : route, atlas?.revision,
+    editing ? undefined : summary, editing ? ed.zoneBase : undefined)
   const hidden = page === 'map' && (patrol.hidden.includes(routeId) ||
     (!running && patrol.previewId !== routeId && !patrol.checked.some(row => row.id === routeId)))
 

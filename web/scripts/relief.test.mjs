@@ -3,6 +3,16 @@ import assert from 'node:assert/strict'
 import { heightAt, localRelief, projectRelief, reliefKey, routeRelief } from '../src/map/relief.ts'
 import { gzipSync } from 'node:zlib'
 
+test('boss departures project both coordinates without changing the ordinary TP list',()=>{
+  const atlas={id:'test',version:'1',width:300,height:300,metersPerPixel:.25}
+  const boss={id:'b',kind:'boss',x:40,y:60,landing:{x:80,y:100},landingAltitude:167}
+  const field=projectRelief(atlas,{...atlas,mapId:'test',cols:2,rows:2,
+    decimeters:Buffer.alloc(8).toString('base64'),teleports:[],bossStarts:[boss]})
+  assert.equal(field.teleports.length,0)
+  assert.deepEqual(field.starts[0].landing,{x:20,y:25})
+  assert.deepEqual([field.starts[0].x,field.starts[0].y,field.starts[0].landingAltitude],[10,15,167])
+})
+
 test('local metre cells preserve a bridge edge and fall back only in holes', async () => {
   const atlas = {id:'felis',version:'1',width:2,height:2,metersPerPixel:.84}
   const gzip = gzipSync(new Int16Array([1051,1389,-32768,0,0,0,0,0,0])).toString('base64')

@@ -4,6 +4,9 @@ using Apap.Core;
 
 namespace Apap.Games.AzurPromilia;
 
+[Flags]
+public enum RingAction { Off = 0, Red = 1, Gold = 2, Strip = 4, All = Red | Gold | Strip }
+
 // Only the known battle fields affect play. Other v92 metadata stays on the route.
 public sealed class BattlePlan
 {
@@ -24,7 +27,9 @@ public sealed class BattlePlan
     public bool AutoBreak { get; }
     public int PullSlot { get; }
     public int AfterPull { get; }
-    public bool DodgeRing { get; }
+    public RingAction Defense { get; }
+    private readonly int _fightMs, _bossFightMs;
+    public int FightLimitMs(bool boundBoss) => boundBoss ? _bossFightMs : _fightMs;
     private readonly HashSet<string> _disabled = [];
     private readonly Dictionary<(int, string), int> _cooldown = [];
     private readonly int _fallbackMs;
@@ -35,19 +40,31 @@ public sealed class BattlePlan
     private static readonly string[] OutputFields = ["use_q", "use_e", "use_r", "auto_ult_switch", "low_hp_switch",
         "auto_f_break", "lmb_hold_s", "skill_cooldowns", "smart_mash_chars", "smart_mash_main_char",
         "smart_mash_main_s", "smart_mash_sub_s", "smart_mash_combo_char", "smart_mash_combo",
-        "smart_mash_r_after_s", "smart_mash_e_after_s", "ranged_pull_char", "ranged_pull_next_char", "dodge_ring"];
+        "smart_mash_r_after_s", "smart_mash_e_after_s", "ranged_pull_char", "ranged_pull_next_char", "dodge_ring", "ring_action",
+        "boss_gold", "boss_red", "boss_strip"];
     private static readonly string[] Fields = [.. OutputFields, "scan_switch_enabled", "refresh_interval_s", "target_species"];
 
     public static bool Valid(FarmOverrides? settings) => settings == null ||
+        settings.BossVisit is null or "routeVisit" or "oneVisit" or "dailyVisit" &&
+        settings.StationSeconds is null or >= 30 and <= 86400 &&
         settings.Delay is >= 40 and <= 5000 && settings.RefreshSeconds is >= 0 and <= 180 &&
         settings.DeathRetryCount is null or >= 0 and <= 2 && settings.MinimapScore is null or >= 0 and <= 1 &&
         (settings.Axis == null || BattleSequence.Valid(settings.Axis)) &&
-        (settings.Rotation == null || settings.Rotation.All(pair => OutputFields.Contains(pair.Key)));
+        (settings.Rotation == null || settings.Rotation.All(pair => OutputFields.Contains(pair.Key) &&
+            (!pair.Key.StartsWith("boss_", StringComparison.Ordinal) || pair.Value is JsonValue flag && flag.TryGetValue<bool>(out _))) &&
+            settings.Rotation["ring_action"]?.ToString() is null or "off" or "guard" or "dodge");
 
     // Build a private execution copy. The same route can also appear in another job without overrides.
     public static Route Apply(Route route, FarmOverrides? settings)
     {
         if (settings == null || route.Purpose == RoutePurpose.FarmShiny) return route;
+        if (settings.BossVisit is "dailyVisit" or "oneVisit")
+        {
+            bool daily = settings.BossVisit == "dailyVisit";
+            route = route with { Points = [.. route.Points.Select(p => p.Station is { Mode: not "normal" } area
+                ? p with { Station = area with { BossCampKills = daily ? 5 : 1, BossDailyLimit = 5, BossRespawnS = 60 } }
+                : p)] };
+        }
         var preset = route.FarmOptions ?? new FarmPreset(true, null, 140, 0, 1);
         var rotation = preset.Rotation?.DeepClone().AsObject() ?? new JsonObject();
         if (settings.Smart is { } smart)
@@ -138,6 +155,9 @@ public sealed class BattlePlan
             Field(key) is JsonValue value && value.TryGetValue<bool>(out var enabled) ? enabled : fallback;
         var party = mixed ? job.Party : null;
 
+        // A mixed line borrows a default job. Standalone jobs have a user-selected limit.
+        _fightMs = job.FightSeconds * 1000;
+        _bossFightMs = mixed ? Math.Max(_fightMs, 300_000) : _fightMs;
         Smart = job.FarmSettings?.Smart ?? job.Smart;
         Axis = (job.FarmSettings?.Smart != null ? job.FarmSettings.Axis : job.Axis) ?? ["attack"];
         Delay = job.FarmSettings is { Smart: not null } shared ? shared.Delay : mixed ? Math.Clamp(job.Delay, 40, 5000) : Smart ? 140 : job.Delay;
@@ -160,7 +180,15 @@ public sealed class BattlePlan
         AutoBreak = Flag("auto_f_break");
         PullSlot = party?.Pull ?? Slot(Field("ranged_pull_char"));
         AfterPull = party?.Entry ?? Slot(Field("ranged_pull_next_char"));
-        DodgeRing = Flag("dodge_ring", false);
+        bool enabled = Field("ring_action")?.ToString() switch
+        {
+            "guard" or "dodge" => true,
+            null => Flag("dodge_ring", false),
+            _ => false
+        };
+        Defense = (Flag("boss_gold", enabled) ? RingAction.Gold : 0) |
+            (Flag("boss_red", enabled) ? RingAction.Red : 0) |
+            (Flag("boss_strip", enabled) ? RingAction.Strip : 0);
         _fallbackMs = job.Cooldown * 1000;
         var cooldowns = Field("skill_cooldowns") as JsonObject;
         foreach (var skill in new[] { "Q", "E", "R" })

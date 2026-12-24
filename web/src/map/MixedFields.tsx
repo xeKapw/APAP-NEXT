@@ -1,3 +1,4 @@
+import { EditorHelp } from './EditorHelp'
 import { LiftInput, LiftMode } from './FlightControls'
 import { flightTime, mixedDuration } from './flightTime'
 import { ArrowUp, X } from 'lucide-react'
@@ -20,21 +21,9 @@ export function MixedFields({ ed, steps }: { ed: Editor; steps?: FarmStep[] }) {
     update(list.map((item, i) => index === i ? { ...item, ...patch } : item), group)
   }
   return <section className="mixed-fields">
-    <div className="mixed-legs">
-      {[ed.index, ed.index + 1].map(i => i > 0 && route.points[i] && <label key={i}>
-        {t(i === ed.index ? 'mixed.incoming' : 'mixed.outgoing', { from: i, to: i + 1 })}
-        <select value={route.points[i].travel} onChange={event => {
-          const points = route.points.slice()
-          points[i] = { ...points[i], travel: event.target.value === 'air' ? 'air' : 'ground' }
-          ed.commit({ ...route, points })
-        }}>
-          <option value="ground">{t('travel.ground')}</option>
-          <option value="air">{t('travel.air')}</option>
-        </select>
-      </label>)}
-    </div>
     <div className="mixed-add">
       <span>{t('mixed.authored')}</span>
+      <EditorHelp label={t('mixed.authored')}><p>{t('mixed.smoothHelp')}</p></EditorHelp>
       <select value="" aria-label={t('mixed.add')} onChange={e => {
         const kind = e.target.value as FarmAction['kind']
         update([...list, kind === 'ascend' || kind === 'descend' ? { kind, seconds: 1, mode: 'stop' } : { kind }])
@@ -66,7 +55,6 @@ export function MixedFields({ ed, steps }: { ed: Editor; steps?: FarmStep[] }) {
     {route.points[ed.index + 1]?.travel === 'ground' && list.some(a => a.kind === 'takeoff') &&
       <small className="warn-ink">{t('mixed.hint')}</small>}
     {list.some(a => a.kind === 'mount') && <small className="warn-ink">{t('mixed.mountHelp')}</small>}
-    {list.some(a => a.seconds != null) && <small>{t('mixed.smoothHelp')}</small>}
     {!!steps?.length && <div className="mixed-order" aria-label={t('mixed.order')}>
       <b>{t('mixed.order')}</b>
       {steps.map((step, i) => <span key={i} className={step.automatic ? 'inferred' : ''}>
@@ -74,7 +62,7 @@ export function MixedFields({ ed, steps }: { ed: Editor; steps?: FarmStep[] }) {
           ? searchLabel(point.station) : 'mixed.' + step.kind)}
         {step.mode === 'smooth' && ' · ' + t('mixed.smooth')}
         {step.holdMeters != null ? ' ' + step.holdMeters + t('profile.unitMeters') :
-          step.seconds != null && ' ' + step.seconds + t('mixed.sec')}
+          step.seconds != null && ' ' + Number(step.seconds.toFixed(3)) + t('mixed.sec')}
       </span>)}
     </div>}
   </section>

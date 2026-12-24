@@ -11,29 +11,19 @@ public sealed record Settings(
     bool AutoElevate = true, int RouteRetries = 2, int ReviewMeters = 40,
     string OcrEngine = "windows", bool ExcludeFirstCore = false, string GamePriority = "original",
     int PatrolRetentionDays = 7,
-    bool CalibrateFlight = false, bool RejoinFlight = false)
+    bool CalibrateFlight = false, bool RejoinFlight = false, string LauncherExe = "", bool TravelSprint = false, bool HealBetweenBosses = false)
 {
     public TurnProfile TurnProfile() => new(Device.ProcessName.Trim().ToUpperInvariant(),
         Device.Input?.Turn ?? InputChannel.SendInput, TurnPixelsPerDegree);
 
     public static Settings Defaults() => new(
         new(ProcessName: "AzurPromilia", Input: new()),
-        new()
-        {
-            ["forward"] = "W", ["backward"] = "S", ["left"] = "A", ["right"] = "D",
-            ["interact"] = "F", ["map"] = "M", ["menu"] = "Escape", ["rewards"] = "F5", ["jump"] = "Space",
-            ["descend"] = "Ctrl", ["mount"] = "T", ["sprint"] = "Shift", ["skillQ"] = "Q", ["skillE"] = "E", ["skillR"] = "R"
-        });
+        GameBindings.Defaults());
 
     public Settings Normalize()
     {
         var defaults = Defaults();
-        var bindings = defaults.Bindings;
-        foreach (string semantic in bindings.Keys.ToArray())
-        {
-            string? key = Bindings?.GetValueOrDefault(semantic);
-            if (!string.IsNullOrWhiteSpace(key)) bindings[semantic] = key.Trim();
-        }
+        var bindings = GameBindings.Normalize(Bindings);
         var options = Device ?? defaults.Device;
         string stop = string.IsNullOrWhiteSpace(options.StopKey) ? defaults.Device.StopKey : options.StopKey.Trim();
         if (string.Equals(bindings["forward"], bindings["backward"], StringComparison.OrdinalIgnoreCase))
@@ -50,6 +40,7 @@ public sealed record Settings(
                 StopKey = stop
             },
             Bindings = bindings, CatalogUrl = CatalogUrl?.Trim() ?? "", GameExe = GameExe?.Trim() ?? "",
+            LauncherExe = LauncherExe?.Trim() ?? "",
             GameLocale = GameLocale is "zh-CN" or "zh-TW" or "ja-JP" ? GameLocale : throw new DataError("settings.locale"),
             UiLocale = "zh-CN", TurnPixelsPerDegree = Math.Clamp(TurnPixelsPerDegree, .1, 100),
             MiniPixelsPerMeter = Math.Clamp(MiniPixelsPerMeter, .01, 100),
@@ -69,6 +60,8 @@ public sealed record GameAssets(string VisualRoot, string? ModelRoot, PageGraph 
     AtlasInfo Atlas, string? MapPath, NavMeshPack? NavMesh = null)
 {
     public KiboSite[] Teleports { get; internal init; } = [];
+    // Boss panels have their own name checks. Never offer these pins for healing.
+    public KiboSite[] BossStarts { get; internal init; } = [];
     internal Lazy<TerrainGrid?>? Relief { get; init; }
     public TerrainGrid? Terrain => Relief?.Value;
     internal string? TerrainCache { get; init; }

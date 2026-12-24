@@ -29,7 +29,7 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
     private readonly IReadOnlySet<string> _held = journal.OpenLines(Id);
     private long? _finishedFrame;
     private FarmLine? _line;
-    private (WorldPoint Pin, int Slots)? _healing;
+    private (WorldPoint Pin, int Slots, bool Restoring)? _healing;
     private int _index = -1, _goals, _finished, _restarts;
     private bool _gaveUp, _worked, _departed;
 
@@ -41,15 +41,17 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
     /// <summary>Goals of the lines that are not held. A round in which every line is held has nothing to do.</summary>
     public int Count => lines.Where(line => !_held.Contains(line.Id)).Sum(FarmLine.Goals);
 
+    private string LineDetail(int index) => $"line={lines[index].Id} index={index + 1}/{lines.Count} name={lines[index].Name}";
+
     public async ValueTask<StepResult> AdvanceAsync(Frame? frame, RunContext run, CancellationToken cancel)
     {
         var line = _line;
         if (line == null)
         {
-            int next = _restarts > 0 ? _index : _index + 1;
+            int next = _restarts > 0 || _healing != null ? _index : _index + 1;
             while (next < lines.Count && _held.Contains(lines[next].Id))
             {
-                run.Log.Add("farmShiny.avoided", lines[next].Name);
+                run.Log.Add("farmShiny.avoided", LineDetail(next));
                 next++;
             }
             if (next >= lines.Count)
@@ -58,8 +60,9 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
                 return StepResult.Continue;
             _index = next;
             // Each line counts its goals from where the lines before it stopped.
-            if (_restarts == 0) _goals += _finished;
+            if (_restarts == 0 && _healing == null) _goals += _finished;
             run.Update(new(GoalIndex: _goals, CompletedActions: run.Live.CompletedActions, ActiveLine: lines[next].Id));
+            run.Log.Add("farmShiny.lineStart", $"run={run.Id} map={MapId} offset={_goals} {LineDetail(next)}");
             var game = session();
             bool last = run.LastInBatch && !lines.Skip(next + 1).Any(l => !_held.Contains(l.Id));
             try { line = _line = new FarmLine(lines[next], game, journal, shots, atlas, station, cooldowns, onCleared, _goals, _healing, last); }
@@ -70,10 +73,10 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
         _departed |= line.Departed;
         if (line.RetryFromStart)
         {
-            if (++_restarts <= 3)
+            if (line.HealingRetry is { Restoring: true } || ++_restarts <= 3)
             {
                 _healing = line.HealingRetry;
-                run.Log.Add(_healing == null ? "farm.retryStart" : "farm.retryHeal", _restarts.ToString());
+                run.Log.Add(_healing == null ? "farm.retryStart" : "farm.retryHeal", $"retry={_restarts} {LineDetail(_index)}");
                 _finishedFrame = frame?.Sequence;
                 line.Dispose();
                 _line = null;
@@ -83,6 +86,8 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
             run.Warn("farmShiny.lineFailed");
         }
         if (result is StepResult.Continue or StepResult.Review) return result;
+        if (result != StepResult.Done)
+            run.Log.Add("farmShiny.lineFailed", $"run={run.Id} result={result} reached={line.Reached}/{line.Count} {LineDetail(_index)}");
         _restarts = 0;
         _finishedFrame = frame?.Sequence;
         // A line that gave up counts the goals it dealt with, not the ones it never flew to.
@@ -104,6 +109,8 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
     {
         _line?.Reset(releasedAt);
     }
+
+    public void Resume(long releasedAt) => _line?.Resume(releasedAt);
 
     public void Dispose()
     {

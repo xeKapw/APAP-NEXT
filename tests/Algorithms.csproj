@@ -2,9 +2,14 @@
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup>
     <Compile Include="../src/Games/AzurPromilia/FlightClearance.cs" Link="FlightClearance.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/ReturnClearance.cs" Link="ReturnClearance.cs"/>
     <Compile Include="../src/Games/AzurPromilia/FlightAltitude.cs" Link="FlightAltitude.cs"/>
     <Compile Include="../src/Windows/SessionCompatibility.cs" Link="SessionCompatibility.cs"/>
+    <Compile Include="../src/Windows/SessionStartup.cs" Link="SessionStartup.cs"/>
+    <Compile Include="../src/Windows/CaptureRecovery.cs" Link="CaptureRecovery.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/PinSurface.cs" Link="PinSurface.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Spatial/FlightHeight.cs" Link="Spatial/FlightHeight.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Spatial/FlightDisplacement.cs" Link="Spatial/FlightDisplacement.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Spatial/FlightMigration.cs" Link="Spatial/FlightMigration.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Spatial/MotionTrack.cs" Link="Spatial/MotionTrack.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Spatial/SpatialTrack.cs" Link="Spatial/SpatialTrack.cs"/>
@@ -53,8 +58,12 @@
     <Compile Include="../src/Games/AzurPromilia/CombatGround.cs" Link="CombatGround.cs"/>
     <Compile Include="../src/Games/AzurPromilia/GroundLayers.cs" Link="GroundLayers.cs"/>
     <Compile Include="../src/Games/AzurPromilia/GroundPlanner.cs" Link="GroundPlanner.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/TeleportNode.cs" Link="TeleportNode.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Farm/SpawnRoute.cs" Link="Farm/SpawnRoute.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Farm/SpawnFlight.cs" Link="Farm/SpawnFlight.cs"/>
     <Compile Include="../src/Games/AzurPromilia/BattleSequence.cs" Link="BattleSequence.cs"/>
     <Compile Include="../src/Games/AzurPromilia/BattlePlan.cs" Link="BattlePlan.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/GameBindings.cs" Link="GameBindings.cs"/>
     <Compile Include="../src/Games/AzurPromilia/RouteConversion.cs" Link="RouteConversion.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Routes.cs" Link="Routes.cs"/>
     <Compile Include="../src/Games/AzurPromilia/PlaylistRoutes.cs" Link="PlaylistRoutes.cs"/>
@@ -64,6 +73,9 @@
     <Compile Include="../src/Games/AzurPromilia/PatrolDuration.cs" Link="PatrolDuration.cs"/>
     <Compile Include="../src/Games/AzurPromilia/VerticalMotion.cs" Link="VerticalMotion.cs"/>
     <Compile Include="../src/Games/AzurPromilia/FlightSpeed.cs" Link="FlightSpeed.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/FlightSpeed.Vertical.cs" Link="FlightSpeed.Vertical.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/LegacyFlight.cs" Link="LegacyFlight.cs"/>
+    <EmbeddedResource Include="../src/Games/AzurPromilia/flightCalibration.json" LogicalName="flightCalibration.json"/>
     <Compile Include="../src/Games/AzurPromilia/FlightPlanner.cs" Link="FlightPlanner.cs"/>
     <Compile Include="../src/Games/AzurPromilia/FlightLayers.cs" Link="FlightLayers.cs"/>
     <Compile Include="../src/Plugins/DailyChests/ChestContracts.cs" Link="DailyChests/ChestContracts.cs"/>

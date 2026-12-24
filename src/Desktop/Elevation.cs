@@ -24,14 +24,27 @@ internal static class Elevation
             // Let the workbench report an unreadable profile in its normal diagnostics.
             return false;
         }
-        if (!settings.AutoElevate || !GameDevice.RequiresElevation(settings.Device)) return false;
+        if (!settings.AutoElevate || !GameDevice.IsUnelevated) return false;
+        return Launch(exe, explicitRoot ? root : null, false);
+    }
+
+    internal static bool Restart(string root) => GameDevice.IsUnelevated && !UpdateInstaller.AwaitingStartup &&
+        Environment.ProcessPath is { } exe && Launch(exe, root, true);
+
+    private static bool Launch(string exe, string? root, bool restart)
+    {
         var launch = new ProcessStartInfo(exe)
         {
             WorkingDirectory = AppContext.BaseDirectory,
             UseShellExecute = true,
             Verb = "runas"
         };
-        if (explicitRoot)
+        if (restart)
+        {
+            launch.ArgumentList.Add("--wait-parent");
+            launch.ArgumentList.Add(Environment.ProcessId.ToString());
+        }
+        if (root != null)
         {
             launch.ArgumentList.Add("--data");
             launch.ArgumentList.Add(root);

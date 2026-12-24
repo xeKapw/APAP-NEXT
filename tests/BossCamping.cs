@@ -10,14 +10,74 @@ internal static partial class Program
 {
     private static void BossCamping()
     {
+        Check(BossOutcome.KeepFinalFill(new(1, .008), new(1, null), 448) &&
+            !BossOutcome.KeepFinalFill(new(1, .008), new(1, null), 901) &&
+            !BossOutcome.KeepFinalFill(new(1, .008), new(1, .79), 200) &&
+            !BossOutcome.KeepFinalFill(new(2, .008), new(1, null), 200),
+            "a brief unreadable final pip preserves the last sliver, never a refill or phase change");
+        Check(BossOutcome.KeepFinalFill(new(1, .64), new(1, null), 600) &&
+            BossOutcome.KeepFinalFill(new(0, .38), new(0, null), 600) &&
+            !BossOutcome.MayReview(1, .64, true, true, false, 3000) &&
+            BossOutcome.MayReview(1, .64, true, true, false, 3000, true),
+            "burst damage can end a measured final bar after a brief gap and failed lock check");
         var strip = new BossReading(0, .1);
         Check(BossOutcome.Continues(strip, true, true) && !BossOutcome.Continues(strip, true, false) &&
             !BossOutcome.Continues(strip, false, true) && !BossOutcome.Continues(new(1, null), true, true),
             "only an engaged locked single bar can bridge a short generic contour");
+        Check(!BossOutcome.SearchAgain(1599, 50000) && BossOutcome.SearchAgain(1672, 50000) &&
+            BossOutcome.SearchAgain(9999, 1) && !BossOutcome.SearchAgain(10000, 50000) &&
+            !BossOutcome.SearchAgain(1672, 0), "boss reacquisition stays within the target and fight deadlines");
+        var contact = new BossContact();
+        var low = new BossReading(1, .195);
+        Check(!contact.CanResume(1000, low), "a visible boss cannot start a fight from an empty contact");
+        contact.Observe(1000, low, false);
+        Check(contact.CanResume(1195, low) && contact.CanResume(2599, new(1, .161)) &&
+            !contact.CanResume(1195, strip) && !contact.CanResume(1195, new(1, null)) &&
+            !contact.CanResume(1195, new(1, 0)) && !contact.CanResume(1195, null),
+            "a brief overlay at 19.5 percent allows a fresh positive pip bar to continue combat");
+        contact.Observe(1000, low, true);
+        contact.Observe(2100, new(1, null), true);
+        Check(contact.CanResume(2200, strip) && !contact.CanResume(2600, low) && !contact.CanResume(999, low),
+            "only the same recent lock carries a zero-pip strip and unreadable HP cannot extend it");
+        Check(contact.BridgePips(2609, new(1, null), false) && !contact.BridgePips(5000, new(1, null), false) &&
+            contact.BridgePips(5100, new(1, null), true) && !contact.BridgePips(2609, null, true) &&
+            !contact.BridgePips(2609, new(1, 0), true) && !new BossContact().BridgePips(2609, new(1, null), true) &&
+            !BossOutcome.MayReview(1, null, true, true, false, 3200, true),
+            "unreadable pips bridge a fought boss without starting a fight or proving a kill");
+        contact.WaitForSkill(2000);
+        contact.WaitForSkill(3200);
+        Check(contact.CanResume(3400, strip), "a known ultimate animation preserves an active encounter");
+        contact.WaitForSkill(5000);
+        Check(!contact.CanResume(5100, low), "a skill wait cannot reactivate an expired contact");
+        contact.Observe(5200, low, false);
+        Check(!contact.CanResume(5300, strip), "a new encounter cannot inherit a previous lock");
+        var mixedFight = new BattlePlan(new Job("farm"), mixed: true);
+        Check(mixedFight.FightLimitMs(true) == 300000 && mixedFight.FightLimitMs(false) == 90000 &&
+            new BattlePlan(new Job("farm", FightSeconds: 47)).FightLimitMs(true) == 47000 &&
+            new BattlePlan(new Job("farm", FightSeconds: 450), mixed: true).FightLimitMs(true) == 450000,
+            "only mixed normal combat with a bound boss extends the default budget");
         Check(BossOutcome.MayReview(0, .25, true, true, false, 1600) &&
             !BossOutcome.MayReview(0, null, true, true, false, 3200, true),
             "no pips is valid for a single bar but never evidence of zero health");
         var phase = new BossPhase();
+        var flicker = new BossReading(2, .195);
+        phase.ObserveStation(null, low);
+        phase.ObserveStation(low, flicker);
+        Check(phase.AwaitingRefill && !phase.ObserveStation(flicker, low) && !phase.AwaitingRefill,
+            "an isolated extra pip at identical fill does not invent a phase change");
+        phase.ObserveStation(low, flicker);
+        phase.ObserveStation(flicker, flicker);
+        phase.ObserveStation(flicker, low);
+        Check(phase.AwaitingRefill && phase.ObserveStation(low, new(1, .99)),
+            "consecutive multi-bar readings require a refill");
+        phase.ObserveStation(low, flicker);
+        phase.ObserveStation(null, low);
+        Check(phase.AwaitingRefill, "a missing observation cannot resolve a possible extra pip");
+        phase = default;
+        phase.ObserveStation(low, flicker);
+        phase.ObserveStation(flicker, new(1, .16));
+        Check(phase.AwaitingRefill, "a different fill cannot erase a multi-bar sighting");
+        phase = default;
         phase.Observe(3, .01);
         phase.Observe(2, 1);
         phase.Observe(2, .04);
@@ -119,6 +179,10 @@ internal static partial class Program
         evidence.Read(15000, 0, .38, true, true);
         evidence.Read(16201, 0, .06, false, true);
         Check(!evidence.Pending, "a long gap also breaks the chain without an explicit missing sample");
+        Check(PartyEvidence.LiveCombatHud(false, true, false, 2) &&
+            !PartyEvidence.LiveCombatHud(true, true, false, 0) &&
+            !PartyEvidence.LiveCombatHud(false, false, false, 2) &&
+            !PartyEvidence.LiveCombatHud(true, true, true, 2), "combat HUD can override a near-empty HP pause only");
         var party = new PartyEvidence();
         party.SuspectWipe(.03,0,0);
         Check(!party.Alive, "unknown team health cannot confirm a kill");

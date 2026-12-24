@@ -180,10 +180,9 @@ public sealed class ChestPerceptionEngine : IChestPerceptionEngine
             stamp <= prior.CapturedMs))
         {
             if (!detectObjects || _inferred) return prior;
-            if ((_labels != null || frame.Height < _options.NativeDigitTemplateMinHeight) && frame.Sequence == prior.FrameSequence &&
-                stamp == prior.CapturedMs)
+            if (frame.Sequence == prior.FrameSequence && stamp == prior.CapturedMs)
             {
-                // Upgrade a HUD-only pass without reissuing OCR or replaying the tracker.
+                // Upgrade a HUD-only pass on the same frame without reissuing OCR or replaying the tracker.
                 var (chest, mimic) = DetectObjects(true);
                 return _last = prior with { BestChest = chest, BestMimic = mimic };
             }

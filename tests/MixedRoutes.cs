@@ -10,6 +10,7 @@ internal static partial class Program
     private static void MixedRoutes()
     {
         var atlas = new AtlasInfo("felis", "3", 800, 600, .25);
+        CheckRouteBoundary(atlas);
         var walk = new Route("walk", "walk", atlas.Id, atlas.Version, 1, [new(8, 9), new(9, 10, Station: new(30, 0, 0))]);
         Check(RoutePurpose.Accepts(walk, "farm_shiny") && RoutePurpose.Accepts(walk, "patrol") &&
             MixedRoute.Upgrade(walk).Checked(atlas).Points[1].Station?.Combat == "normal" &&
@@ -137,22 +138,22 @@ internal static partial class Program
         foreach (int sign in new[] { 1, -1 })
         {
             FarmAction Meters(double delta, AltitudeMode mode) =>
-                RouteMovement.Lift(Math.Round(FlightSpeed.Seconds(delta, mode), 8), mode) with { HoldMeters = Math.Abs(delta) };
-            var moving = Meters(sign * 5.9, AltitudeMode.Smooth);
+                RouteMovement.Lift(Math.Round(FlightSpeed.ReferenceSeconds(delta, mode), 8), mode) with { HoldMeters = Math.Abs(delta) };
+            var moving = Meters(sign * (1.06 * 8 / Math.Sqrt(2)), AltitudeMode.Smooth);
             var stop = Meters(-sign * 8, AltitudeMode.Stop);
             var stored = Open(Json(five with { Points = [five.Points[0], a with { Actions = [moving] },
                 b with { Actions = [stop, new("dismount")] }] }));
             var leg = MixedRoute.Commands(stored, 2).ToArray();
-            Check(stored.PreviewReason() == null && leg[0].Target.HoldMeters == sign * 5.9 &&
+            Check(stored.PreviewReason() == null && leg[0].Target.HoldMeters == sign * (1.06 * 8 / Math.Sqrt(2)) &&
                 leg[1].Target.HoldMeters == -sign * 8 && leg[2].Target.HoldMeters == null &&
                 MixedRoute.Commands(stored, 1).All(c => c.Target.HoldMeters == null),
                 "meter commands follow the departing air leg and the stationary stop exactly once");
             var panel = new FlightSpeed(new(800, 800, false, DateTimeOffset.UtcNow));
             foreach (var (_, target) in leg.Take(2))
             {
-                var hold = new VerticalMotion().StartRoute(panel, 1, false, target.AltitudeSeconds, target.AltitudeMode,
+                var hold = new VerticalMotion().StartRoute(panel, 1, target.AltitudeSeconds, target.AltitudeMode,
                     residual: target.HoldMeters);
-                Check(Math.Abs(hold.Hold) == 1 && hold.Meters == target.HoldMeters,
+                Check(Math.Abs(Math.Abs(hold.Hold) - 1) < 1e-9 && hold.Meters == target.HoldMeters,
                     "explicit farm displacement uses the same fixed panel calibration as patrol");
             }
             foreach (var invalid in new[] { moving with { HoldMeters = -5.9 }, moving with { Seconds = 7 },
@@ -443,5 +444,68 @@ internal static partial class Program
         Check(Read(Json(mixed with { FarmVersion = 9 })).Error == "route.mixedVersion" &&
             Read(Json(mixed with { Points = [mixed.Points[0], mixed.Points[0]] })).Error == "route.mixedId",
             "future versions and duplicate point ids cannot be flattened into another route");
+    }
+
+    private static void CheckRouteBoundary(AtlasInfo atlas)
+    {
+        WorldPoint[] edge = [new(5,5), new(95,5), new(95,95), new(60,95),
+            new(60,35), new(40,35), new(40,95), new(5,95)];
+        WorldPoint[] hole = [new(12,12), new(18,12), new(18,18), new(12,18)];
+        var start = new Waypoint(20,60, Teleport: new(110,110), PointId: "tp",
+            Station: new(30, 0, 0, Search: "sweep", Combat: "s"));
+        var stop = new Waypoint(80,60, PointId: "farm", Station: new(30, 0, 0, Search: "sweep", Combat: "normal"));
+        var source = new Route("test", "test", atlas.Id, atlas.Version, 1, [start, stop], Fences: [hole],
+            Purpose: RoutePurpose.Mixed, FarmVersion: 1);
+        var line = (source with { Boundary = edge }).Checked(atlas);
+        var planner = new GroundPlanner(atlas, line);
+        Check(!planner.Clear(start.Position, stop.Position) && !planner.Clear(new(1,1), new(2,2)) &&
+            !planner.Clear(new(15,15), new(15,15)) && planner.Clear(new(20,20), new(80,20)),
+            "route boundary blocks exits, concave shortcuts and separate exclusion areas");
+        var path = planner.Plan(line).Legs.Single().Path;
+        Check(path.Length > 2 && path.Zip(path.Skip(1)).All(pair => planner.Clear(pair.First, pair.Second)),
+            "ground route detours inside the concave boundary");
+        foreach (var point in line.Points)
+        {
+            var area = point.Station!;
+            Check(area.Limit(point.Position, new(50,60), line.Fences) == StationLimit.Hard &&
+                area.Limit(point.Position, new(15,15), line.Fences) == StationLimit.Hard &&
+                !area.CanStep(point.Position, start.Position, stop.Position, line.Fences),
+                "route limit applies to both normal and S combat and the entire proposed step");
+        }
+        var air = line with { Points = [start, stop with { Travel = Travel.Air }] };
+        Check(planner.Plan(air).Legs.Single().Gap, "flight preview reports a boundary crossing");
+        void Invalid(Route value, string key)
+        {
+            try { value.Checked(atlas); Check(false, key); }
+            catch (DataError e) { Check(e.Key == key, "boundary validation " + key); }
+        }
+        Invalid(air, "route.boundaryFlight");
+        Invalid(line with { Boundary = [edge[0], edge[2], edge[1], edge[^1]] }, "route.boundaryShape");
+        Invalid(line with { Points = [start, stop with { X = 50 }] }, "route.boundaryPoints");
+        WorldPoint[] sweep = [new(70,60), new(50,60), new(80,70)];
+        var ring = stop with { Station = stop.Station! with { Sweep = sweep } };
+        Invalid(line with { Points = [start, ring] }, "route.boundaryPoints");
+        var disabled = ring with { Station = ring.Station! with { Search = "rotate" } };
+        Check((line with { Points = [start, disabled] }).Checked(atlas).Points[1].Station!.Sweep == sweep,
+            "an inactive patrol is retained");
+        var encoded = JsonSerializer.Serialize(line, JsonFile.Options);
+        var decoded = JsonSerializer.Deserialize<Route>(encoded, JsonFile.Options)!.Checked(atlas);
+        Check(encoded.Split("\"boundary\"").Length == 2 && !encoded.Contains("routeBoundary") &&
+            decoded.Boundary!.SequenceEqual(edge) && decoded.Points[1].Station!.OutsideHard(stop.Position, new(50,60)),
+            "only one copy of the route boundary is shared and reloaded");
+        var cleared = (decoded with { Boundary = null }).Checked(atlas);
+        Check(!cleared.Points[1].Station!.OutsideHard(stop.Position, new(50,60)) &&
+            !JsonSerializer.Serialize(cleared, JsonFile.Options).Contains("\"boundary\""),
+            "removing the boundary clears runtime limits and preserves the legacy schema");
+        var legacy = new Route("old", "old", atlas.Id, atlas.Version, 1,
+            [new(20,60, Station: new(30, 0, 0, Outer: [new(10,50), new(30,50), new(30,70), new(10,70)])),
+             new(80,60, Station: new(30, 0, 0))]) { Boundary = edge };
+        var upgraded = MixedRoute.Upgrade(legacy.Checked(atlas));
+        Check(upgraded.Points[0].Station!.OutsideHard(start.Position, stop.Position) &&
+            !upgraded.Points[1].Station!.OutsideHard(stop.Position, start.Position) &&
+            upgraded.Points[1].Station!.OutsideHard(stop.Position, new(50,60)),
+            "legacy ground routes keep station-specific limits separate from the shared boundary");
+        Invalid(line with { Boundary = [new(5,5), new(10,10), new(20,20)] }, "route.boundaryShape");
+        Check(decoded.ContentKey() != cleared.ContentKey(), "sharing distinguishes routes with different limits");
     }
 }

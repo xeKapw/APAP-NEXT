@@ -117,7 +117,7 @@ public sealed partial class ChestRoutePlanner
     private double ComputeCaveAltitudeSeconds(double deltaMeters)
     {
         if (Math.Abs(deltaMeters) < 0.05) return 0;
-        double seconds = FlightSpeed.Seconds(deltaMeters);
+        double seconds = ChestFlightMath.SecondsForDelta(deltaMeters, _options);
         double total = Math.Clamp(seconds, -_options.MaxAltitudeCommandSeconds, _options.MaxAltitudeCommandSeconds);
         return Math.Round(total, 2);
     }

@@ -16,7 +16,7 @@ public sealed record Altimetry(
     {
         // The original two-argument calibration has no moving-flight semantics.
         if (mode != AltitudeMode.Stop || MapSpeed == null)
-            return FlightSpeed.PredictVerticalSpeed(panelSpeed, direction, mode);
+            return FlightSpeed.VerticalRate(panelSpeed, direction, mode);
         if (panelSpeed <= 0 || direction is not (VerticalDirection.Up or VerticalDirection.Down)) return null;
         return SignedSpeed(MapSpeed(panelSpeed, direction), direction);
     }

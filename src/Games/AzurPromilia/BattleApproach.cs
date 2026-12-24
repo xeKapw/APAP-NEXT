@@ -9,6 +9,8 @@ public sealed partial class GameSession
     internal CombatGround CombatGround { get; set; } = new(null, null);
     private WorldPoint[][]? _battleFences;
     private WorldPoint? _firstFix;
+    private long? _dodgeFixAt;
+    private WorldPoint _dodgeFix;
     private long _boundaryAfter, _positionFrame = -1;
     public StationLimit BattleLimit { get; private set; }
 
@@ -27,20 +29,52 @@ public sealed partial class GameSession
     private double? _lastHeading;
     private double _spin;
     private long _lastSpinAt;
-    private readonly RedRing _ring = new();
-    private long _dodgeUntil;
+    internal const int GuardReleaseGapMs = 60;
+    private long _defenseUntil;
+    internal readonly RingDiagnostics Defense = new();
     private bool TargetAboveView => FarmView.Star is { } star && FarmGuard.AboveView(star.X, star.Y);
 
-    private bool Dodge(OpenCvSharp.Mat image, Scene scene, RunContext run, long now)
+    internal long Defend(Frame frame, Scene scene, RunContext run, string? side, RingColor color, string reason)
     {
-        if (_positionFrame != scene.FrameId || !_ring.Contracting(image, FarmView.Star, now) ||
-            !ClearStep(scene, run, 4, checkGround: true)) return false;
-        StopStep(run);
+        long age = run.NowMs - frame.CapturedMs;
+        if (age > 220 || !IsCurrent(frame))
+        {
+            Defense.Skip(run, frame, color, age > 220 ? "late" : "capture");
+            return 0;
+        }
+        bool guard = color == RingColor.Gold;
+        var input = guard ? Settings.Bindings.CombatPress("counter", 420)
+            : new InputAction(InputKind.Tap, Settings.Bindings["sprint"], 80);
+        // Cancel the old attack hold or movement before taking over the pointer.
         run.Release();
-        Act(run, scene, new(InputKind.Tap, Settings.Bindings["sprint"], 80), 0);
-        _dodgeUntil = now + 220;
+        if (side != null) run.Send(new(InputKind.Hold, Settings.Bindings[side], 150));
+        Act(run, scene, input, 0);
+        long until = run.NowMs + (guard ? input.DurationMs + GuardReleaseGapMs : 220);
+        Defense.Sent(run, frame, color, age, guard ? input.Key :
+            (side == null ? "" : Settings.Bindings[side] + "+") + Settings.Bindings["sprint"], reason);
+        return until;
+    }
+
+    private bool CheckDefense(Frame frame, Scene scene, RunContext run, CancellationToken cancel)
+    {
+        var color = Defense.Read(FarmView, frame, run);
+        if (color == RingColor.None) return false;
+        string? side = null;
+        string reason = "";
+        if (color != RingColor.Gold)
+        {
+            // A direction is optional. Never wait for a new map fix during a cue.
+            if (_dodgeFixAt is not long at || frame.CapturedMs - at is < 0 or > 300) reason = "position";
+            else if ((scene.CameraDeg ?? scene.HeadingDeg) is not { } yaw) reason = "heading";
+            else if (_firstFix is not { } origin) reason = "origin";
+            else side = CombatGround.DodgeSide(new(_station!, _battleFences, origin, 20), _dodgeFix, yaw, FarmView.Star?.X, out reason);
+        }
+        cancel.ThrowIfCancellationRequested();
+        StopStep(run);
+        _defenseUntil = Defend(frame, scene, run, side, color, reason);
+        if (_defenseUntil == 0) return false;
+        _lastDecision = frame.Sequence;
         _damage.Reset();
-        run.Log.Add("farm.dodge");
         return true;
     }
 
@@ -49,6 +83,7 @@ public sealed partial class GameSession
         ClearRescan();
         _boundaryAfter = _pullUntil = _pullAt = _entryUntil = _strafeAfter = 0;
         _positionFrame = -1;
+        _dodgeFixAt = null;
         BattleLimit = StationLimit.Inside;
         if (!keepOrigin)
         {
@@ -64,11 +99,11 @@ public sealed partial class GameSession
         _pullLostAt = null;
         _edge = _leftDistant = _jumped = _stopChase = false;
         _stepKey = null;
-        _dodgeUntil = 0;
+        _defenseUntil = 0;
         _lastHeading = null;
         _spin = 0;
         _damage.Reset();
-        _ring.Reset();
+        _farmView?.ResetRing();
     }
 
     private bool ObserveBoundary(Frame frame, Scene scene, RunContext run, CancellationToken cancel)
@@ -83,6 +118,8 @@ public sealed partial class GameSession
             return IsCurrent(frame);
         }
         _positionFrame = frame.Sequence;
+        _dodgeFix = here;
+        _dodgeFixAt = frame.CapturedMs;
         if (_firstFix == null) CombatGround.Reset(point.Height);
         _firstFix ??= here;
         CombatGround.Observe(here, frame.CapturedMs);
@@ -96,13 +133,12 @@ public sealed partial class GameSession
         return false;
     }
 
-    private bool ClearStep(Scene scene, RunContext run, double meters, bool checkGround = false)
+    private bool ClearStep(Scene scene, RunContext run, double meters)
     {
         if (_positionFrame != scene.FrameId || run.Live.Pose is not { } here ||
             (scene.CameraDeg ?? scene.HeadingDeg) is not { } yaw || _firstFix is not { } origin) return false;
         var target = Geometry.Offset(here, yaw, meters);
-        return new CombatArea(_station!, _battleFences, origin, 20).Allows(here, target) &&
-            (!checkGround || CombatGround.Clear(here, target));
+        return new CombatArea(_station!, _battleFences, origin, 20).Allows(here, target);
     }
 
     private void StopStep(RunContext run, string? reason = null)

@@ -52,7 +52,7 @@ internal sealed record OverlaySample(long Window, long Capture, int Width, int H
     RoutePlan? Plan = null, WorldPoint[]? Trail = null, WorldPoint? Target = null,
     IReadOnlyDictionary<string, System.Windows.Media.Imaging.BitmapSource>? Icons = null, WorldPoint? TerrainCenter = null,
     WorldPoint[]? CombatStops = null, OverlayPin[]? CapturePins = null, OverlayPin? Nearest = null, bool PreferTeleport = false,
-    string MapId = "");
+    string MapId = "", long Gesture = 0, WorldPoint[]? RejoinAreas = null);
 
 internal sealed partial class Workbench
 {
@@ -60,6 +60,24 @@ internal sealed partial class Workbench
     private Task _overlayTask = Task.CompletedTask;
     private volatile OverlayOptions _overlayOptions = new();
     private volatile OverlaySample? _sample;
+    private readonly SemaphoreSlim _overlayWake = new(0, 1);
+    private readonly object _mapGate = new();
+    private long _gestureUntil;
+    internal long GestureUntil => Volatile.Read(ref _gestureUntil);
+
+    internal void MapMoved(bool dragging)
+    {
+        long until = dragging ? long.MaxValue : Environment.TickCount64 + OverlayStillness.DebounceMs;
+        lock (_mapGate)
+        {
+            long previous = Interlocked.Exchange(ref _gestureUntil, until);
+            if (dragging || previous <= Environment.TickCount64 || previous == long.MaxValue)
+            {
+                _device.SetOverlayInterval(dragging ? 400 : 60);
+                if (_overlayWake.CurrentCount == 0) _overlayWake.Release();
+            }
+        }
+    }
     private volatile string _overlayStatus = "";
     private string OverlayFile => Path.Combine(_root, "map-overlay.json");
     internal OverlayOptions DisplayOptions => _overlayOptions;
@@ -67,6 +85,9 @@ internal sealed partial class Workbench
     internal long Capture => _device.Status.CaptureId;
     internal bool Automating => _engine.Active;
     private static bool UsesRouteOverlay(string? plugin) => plugin is "patrol" or "farm_shiny" or "daily-chests";
+    private static WorldPoint[]? ReturnAreas(RunView run) => run.State == RunState.Paused &&
+        run.Live.Status.StartsWith("nav.returnManual", StringComparison.Ordinal) &&
+        run.Live.RejoinAreas is { Length: > 0 } areas ? areas : null;
     internal bool Patrolling => UsesRouteOverlay(_engine.ActivePlugin);
     private string WikiFile => Path.Combine(_root, "cache", "wiki-map.json");
     private string ProgressFile => Path.Combine(_root, "wiki-progress.json");
@@ -155,8 +176,10 @@ internal sealed partial class Workbench
     }
 
     private bool OverlayCapture => _overlayOptions.Enabled || _overlayOptions.Combat?.Enabled == true;
-    private void BindIdle() => _device.Configure(OverlayCapture
-        ? _settings.Device : new DeviceOptions(StopKey: _settings.Device.StopKey));
+    private void BindIdle() => _device.Configure(OverlayCapture || _previewRequested
+          ? _settings.Device : new DeviceOptions(StopKey: _settings.Device.StopKey),
+          previewOnly: _previewRequested && !OverlayCapture,
+          overlayOnly: !_previewRequested && !_engine.Active && _overlayOptions.Enabled && _overlayOptions.Combat?.Enabled != true);
 
     private void LoadOverlay()
     {
@@ -205,6 +228,8 @@ internal sealed partial class Workbench
             _device.ConfigureShortcuts(next.Enabled ? [next.CaptureKey, next.CycleTargetKey] : [], OverlayShortcut);
             if (!_engine.Active) BindIdle();
             if (next.Enabled && _overlayTask.IsCompleted) _overlayTask = Task.Run(ObserveOverlay);
+            else if (old.Enabled != next.Enabled)
+                lock (_mapGate) if (_overlayWake.CurrentCount == 0) _overlayWake.Release();
             if (next.Combat?.Enabled == true && _combatTask.IsCompleted) _combatTask = Task.Run(ObserveCombat);
         }
     }
@@ -244,21 +269,36 @@ internal sealed partial class Workbench
         OverlayView? view = null;
         OverlayOptions? prior = null;
         int delay = 0;
+        long handledGesture = 0;
         try
         {
             while (!token.IsCancellationRequested)
             {
-                await Task.Delay(delay, token).ConfigureAwait(false);
+                if (delay != 0) await _overlayWake.WaitAsync(delay, token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
                 var options = _overlayOptions;
-                delay = options.Enabled ? 120 : 500;
+                delay = options.Enabled ? 120 : Timeout.Infinite;
                 try
                 {
                     var state = _device.Status;
+                    long gesture = GestureUntil;
+                    if (options.Enabled && options.Large && state.Foreground && !_engine.Active && gesture > Environment.TickCount64)
+                    {
+                        delay = (int)Math.Clamp(gesture - Environment.TickCount64, 1, 400);
+                        continue;
+                    }
+                    if (gesture != handledGesture)
+                    {
+                        handledGesture = gesture;
+                        reader?.ResetPose();
+                        sequence = -1;
+                    }
                     using var frame = options.Enabled && state.Foreground ? _device.Acquire() : null;
                     if (!options.Enabled || !state.Foreground || frame == null ||
                         frame.CaptureId != state.CaptureId)
                     {
                         _sample = null;
+                        _device.SetOverlayInterval(options.Enabled && !state.Foreground ? 400 : 0);
                         reader?.ResetPose();
                         if (!options.Enabled) _overlayStatus = "";
                         else if (!(options.Mini || options.Large)) _overlayStatus = "hud.none";
@@ -269,9 +309,16 @@ internal sealed partial class Workbench
                             reader?.Dispose(); reader = null;
                             decoded = null; icons = null; lastCount = -1;
                             terrainCache = new();
-                            pins = []; view = null; assets = null; lastMap = null;
-                            planned = null; plan = null; trail = new();
+                            pins = []; capturePins = []; view = null; assets = null; lastMap = null; lastDone = null;
+                            planned = null; plan = null; combatStops = null; trail = new();
                         }
+                        continue;
+                    }
+                    // WindowPrint can deliver a pending frame from before the last gesture.
+                    if (options.Large && !_engine.Active && !OverlayStillness.FreshAfterGesture(frame.CapturedMs, gesture))
+                    {
+                        delay = Environment.TickCount64 - gesture < 500 ? 60 : 350;
+                        lock (_mapGate) if (gesture == GestureUntil) _device.SetOverlayInterval(delay);
                         continue;
                     }
                     var run = _engine.View(includeQueue: false, includeTrack: options.Trail && Patrolling,
@@ -280,6 +327,7 @@ internal sealed partial class Workbench
                     bool active = run.State is RunState.Running or RunState.Paused;
                     bool shiny = active && run.Plugin == "farm_shiny";
                     bool patrol = active && UsesRouteOverlay(run.Plugin);
+                    var areas = patrol ? ReturnAreas(run) : null;
                     bool daily = active && run.Plugin == "daily-chests";
                     var chest = daily && _chestDisplay is { } current && current.Id == run.RouteId &&
                         current.RunId == run.RunId ? current : null;
@@ -325,7 +373,6 @@ internal sealed partial class Workbench
                         capture = frame.CaptureId;
                         sequence = revision = -1;
                     }
-                    delay = view?.Large == true ? 50 : route != null ? 65 : view?.Player != null ? 85 : 150;
                     var map = _wiki;
                     if (map != null && !ReferenceEquals(decoded, map))
                     {
@@ -334,20 +381,28 @@ internal sealed partial class Workbench
                     }
                     var done = _collected;
                     var scanDay = DiscoverySnapshot.ScanDay(DateTimeOffset.Now);
-                    if (sequence != frame.Sequence || reader.NeedsUpdate || prior?.Mini != options.Mini || prior.Large != options.Large ||
+                    bool read = sequence != frame.Sequence || reader.NeedsUpdate || prior?.Mini != options.Mini || prior.Large != options.Large ||
                         (patrol || scanning) && view?.Player != null && Environment.TickCount64 - run.Live.PoseMs >= (view.Dim ? 1000 : 500) ||
-                        lastState != run.State || lastRun != run.RunId || lastPose != run.Live.PoseMs || lastCount != run.MeasuredCount)
+                        lastState != run.State || lastRun != run.RunId || lastPose != run.Live.PoseMs || lastCount != run.MeasuredCount;
+                    if (read)
                     {
-                        view = await reader.Read(frame, active ? run.Live : null,
-                            options.Mini, options.Large && !patrol, token, patrol || scanning && run.Live.Page == "ap.world").ConfigureAwait(false);
-                        if (view?.Large == true) delay = 50;
+                        // During manual return the task no longer updates its position. Use the
+                        // normal read-only mini-map locator while the player looks for a pad.
+                        view = await reader.Read(frame, active && areas == null ? run.Live : null,
+                            options.Mini, options.Large && !patrol, token, (patrol && areas == null) || scanning && run.Live.Page == "ap.world").ConfigureAwait(false);
                         sequence = frame.Sequence;
                         lastState = run.State;
                         lastRun = run.RunId;
                         lastPose = run.Live.PoseMs;
                     }
-                    else if (pinSource == source && pinDay == scanDay && revision == _journal.DiscoveryRevision && prior == options && lastMap == map && lastDone == done) continue;
                     bool large = view?.Large == true;
+                    delay = large ? (reader.Settling ? 80 : 350) : route != null ? 65 : view?.Player != null ? 85 : 150;
+                    lock (_mapGate)
+                    {
+                        if (gesture != GestureUntil) continue;
+                        _device.SetOverlayInterval(large ? (reader.Settling ? 60 : 320) : 0);
+                    }
+                    if (!read && pinSource == source && pinDay == scanDay && revision == _journal.DiscoveryRevision && prior == options && lastMap == map && lastDone == done) continue;
                     var display = reader.DisplayAssets;
                     if (pinSource != source || pinDay != scanDay || pinRegion != display.Atlas.Id || prior == null || !SameLayers(prior, options, large) ||
                         revision != _journal.DiscoveryRevision || lastMap != map || lastDone != done || wasLarge != large)
@@ -398,11 +453,12 @@ internal sealed partial class Workbench
                     var count = Math.Max(0, run.MeasuredCount - (chest?.TrailStart ?? 0));
                     var path = route != null && options.Trail ? trail.Read(run.RunId, run.Round, count, run.Measured) : null;
                     lastCount = run.MeasuredCount;
-                    if (view?.Map != null && previous?.View.Map != view.Map)
+                    bool registering = view?.Map != null && previous?.View.Map != view.Map;
+                    if (registering || Environment.TickCount64 - frame.CapturedMs > 500)
                     {
                         // A new drag may have started during registration. Check the latest frame before revealing pins.
                         using var latest = _device.Acquire();
-                        if (latest == null || latest.Sequence != frame.Sequence && !reader.StillCurrent(latest))
+                        if (latest == null || latest.Sequence != frame.Sequence && (!registering || !reader.StillCurrent(latest)))
                         {
                             _sample = null;
                             sequence = -1;
@@ -410,18 +466,14 @@ internal sealed partial class Workbench
                             continue;
                         }
                     }
-                    if (Environment.TickCount64 - frame.CapturedMs > 500)
-                    {
-                        using var latest = _device.Acquire();
-                        if (latest?.Sequence != frame.Sequence) { _sample = null; delay = 0; continue; }
-                    }
+                    if (gesture != GestureUntil) continue;
                     var nearest = view is { Large: false, Player: { } position, Located: true, Dim: false }
                         ? OverlayPin.Nearest(capturePins, position, options.TargetMode) : null;
                     var next = view == null ? null : new OverlaySample(frame.WindowId, capture, frame.Width, frame.Height,
                         frame.Source, view, terrain, pins, options, show && options.Planned ? plan : null, show ? path : null,
                         show && options.Planned ? run.Live.Target : null, icons, terrain == null ? null : terrainCache.Center,
                         show && shiny && options.Planned ? combatStops : null, capturePins, nearest,
-                        nearest != null && nearest.PreferTeleport(view!.Player!.Value, display.Teleports, display.Atlas.MetersPerPixel), display.Atlas.Id);
+                        nearest != null && nearest.PreferTeleport(view!.Player!.Value, display.Teleports, display.Atlas.MetersPerPixel), display.Atlas.Id, gesture, display.Atlas.Id == id ? areas : null);
                     if (previous != next) _sample = next;
                     _overlayStatus = display.MapPath == null ? "atlas.required" : patrol && options.Large ? "hud.suspended" :
                         !options.Mini && !options.Large ? "hud.none" : view == null || view.SettingsOnly ? "hud.wait" :
@@ -429,6 +481,7 @@ internal sealed partial class Workbench
                 }
                 catch (Exception e) when (e is not OperationCanceledException)
                 {
+                    _device.SetOverlayInterval(0);
                     _sample = null;
                     if (_overlayStatus != "hud.error") NoteFault(e);
                     _overlayStatus = "hud.error";

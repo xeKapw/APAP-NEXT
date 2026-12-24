@@ -44,15 +44,17 @@ export function farmPreferences(loop: FarmLoop, reset?: 'axis' | 'general'): Far
   const { smart, delay, axis, rotation, shinyAxis, ...general } = loop.settings ?? {}
   const party = reset === 'axis' ? undefined : loop.party
   const saved = smart != null && reset !== 'axis'
+  const { dodge_ring: legacyDodge, ...skills } = rotation ?? {}
   const main = saved ? Number(rotation?.smart_mash_main_char ?? 1) : party?.main ?? 1
   const defaults = { smart_mash_main_s: 24, smart_mash_sub_s: 5, smart_mash_main_char: main, smart_mash_chars: [main],
     ranged_pull_char: party?.pull ?? 1, ranged_pull_next_char: party?.entry ?? 1,
-    low_hp_switch: false, auto_f_break: true, auto_ult_switch: false, dodge_ring: false }
-  const output = saved ? { smart, delay, axis, rotation: { ...defaults, ...rotation } }
+    low_hp_switch: false, auto_f_break: true, auto_ult_switch: false,
+    ring_action: saved && legacyDodge === true ? 'dodge' : 'off' }
+  const output = saved ? { smart, delay, axis, rotation: { ...defaults, ...skills } }
     : { smart: true, delay: 140, rotation: defaults }
   return { ...(reset === 'general' ? defaultFarmLoop : loop), party: undefined,
     settings: { scan: false, refreshSeconds: 15, deathRetryCount: 0, patrolLanding: true,
-      pauseOnFind: false, requireWorld: false, minimapScore: 0,
+      pauseOnFind: true, requireWorld: false, minimapScore: 0,
       ...(reset === 'general' ? {} : general), ...output, shinyAxis: reset !== 'axis' && !!shinyAxis } }
 }
 
@@ -77,6 +79,9 @@ export function readFarmSettings(raw: unknown): FarmOverrides | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
   const source = raw as FarmOverrides
   const out: FarmOverrides = {}
+  if (source.bossVisit && ['dailyVisit','oneVisit','routeVisit'].includes(source.bossVisit)) out.bossVisit = source.bossVisit
+  if (typeof source.stationSeconds === 'number' && Number.isInteger(source.stationSeconds) &&
+    source.stationSeconds >= 30 && source.stationSeconds <= 86400) out.stationSeconds = source.stationSeconds
   const range = (n: unknown, max: number): n is number => typeof n === 'number' && n >= 0 && n <= max
   if (typeof source.smart === 'boolean' && range(source.delay, 5000) && Number.isInteger(source.delay) &&
       source.delay >= 40 && (source.axis === undefined || validAxis(source.axis))) {

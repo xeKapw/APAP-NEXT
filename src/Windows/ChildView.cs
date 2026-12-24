@@ -11,7 +11,7 @@ internal sealed class ChildView
     readonly uint pid;
     readonly nint form, panel, control, frame;
     nint previousFocus;
-    bool interactive;
+    public bool Interactive { get; private set; }
     public nint Parent { get; }
     public nint Browser { get; }
     bool clipped;
@@ -62,7 +62,7 @@ internal sealed class ChildView
         using var pixels = new WindowTarget.PhysicalPixels();
         Require(GetParent(frame) == Parent && WindowTarget.IsOriginal(panel, pid) &&
             WindowTarget.IsOriginal(control, pid) && GetParent(control) == panel);
-        if (!allowInput || GetParent(panel) == form) LockInput();
+        if (!allowInput || !Interactive) LockInput();
         if (GetParent(panel) == form) Require(SetParent(panel, frame) == form);
         Require(GetParent(panel) == frame);
         // SetParent changes the HWND hierarchy, not the WinForms Dock=Fill owner.
@@ -77,24 +77,44 @@ internal sealed class ChildView
         }
         Require(SetWindowPos(panel, 0, 0, 0, width, height, NoActivate | Show));
         Require(SetWindowPos(frame, 0, x, y, width, height, NoActivate | Show));
-        if (!Fits(form) || !Fits(panel) || !Fits(control))
-            throw new IOException("session.scaleFailed");
+    }
+
+    public bool Fits(int width, int height, out string detail)
+    {
+        using var pixels = new WindowTarget.PhysicalPixels();
+        Require(WindowTarget.IsOriginal(form, pid) && GetParent(panel) == frame && GetParent(control) == panel);
+        // The offscreen form can be clamped to a system minimum. Only the displayed HWNDs constrain the image.
+        string f = GetClientRect(form, out var hidden) ? $"{hidden.Right}x{hidden.Bottom}" : "unknown";
+        bool fits = Measure(panel, out var p) & Measure(control, out var c)
+            & Measure(frame, out var area);
+        detail = $"dpi={GetDpiForWindow(Parent)} target={width}x{height} form={f} panel={p} control={c} frame={area}";
+        return fits;
+
+        bool Measure(nint window, out string size)
+        {
+            if (!GetClientRect(window, out var actual)) { size = "unknown"; return false; }
+            size = $"{actual.Right}x{actual.Bottom}";
+            // A zero-area control has no input surface. A nonzero size difference is diagnostic only.
+            Require(actual.Right > 0 && actual.Bottom > 0);
+            return actual.Right == width && actual.Bottom == height;
+        }
+    }
+
+    public void Reveal(bool allowInput)
+    {
+        using var pixels = new WindowTarget.PhysicalPixels();
         ClipBrowser();
-
-        bool Fits(nint window) => GetClientRect(window, out var actual) &&
-            Math.Abs(actual.Right - width) <= 1 && Math.Abs(actual.Bottom - height) <= 1;
-
         if (allowInput)
         {
             EnableWindow(panel, true);
             EnableWindow(control, true);
             Require(IsWindowEnabled(panel) && IsWindowEnabled(control));
-            if (!interactive && WindowTarget.GetForegroundWindow() == Parent)
+            if (!Interactive && WindowTarget.GetForegroundWindow() == Parent)
             {
                 previousFocus = GetFocus();
                 SetFocus(control);
             }
-            interactive = true;
+            Interactive = true;
         }
         else Require(!IsWindowEnabled(panel) && !IsWindowEnabled(control));
     }
@@ -139,7 +159,7 @@ internal sealed class ChildView
             SetFocus(IsChild(Parent, previousFocus) && IsWindowEnabled(previousFocus) ? previousFocus : Parent);
         EnableWindow(panel, false);
         if (WindowTarget.IsOriginal(control, pid)) EnableWindow(control, false);
-        interactive = false;
+        Interactive = false;
         Require(!IsWindowEnabled(panel) && !InPanel(GetFocus()) && !InPanel(GetCapture()));
     }
 
@@ -190,6 +210,7 @@ internal sealed class ChildView
     [DllImport("user32")] static extern nint GetParent(nint hwnd);
     [DllImport("user32")] static extern nint SetParent(nint hwnd, nint parent);
     [DllImport("user32")] static extern bool IsChild(nint parent, nint child);
+    [DllImport("user32")] static extern uint GetDpiForWindow(nint hwnd);
     [DllImport("user32")] static extern bool GetClientRect(nint hwnd, out Rect rect);
     [DllImport("user32")] static extern bool GetWindowRect(nint hwnd, out Rect rect);
     [DllImport("gdi32")] static extern nint CreateRectRgn(int left, int top, int right, int bottom);

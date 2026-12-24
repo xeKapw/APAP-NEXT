@@ -198,7 +198,7 @@
       "species": []
     }
   ],
-  "tiers": {
+  "bossStarts":[{"id":"promilia:100:boss:200509","kind":"boss","label":"巨刺凶鸟","category":"精英首领","x":4861.4,"y":3266.7,"species":[],"capacity":1,"altitude":275.31,"teleportable":true,"landing":{"x":5102.79,"y":3331.28},"landingAltitude":255.315},{"id":"promilia:100:boss:200507","kind":"boss","label":"铁鬃霸主","category":"精英首领","x":3451.9,"y":5198.2,"species":[],"capacity":1,"altitude":103.613,"teleportable":true,"landing":{"x":3422.3310930844,"y":5355.2198253546},"landingAltitude":107.156},{"id":"promilia:100:boss:200585","kind":"boss","label":"角斗蜥","category":"精英首领","x":4413.1,"y":5788.0,"species":[],"capacity":1,"altitude":133.338,"teleportable":true,"landing":{"x":4321.29,"y":5729.15},"landingAltitude":132.715},{"id":"promilia:100:boss:200508","kind":"boss","label":"森彩灵蝶","category":"精英首领","x":2876.9,"y":3271.6,"species":[],"capacity":1,"altitude":157.443,"teleportable":true,"landing":{"x":2876.8431122146,"y":3541.5188817935},"landingAltitude":165.403},{"id":"promilia:100:boss:200965","kind":"boss","label":"怯影之翼","category":"精英首领","x":1322.4,"y":3159.8,"species":[],"capacity":1,"altitude":101.538,"teleportable":true,"landing":{"x":1297.1334384509,"y":3355.6231887122},"landingAltitude":101.5}],"tiers": {
     "promilia:100:boss:200508": "elite",
     "promilia:100:boss:200507": "elite",
     "promilia:100:boss:200509": "elite",

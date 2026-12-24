@@ -1,10 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronDown, CircleCheck, Monitor } from 'lucide-react'
-import { receive, request, useActive, useSnapshot } from './bridge'
-import type { SessionCheck } from './model'
+import { ChevronDown, CircleCheck, Monitor, Volume1, Volume2, VolumeX } from 'lucide-react'
+import { currentControlEpoch, receive, request, useActive, useSnapshot } from './bridge'
+import type { GameVolume, SessionCheck } from './model'
 import { t, windowsDetail } from './text'
 import { Dialog, notify, report } from './ui'
 import { useWorkspace } from './workspace'
+
+export async function copySession(text: string) {
+  try { await navigator.clipboard.writeText(text); notify(t('session.copied')) }
+  catch { notify(t('session.copyRetry')) }
+}
 
 function CheckStatus({ ok, experimental, systemOnly, blocked }: { ok: boolean; experimental?: boolean; systemOnly?: boolean; blocked?: boolean }) {
   if (blocked) return <span className="resource-requirement system-blocked">{t('session.unavailable')}</span>
@@ -24,6 +29,7 @@ function CheckItems({ check, compact = false }: { check: SessionCheck; compact?:
       <CheckStatus ok={ok} experimental={experimental} blocked={!ok && key === 'system'} />
     </div>)}
     {check.error && <p className="warning">{t(check.error, undefined, 'session.failed')}</p>}
+    {check.warning && <p className="warning">{t(check.warning)}</p>}
   </>
 }
 
@@ -44,8 +50,8 @@ export function SessionResources() {
   const check = resources.session
   const system = check?.items.find(item => item.key === 'system')
   const label = t(home?.sessionChild ? 'session.check' : 'session.optional')
-  const failed = home?.sessionChild ? check?.items.some(item => !item.ok) || !!check?.error : !system?.ok
-  return check ? <details className="resource-group" open={failed} data-issue={failed || system?.experimental}>
+  const failed = !check?.ready
+  return check ? <details className="resource-group" open={failed || !!check.warning} data-issue={failed || system?.experimental}>
     <summary>
       <span className="resource-line"><Monitor size={15} />{label}<ChevronDown size={13} />
         <CheckStatus ok={!failed} experimental={system?.experimental} systemOnly={!home?.sessionChild} blocked={system?.ok === false} />
@@ -65,32 +71,42 @@ export function SessionSwitch() {
   const [check, setCheck] = useState<SessionCheck>()
   const [busy, setBusy] = useState(false)
   const close = () => setCheck(undefined)
-  const missingClient = check?.items.some(item => item.key === 'client' && !item.ok)
-  async function start(command: 'sessionCheck' | 'sessionRepair') {
+  const needsAdmin = check?.items.some(item => item.key === 'admin' && !item.ok)
+  async function elevate() {
+    setBusy(true)
+    try { await request('sessionElevate') }
+    catch (error) { report(error) }
+    finally { setBusy(false) }
+  }
+  const missingClient = check?.items.some(item => (item.key === 'client' || item.key === 'launcher') && !item.ok)
+  async function start(command: 'sessionSwitch' | 'sessionRepair') {
     setBusy(true)
     try {
-      if (!home?.sessionChild) {
-        const result = await request(command)
-        resources.updateSession(result)
-        if (!result.ready) { setCheck(result); return }
-        close()
-      }
-      await request('sessionSwitch')
+      const result = await request(command)
+      if (result === true) return
+      resources.updateSession(result)
+      setCheck(result.ready ? undefined : result)
     } catch (error) { report(error) }
     finally { setBusy(false) }
   }
   return <>
     <button className="button primary session-switch" disabled={!home || busy || starting || savingSettings || switchingMap}
-      onClick={() => void start('sessionCheck')}>
+      onClick={() => void start('sessionSwitch')}>
       {t(home?.sessionChild ? 'session.disconnect' : 'session.connect')}
     </button>
     {check && <Dialog title={t('session.check')} busy={busy} close={close} footer={<>
       <button className="button" disabled={busy} onClick={close}>{t('common.cancel')}</button>
-      <button className="button" disabled={busy} onClick={() => void start('sessionCheck')}>{t('ready.recheck')}</button>
-      <button className="button primary" disabled={busy || !check.canRepair}
-        onClick={() => void start('sessionRepair')}>{t('session.repair')}</button>
+      <button className="button" disabled={busy} onClick={() => void start('sessionSwitch')}>{t('ready.recheck')}</button>
+      {needsAdmin ? <button className="button primary" disabled={busy} onClick={() => void elevate()}>{t('session.elevate')}</button> :
+        <button className="button primary" disabled={busy || !check.canRepair}
+          onClick={() => void start('sessionRepair')}>{t('session.repair')}</button>}
     </>}>
       <div><CheckItems check={check} /></div>
+      <button className="link" onClick={() => void copySession([...check.items.map(i =>
+        [t('session.item.' + i.key), i.detail, t(i.ok ? i.experimental ? 'session.experimental' : 'ready.pass' : 'session.missing'),
+          !i.ok && i.reason ? t(i.reason) : ''].filter(Boolean).join(' · ')),
+        check.error && t(check.error), check.warning && t(check.warning)].filter(Boolean).join('\n'))}>
+        {t('session.copy')}</button>
       {check.items.some(i => !i.ok && i.key === 'runtime') && <p>{t('session.runtimeHint')}</p>}
       {missingClient && <p>{t('session.clientHint')} <button className="link" disabled={busy}
         onClick={() => { close(); configure('device') }}>{t('settings.device')}</button></p>}
@@ -112,7 +128,8 @@ export function SessionRestore() {
       const result = await request('sessionRestore')
       resources.updateSession(result)
       setCheck(result)
-      if (result.error) report(new Error(result.error))
+      const problem = result.error || result.warning
+      if (problem) report(new Error(problem))
       else notify(t('session.restored'))
       close()
     } catch (error) { report(error) }
@@ -124,7 +141,7 @@ export function SessionRestore() {
       <button className="button" disabled={!check?.canRestore || active || starting || busy}
         onClick={() => setConfirm(true)}>{t('session.restore')}</button>
       <small>{t(home?.sessionChild ? 'session.restoreLocal' : check === null ? 'ready.error' : !check ? 'ready.check' :
-        check.canRestore ? 'session.restoreHint' : 'session.noBackup')}</small>
+        check.canRestore ? 'session.restoreHint' : check.warning || check.error || 'session.noBackup')}</small>
     </div>
     {confirm && <Dialog title={t('session.restore')} busy={busy} close={close} footer={<>
       <button className="button" disabled={busy} onClick={close}>{t('common.cancel')}</button>
@@ -139,6 +156,57 @@ function viewBounds(element: HTMLDivElement) {
   return { x: px(x), y: px(y), width: px(width), height: px(height) }
 }
 
+function SessionVolume() {
+  const [value, setValue] = useState<GameVolume | null>(null)
+  const [failed, setFailed] = useState(false)
+  const lastAudible = useRef(50)
+  const pending = useRef<GameVolume | null>(null)
+  const sending = useRef(false)
+
+  // Keep one request in flight and only the latest slider position behind it.
+  async function sync(next: GameVolume | null = null) {
+    if (next) {
+      pending.current = next
+      setValue(next)
+    }
+    if (sending.current) return
+    sending.current = true
+    try {
+      do {
+        const change = pending.current
+        pending.current = null
+        const current = await request('sessionVolume', change)
+        if (current?.level) lastAudible.current = current.level
+        if (change) await new Promise(resolve => setTimeout(resolve, 60))
+        if (!pending.current) { setValue(current); setFailed(false) }
+      } while (pending.current)
+    } catch {
+      pending.current = null
+      setFailed(true)
+      setValue(null)
+    } finally { sending.current = false }
+  }
+  useEffect(() => {
+    void sync()
+    const timer = setInterval(() => { if (!document.hidden) void sync() }, 2000)
+    return () => clearInterval(timer)
+  }, [])
+
+  const muted = !value || value.muted || !value.level
+  const Speaker = muted ? VolumeX : value.level < 50 ? Volume1 : Volume2
+  const label = t(!value ? failed ? 'audio.failed' : 'audio.wait' : muted ? 'audio.unmute' : 'audio.mute')
+  return <div className="session-volume" title={label}>
+    <button type="button" disabled={!value} aria-label={label} aria-pressed={!!value && muted}
+      onClick={() => value && void sync({ level: value.level || lastAudible.current, muted: !muted })}>
+      <Speaker size={18} />
+    </button>
+    <label htmlFor="game-volume">{t('audio.title')}</label>
+    <output>{value ? `${value.level}%` : t(failed ? 'audio.errorShort' : 'audio.pending')}</output>
+    <input id="game-volume" type="range" min={0} max={100} disabled={!value} value={value?.level ?? 0}
+      onChange={event => void sync({ level: event.currentTarget.valueAsNumber, muted: event.currentTarget.valueAsNumber === 0 })} />
+  </div>
+}
+
 export function SessionWindow() {
   const { sessionLogin, starting } = useWorkspace()
   const snapshot = useSnapshot()
@@ -148,18 +216,28 @@ export function SessionWindow() {
   const [interactive, setInteractive] = useState(false)
   const [busy, setBusy] = useState(false)
   const login = useRef(sessionLogin && snapshot?.state === 'idle' && !snapshot.hatchVisit && !starting)
+  const hidden = useRef(false)
 
   useLayoutEffect(() => {
     function hide() {
+      hidden.current = true
       bounds.current = undefined
       void request('sessionView', { x: 0, y: 0, width: 0, height: 0, interactive: false }).catch(report)
     }
+    function show() {
+      if (!hidden.current) return
+      hidden.current = false
+      setInteractive(false)
+    }
+    hidden.current = false
+    window.addEventListener('pageshow', show)
     window.addEventListener('pagehide', hide)
     if (login.current) {
       login.current = false
       void act('take')
     }
     return () => {
+      window.removeEventListener('pageshow', show)
       window.removeEventListener('pagehide', hide)
       hide()
     }
@@ -168,10 +246,11 @@ export function SessionWindow() {
   useLayoutEffect(() => {
     if (busy) return
     const element = slot.current!
-    let frame = 0
+    let timer = 0
     function update() {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        if (hidden.current) return
         const next = viewBounds(element)
         const old = bounds.current
         if (old && old.x === next.x && old.y === next.y && old.width === next.width && old.height === next.height) return
@@ -184,31 +263,35 @@ export function SessionWindow() {
           setInteractive(false)
           report(error)
         })
-      })
+      }, 100)
     }
     const observer = new ResizeObserver(update)
     observer.observe(element)
     observer.observe(element.parentElement!)
     window.addEventListener('resize', update)
+    window.addEventListener('pageshow', update)
     window.addEventListener('scroll', update, true)
     return () => {
-      cancelAnimationFrame(frame)
+      window.clearTimeout(timer)
       observer.disconnect()
       window.removeEventListener('resize', update)
+      window.removeEventListener('pageshow', update)
       window.removeEventListener('scroll', update, true)
     }
   }, [interactive, busy])
 
   async function act(action: 'take' | 'release' | 'resume' | 'launch') {
+    const clicked = currentControlEpoch()
     setBusy(true)
     try {
       if (action === 'launch') await request('sessionLaunch')
       else {
         const next = viewBounds(slot.current!)
         await request('sessionView', { ...next, interactive: action === 'take' })
+        if (hidden.current) return
         bounds.current = next
         setInteractive(action === 'take' && next.width > 0 && next.height > 0)
-        if (action === 'resume' && slot.current) receive(await request('resume'))
+        if (action === 'resume' && slot.current && clicked === currentControlEpoch()) receive(await request('resume'))
       }
     } catch (error) {
       if (action !== 'launch') {
@@ -221,6 +304,7 @@ export function SessionWindow() {
   return <section className="session-window">
     <div className="session-actions">
       <span className="tag good">{t(interactive ? 'session.control' : 'session.readOnly')}</span>
+      <SessionVolume />
       <button className="button primary" disabled={busy || starting || interactive || !!snapshot?.hatchVisit} onClick={() => void act('take')}>{t('session.preview')}</button>
       <button className="button" disabled={busy || !interactive} onClick={() => void act('release')}>{t('session.hide')}</button>
       <button className="button" disabled={busy || snapshot?.state !== 'paused'} onClick={() => void act('resume')}>{t('session.resume')}</button>

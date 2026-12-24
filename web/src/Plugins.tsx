@@ -7,7 +7,6 @@ import { icons } from './WorkflowRows'
 import { utilityKinds } from './workflowPlan'
 import { t } from './text'
 import './plugins.css'
-import { visibleFeature } from './visibility'
 
 const kinds = ['patrol', 'farm_shiny', 'farm', ...utilityKinds, 'convert', 'overlay'] as const
 
@@ -27,7 +26,7 @@ export default function Plugins() {
               onChange={() => japanese ? void switchJapanese(false).catch(report) : setConfirm(true)}/></label></div>
         <p>{t(settingsEdits ? 'jp.saveFirst' : busy ? 'jp.busy' : 'jp.hint')}</p>
       </section>
-      {kinds.filter(visibleFeature).map(id => {
+      {kinds.map(id => {
       const Icon = id === 'overlay' ? Radar : id === 'convert' ? FileSymlink : icons[id]
       const on = !disabledPlugins.includes(id)
       return <section key={id} className="panel panel-section stack">

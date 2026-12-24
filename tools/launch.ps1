@@ -24,20 +24,14 @@ function Close-Workbench([string]$Name = 'APAP-NEXT') {
     if ($running.Count -eq 0) { return }
     Write-Host '工作台正在运行，先关闭旧的一份。'
     # 有窗口的等同点右上角关闭，让它自己停任务并保存。
-    foreach ($p in $running) { if ($p.MainWindowHandle -ne 0) { [void]$p.CloseMainWindow() } }
+    $desktop = (Get-Process -Id $PID).SessionId
+    foreach ($p in $running) { if ($p.SessionId -eq $desktop -and $p.MainWindowHandle -ne 0) { [void]$p.CloseMainWindow() } }
     $deadline = [DateTime]::Now.AddSeconds(10)
     do {
         Start-Sleep -Milliseconds 250
         $alive = @($running | Where-Object { !$_.HasExited })
     } while ($alive.Count -gt 0 -and [DateTime]::Now -lt $deadline)
-    foreach ($p in $alive) {
-        $p.Refresh()
-        # 窗口已经没了却不退出的残留进程直接结束。窗口还在的交给用户，不强杀正在用的程序。
-        if ($p.MainWindowHandle -ne 0) { throw "旧工作台没有响应关闭（进程 $($p.Id)），请手动关闭它后重新运行。" }
-        Stop-Process -Id $p.Id -Force
-        [void]$p.WaitForExit(5000)
-        Write-Host "没有窗口的残留进程 $($p.Id) 已结束。"
-    }
+    if ($alive.Count) { throw '工作台或子会话后端尚未退出，请等待清理完成后重试。' }
 }
 
 try {
@@ -48,7 +42,10 @@ try {
         $node = Join-Path $root '.work/node/node-v24.18.1-win-x64'
         if (Test-Path -LiteralPath "$node/node.exe") { $env:PATH = "$node;$env:PATH" }
         Push-Location -LiteralPath $root
-        try { & (Join-Path $PSScriptRoot 'build.ps1') }
+        try {
+            # build.bat 固定构建完整版；开发预览首次构建默认仅本机。
+            & (Join-Path $PSScriptRoot 'build.ps1') -WithChild:$BuildOnly -LocalOnly:(!$BuildOnly)
+        }
         finally {
             Pop-Location
             $env:PATH = $oldPath

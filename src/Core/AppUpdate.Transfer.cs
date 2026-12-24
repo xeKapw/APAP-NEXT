@@ -37,7 +37,7 @@ public sealed partial class AppUpdate
 
     private sealed record Candidate(string Source, long? Latency, long Elapsed);
 
-    private static async Task<Candidate?> ProbeAsync(string source, AppRelease release, CancellationToken token)
+    private static async Task<(Candidate? Match, Exception? Failure)> ProbeAsync(HttpClient client, string source, AppRelease release, CancellationToken token)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
@@ -47,47 +47,55 @@ public sealed partial class AppUpdate
         long start = Environment.TickCount64;
         try
         {
-            using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             long latency = Environment.TickCount64 - start;
             if (response.StatusCode != HttpStatusCode.PartialContent ||
-                !ValidRange(response.Content.Headers.ContentRange, 0, length - 1, release.Size)) return null;
+                !ValidRange(response.Content.Headers.ContentRange, 0, length - 1, release.Size)) return default;
             await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
             var sample = new byte[length];
             await stream.ReadExactlyAsync(sample, timeout.Token);
             return sample.AsSpan().StartsWith("PK\x03\x04"u8)
-                ? new(source, latency, Environment.TickCount64 - start) : null;
+                ? (new Candidate(source, latency, Environment.TickCount64 - start), null) : default;
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
         {
             token.ThrowIfCancellationRequested();
-            return null;
+            return (null, ex);
         }
     }
 
-    private static async Task<List<Candidate>> ProbeSourcesAsync(AppRelease release, string source, CancellationToken token)
+    private static async Task<(List<Candidate> Matches, Exception? Failure)> ProbeSourcesAsync(HttpClient client, AppRelease release, string source, CancellationToken token)
     {
         string[] sources = source == "auto" ? Sources : [source];
-        var probes = await Task.WhenAll(sources.Select(s => ProbeAsync(s, release, token)));
-        return probes.OfType<Candidate>().OrderBy(c => c.Elapsed).ToList();
+        var probes = await Task.WhenAll(sources.Select(s => ProbeAsync(client, s, release, token)));
+        var matches = probes.Select(p => p.Match).OfType<Candidate>().OrderBy(c => c.Elapsed).ToList();
+        return (matches, probes.All(p => p.Failure != null) ? probes[0].Failure : null);
     }
 
     public async Task<object> TestSourceAsync(string source, CancellationToken token)
     {
         // A known public asset keeps the test independent of the installed version and release API.
         AppRelease release;
-        lock (_gate) release = _release ?? new("0.1.0", "", "", 168588294, "", "alpha-v0.1.0");
-        var results = await ProbeSourcesAsync(release, CheckedSource(source), token);
+        UpdateProxy proxy;
+        lock (_gate)
+        {
+            proxy = _proxy;
+            release = _release ?? new("0.1.0", "", "", 168588294, "", "alpha-v0.1.0");
+        }
+        using var client = proxy.Open();
+        var (results, failure) = await ProbeSourcesAsync(client, release, CheckedSource(source), token);
         var best = results.FirstOrDefault();
         return new { Available = results.Count, Total = source == "auto" ? Sources.Length : 1,
+            Error = failure == null ? null : proxy.Failure(failure, "update.testFailed"),
             Host = best == null ? null : new Uri(Address(best.Source, release)).Host, LatencyMs = best?.Latency };
     }
 
-    private async Task TransferAsync(AppRelease release, string source, string part, CancellationToken token)
+    private async Task TransferAsync(HttpClient client, AppRelease release, string source, string part, CancellationToken token)
     {
         var candidates = new List<Candidate>();
         if (source == "auto")
         {
-            candidates = await ProbeSourcesAsync(release, source, token);
+            (candidates, _) = await ProbeSourcesAsync(client, release, source, token);
             // Keep the original full download path even when range probes time out.
             if (candidates.All(c => c.Source != Official)) candidates.Add(new(Official, null, 0));
         }
@@ -95,6 +103,7 @@ public sealed partial class AppUpdate
 
         await using var output = File.Create(part);
         bool invalid = false;
+        string failure = "update.noSource";
         foreach (var candidate in candidates)
         {
             token.ThrowIfCancellationRequested();
@@ -107,11 +116,12 @@ public sealed partial class AppUpdate
             }
             try
             {
-                await ReceiveAsync(release, candidate.Source, output, token);
+                await ReceiveAsync(client, release, candidate.Source, output, token);
             }
             catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
             {
                 token.ThrowIfCancellationRequested();
+                failure = _proxy.Failure(ex, failure);
                 if (output.Position < release.Size) continue;
             }
             output.Position = 0;
@@ -122,10 +132,10 @@ public sealed partial class AppUpdate
             output.SetLength(0);
             Interlocked.Exchange(ref _bytes, 0);
         }
-        throw new DataError(invalid ? "update.invalid" : "update.noSource");
+        throw new DataError(invalid ? "update.invalid" : failure);
     }
 
-    private async Task ReceiveAsync(AppRelease release, string source, FileStream output, CancellationToken token)
+    private async Task ReceiveAsync(HttpClient client, AppRelease release, string source, FileStream output, CancellationToken token)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, Address(source, release));
         if (output.Position > 0) request.Headers.Range = new RangeHeaderValue(output.Position, null);
@@ -133,7 +143,7 @@ public sealed partial class AppUpdate
         var idle = TimeSpan.FromSeconds(12);
         timeout.CancelAfter(idle);
         long start = Environment.TickCount64;
-        using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         lock (_gate) _latency = Environment.TickCount64 - start;
         var headers = response.Content.Headers;
         bool full = response.StatusCode == HttpStatusCode.OK;

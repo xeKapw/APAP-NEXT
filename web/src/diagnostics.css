@@ -6,9 +6,49 @@
 .diag-overview { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 24px; }
 .diag-overview.stats { border-top: 1px solid var(--stroke); padding-top: var(--space); }
 .diag-overview.stats h3 { margin-bottom: 4px; }
-.page-scroll .log-panel { min-height: 155px; max-height: 430px; flex-grow: 1; }
+.diagnostic-page { padding: 1px 4px 4px 1px; }
+.diagnostic-grid { display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 31vw, 420px); gap: var(--space); }
+.diagnostic-page .log-panel { flex: 1 0 300px; overflow: hidden; }
+.diagnostic-page .log-panel .panel-scroll { flex: 1; }
+.log-filters select, .log-history select { width: auto; max-width: 100%; }
+.log-filters input { flex: 1 1 200px; }
+.log-actions, .log-history { font-size: 13px; color: var(--sub); }
+.log-actions label, .log-history label { display: flex; align-items: center; gap: 8px; }
+.log-history label { flex-wrap: wrap; min-width: 0; }
+.log-actions small, .log-history small { margin-inline-start: auto; }
+.log-actions small { color: var(--dim); }
+.diagnostic-page summary { cursor: pointer; font-size: 12px; color: var(--sub); }
+.diagnostic-page summary:hover { color: var(--green-text); }
+.diagnostic-page details small { display: block; overflow-wrap: anywhere; }
+.feedback-panel { gap: 13px; align-self: start; }
+.feedback-panel p { font-size: 14px; }
+.feedback-panel > p { margin-top: -6px; }
+.feedback-panel > button.primary { height: 40px; }
+.feedback-panel > small { overflow-wrap: anywhere; line-height: 1.6; }
+.feedback-stop { display: grid; gap: 8px; padding-top: 14px; border-top: 1px solid var(--stroke); justify-items: start; }
+.feedback-stop p { font-size: 13px; }
+@media (max-width: 910px) {
+  .diagnostic-grid { grid-template-columns: minmax(0, 1fr); }
+}
 .dialog:has(.notices-text) { width: min(830px, 100%); min-width: 0; }
 .notices-text {
   white-space: pre-wrap; margin: 0; padding: 14px; background: var(--muted); border-radius: 7px;
   max-height: 62vh; overflow: auto; color: var(--sub); font: 12px/1.65 Consolas, monospace;
+}
+
+.issue-summary { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.issue-summary.event-clear { background: var(--wash); color: var(--green-text); border-color: var(--active); }
+.issue-summary h2 { font-size: 16px; }
+.issue-summary details, .log-list details { margin-top: 6px; }
+.issue-summary time, .issue-summary small { font-size: 12px; color: var(--sub); }
+.issue-summary p { color: var(--ink); font-size: 14px; margin-top: 6px; }
+.issue-summary .caption { flex-wrap: wrap; }
+.issue-summary .button { margin-inline-start: auto; }
+.log-list > li > div { min-width: 0; overflow-wrap: anywhere; }
+.log-list > li small { color: var(--sub); }
+.issue-summary.event-error, .log-list > li.event-error {
+  background: var(--red-wash); color: var(--red); border-inline-start: 3px solid var(--red);
+}
+.issue-summary.event-warning, .log-list > li.event-warning {
+  background: var(--amber-wash); color: var(--amber); border-inline-start: 3px solid var(--amber);
 }

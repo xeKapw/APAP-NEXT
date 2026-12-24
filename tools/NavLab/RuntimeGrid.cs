@@ -54,6 +54,29 @@ internal static class RuntimeGrid
     private static void Audit(string directory, AtlasInfo atlas, NavMeshPack mesh)
     {
         var flight = new FlightTerrain(atlas, mesh, mesh.Layers!);
+        if (mesh.SceneId == 100)
+        {
+            var lake = new Cell(-1036, -784);
+            if (flight.PinAt(lake) is not { Water: true, Height: 101.3 } || flight.Landing(lake) != null ||
+                flight.Landing(new(-724, 98)) is not { Water: true, Height: 101.4 } ||
+                flight.PinCandidates(new(1175.7366237, 1407.00013377), null).First().Pad.Height > 131.6 ||
+                flight.PinAt(new(-1018, 770))?.Height != 221.8 || flight.PinAt(new(-868, -334))?.Height != 223.9)
+                throw new InvalidDataException("Sprout marker surfaces below, between and above platforms");
+        }
+        else
+        {
+            var lake = new Cell(431, 1221);
+            var tower = flight.World(300, 798);
+            var pond = flight.World(-648, -12);
+            if (flight.PinAt(lake) is not { Water: true, Height: 241.2 } ||
+                flight.Landing(lake) is not { Water: true, Height: 241.2 } ||
+                flight.Landing(flight.CellAt(pond)) is not { Water: true, Height: 218 } ||
+                !flight.CanAdjust(pond, 223.7, 248) || flight.Walk(pond, flight.World(-647, -12)) ||
+                !flight.PinCandidates(flight.World(lake.X, lake.Z), null).First().InPlace ||
+                flight.PinAt(flight.CellAt(tower))?.Height != 447.6 || flight.Floor(tower) != 241.3 ||
+                flight.PinCandidates(tower, 271.3).First().Pad.Height > 244.3)
+                throw new InvalidDataException("Felis marker height and independent lower bound");
+        }
         int bypass = 0, tall = 0, single = 0, multi = 0, total = 0, empty = 0, blocked = 0, stacked = 0, ground = 0, obstacle = 0, tree = 0, clipped = 0, wall = 0;
         foreach (var file in Directory.GetFiles(directory, "???.json").Order())
         {

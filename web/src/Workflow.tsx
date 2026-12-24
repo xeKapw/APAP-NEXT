@@ -3,6 +3,7 @@ import { ChevronsUpDown, Clock, Copy, FileArchive, FileDown, FileUp, ListOrdered
 import { desktop, receive, request, useTaskActive, useSnapshot } from './bridge'
 import { emergencyStop, useWorkspace } from './workspace'
 import { RoutePreview } from './RoutePreview'
+import { HeightReadout } from './Jobs'
 import { Dialog, notify, report, useAction } from './ui'
 import { mapName, t, time } from './text'
 import { branchDepth, compile, copyRows, flatten, insert, maxWorkflowBytes, playlistForExport, readWorkflow, row, runnable, workflowFile, type ModuleLog, type Kind, type Plan, type Row } from './workflowPlan'
@@ -10,7 +11,6 @@ import { history, historyError } from './workflowMemory'
 import { WorkflowPicker } from './WorkflowPicker'
 import { WorkflowRows } from './WorkflowRows'
 import './workflow.css'
-import { visibleFeature } from './visibility'
 
 const fresh = (): Plan => ({ id: crypto.randomUUID(), name: t('wf.mine'), rows: [] })
 export default function Workflow() {
@@ -182,9 +182,7 @@ export default function Workflow() {
           </>}</div>}
         </div>
         {blockedPower && <span className="warning">{t('session.power')}</span>}
-        {blocked && (visibleFeature(blocked.kind)
-          ? <button className="warning" onClick={() => go('plugins')}>{t('plugins.blocked', { name: t('task.' + blocked.kind) })}</button>
-          : <span className="warning">{t('plugins.unavailable')}</span>)}
+        {blocked && <button className="warning" onClick={() => go('plugins')}>{t('plugins.blocked', { name: t('task.' + blocked.kind) })}</button>}
         {showing && <WorkflowPicker depth={branchDepth(plan.rows,target)} rows={all} inside={target} pick={pick} add={add} />}
         {active && flow && (review || flow.left > 0) && <div className="wf-notice" role="status">
           {review ? <>{t('wf.reviewHint')} · {idleRoutes.map(s => s.name).join('、')}
@@ -219,6 +217,7 @@ export default function Workflow() {
             <dt>{t('wf.map')}</dt><dd>{flow && active && data?.mapId ? mapName(data.mapId) : maps}</dd>
             <dt>{t('wf.lines')}</dt><dd>{(flow && active && data?.plugin === 'patrol' && data.routeName) || idleRoutes.map(r => r.name).join('、') || t('wf.none')}</dd>
           </dl>
+          {active && flow && data && <HeightReadout data={data}/>}
         </div>
         <div className="wf-log">
           <div>{['wf.logs','wf.history'].map((k, i) => <button key={k} aria-pressed={past === !!i} onClick={() => showHistory(!!i)}>{t(k)}</button>)}</div>

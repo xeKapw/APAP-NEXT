@@ -4,7 +4,7 @@ import { readRoute, savedPreview } from './map/usePlan'
 import { routeMeters } from './map/profileMath'
 import { atlasOverviewUrl } from './map/tileMath'
 import type { Atlas, Point, Summary } from './model'
-import { plannedColor, sketchBox, sketchHeight, sketchPath, sketchPosition, sketchWidth, type Sketch } from './routeSketch'
+import { plannedColor, sketchBox, sketchHeight, sketchPath, sketchPosition, sketchWidth, travelColors, type Sketch } from './routeSketch'
 import { mapName, metric, t } from './text'
 import { useWorkspace } from './workspace'
 import './routePreview.css'
@@ -20,7 +20,7 @@ function draw(canvas: HTMLCanvasElement, { route, plan, atlas, image }: Sketch) 
     ctx.drawImage(image, left, top, atlas.width * px, atlas.height * px)
   }
   ctx.lineCap = ctx.lineJoin = 'round'
-  for (const { points, gap } of sketchPath(route, plan)) {
+  for (const [index, { points, gap }] of sketchPath(route, plan).entries()) {
     ctx.beginPath()
     for (const p of points) {
       const { x, y } = project(p)
@@ -28,7 +28,7 @@ function draw(canvas: HTMLCanvasElement, { route, plan, atlas, image }: Sketch) 
     }
     ctx.setLineDash(gap ? [4, 7] : [])
     ctx.lineWidth = 3.4
-    ctx.strokeStyle = gap ? '#c5561d' : plannedColor
+    ctx.strokeStyle = gap ? '#c5561d' : plan?.legs[index].travel === 'ground' ? travelColors.ground : travelColors.air
     ctx.stroke()
   }
   ctx.setLineDash([])

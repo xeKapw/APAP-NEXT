@@ -5,7 +5,7 @@ import type L from 'leaflet'
 import { LocationIndicator } from './LocationIndicator'
 import {
   ChevronDown, Expand, Focus, Layers, LocateFixed, MapPinned,
-  MapPinPlus, PanelRightClose, PanelRightOpen, RefreshCw, Search, Trash2, X, Zap,
+  MapPinPlus, PanelRightClose, PanelRightOpen, RefreshCw, Search, Trash2,
 } from 'lucide-react'
 import { useActive, useRunningMap, useSnapshot } from '../bridge'
 import type { Atlas, Discovery, Point } from '../model'
@@ -13,7 +13,7 @@ import { mapName, pointLabel, t, time } from '../text'
 import { Blank, IconButton, notify, Segments, useAction } from '../ui'
 import { useWorkspace } from '../workspace'
 import { boundsOf, defaults, fitAtlas, fitPoints, latLng, LiveDrawing } from './Drawing'
-import { categories, DiscoveryIcon, fromFarmShiny, markerType, type Category } from './DiscoveryIcon'
+import { categories, DiscoveryIcon, FarmDiscoveryIcon, fromFarmShiny, markerType, type Category } from './DiscoveryIcon'
 import { DiscoveryPins } from './DiscoveryPins'
 import { MarkDialog } from './MapCanvas'
 import { displayPoint, type KiboSite } from '../kibo'
@@ -295,7 +295,7 @@ function MapView({ atlas, switchTo, source, setSource }: {
           </button>)}
           <button type="button" className="farmShiny" onClick={() => toggle('farmShiny')} aria-label={t('layer.farmShiny')}
             title={t('layer.farmShiny')} aria-pressed={layers.farmShiny}>
-            <Zap size={16}/><span>{t('layer.farmShiny')}</span><b>{ready ? local.filter(item => fromFarmShiny(item)).length : '—'}</b>
+            <FarmDiscoveryIcon/><span>{t('layer.farmShiny')}</span><b>{ready ? local.filter(item => fromFarmShiny(item)).length : '—'}</b>
           </button>
         </div>
         <IconButton icon={RefreshCw} className="float" label={t('common.refresh')} onClick={today.refresh} />
@@ -330,7 +330,6 @@ function MapView({ atlas, switchTo, source, setSource }: {
             setTarget(undefined)
             mark(false)
           }}/>
-          <IconButton icon={X} label={t('find.collapse')} onClick={() => open(false)}/>
         </div>
         <div className="findings-panel-controls">
           <Segments label={t('history.scope')} value={allDates ? 'all' : 'today'} items={scopes} onChange={switchScope} />

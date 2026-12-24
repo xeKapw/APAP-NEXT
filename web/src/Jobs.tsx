@@ -2,8 +2,8 @@ import { useRelief } from './map/TerrainMap'
 import { Activity, ChevronRight, FileInput, Scan } from 'lucide-react'
 import { desktop, request, useSnapshot } from './bridge'
 import type { Snapshot } from './model'
-import { elapsed, pointLabel, t, time } from './text'
-import { Caption, Fact, IconButton, Loading, notify, useAction } from './ui'
+import { elapsed, pointLabel, pointXY, t } from './text'
+import { Caption, Fact, IconButton, notify, useAction } from './ui'
 import { useWorkspace } from './workspace'
 import './jobs.css'
 
@@ -40,13 +40,54 @@ export function StateTag({ snapshot }: { snapshot?: Snapshot }) {
   </span>
 }
 
+export function HeightReadout({ data }: { data: Snapshot }) {
+  const h = data.heightObservation
+  const chest = h ? h.model === 'chest' : data.plugin === 'daily-chests'
+  const manual = data.status.startsWith('nav.returnManual')
+  const anchor = data.rejoin?.at(-1)
+  const returning = manual || data.status === 'nav.returnPoint' || data.rejoinHeight != null
+  if (!returning && !['patrol', 'daily-chests', 'farm', 'farm_shiny'].includes(data.plugin)) return null
+  const empty = t('common.empty')
+  const measure = (value?: number | null, unit = 'unit.m') =>
+    value == null ? empty : t(unit, { n: value.toFixed(1) })
+  const reading = (label: string, value: string) =>
+    <small><span>{t(label)}</span><strong>{value}</strong></small>
+  return <>
+    {returning && <section className={manual ? 'warning' : undefined}>
+      {manual && <div role="status">{t(data.status)}</div>}
+      {!!data.rejoinAreas?.length && <div>{t('nav.returnAreas')}</div>}
+      {anchor && <div>{t('nav.returnPoint')} · {pointXY(anchor)}</div>}
+      <strong>{t('height.rejoin')} {measure(data.rejoinHeight)}</strong>
+    </section>}
+    <section className="height-observation">
+      <header><b>{t('height.title')}</b><small>{h ? t('patrol.' + h.model) : empty}</small></header>
+      <div className="height-values">
+        {reading('patrol.estimatedZ', measure(h?.z))}
+        {reading('height.target', measure(h?.targetZ))}
+        {reading('kibo.altitude', measure(h?.groundZ))}
+        {reading('patrol.estimatedAgl', measure(h?.agl))}
+        {chest && <>
+          {reading('height.actionStart', measure(h?.actionStartZ))}
+          {reading('height.actionEnd', measure(h?.actionEndZ))}
+        </>}
+        {reading(chest ? 'height.actionDelta' : 'patrol.deltaZ', measure(h?.deltaZ))}
+        {reading('height.remaining', measure(h?.remaining))}
+        {chest ? reading('height.actionDuration', h && h.actionMs > 0 ? elapsed(h.actionMs) : empty)
+          : reading('patrol.verticalSpeed', measure(h?.verticalSpeed, 'unit.mps'))}
+        {reading('height.panel', h?.effectivePanel?.toFixed(1) ?? empty)}
+        {!chest && reading('height.measured', measure(h?.measuredZ))}
+        {reading('height.source', h?.speedSource ? t('height.' + h.speedSource) : empty)}
+      </div>
+    </section>
+  </>
+}
+
 export function Progress({ data, preview = false }: { data: Snapshot; preview?: boolean }) {
-  const relief = useRelief()
   const current = Math.min(data.goalIndex, data.goalCount)
   const route = preview && (data.plugin === 'patrol' || data.plugin === 'farm') ? data.routeId : undefined
   return <div className="run-progress" data-preview-route={route} tabIndex={route ? 0 : undefined}>
     <div className="caption">
-      <b className="line">{data.routeName || t('task.' + data.plugin)}</b>
+      <b className="line">{data.routeName || t(data.plugin === 'daily-chests' ? 'task.dailyChests' : 'task.' + data.plugin)}</b>
       {data.rounds > 0 && <small>{t('task.roundInfo', { n: data.round, all: data.rounds })}</small>}
       {data.rounds === 0 && data.round > 0 && <small>{t('task.roundInfo', { n: data.round, all: '∞' })}</small>}
     </div>
@@ -55,16 +96,17 @@ export function Progress({ data, preview = false }: { data: Snapshot; preview?: 
       {data.millProgress.recipe != null && t('recipe.' + data.millProgress.recipe) + ' · '}
       {t('home.millProgress', { n: data.millProgress.completed, all: data.millProgress.total, slots: data.millProgress.occupied })}
     </small>}
-    {data.plugin === 'farm' && <small>{t('farm.count', { n:data.completedActions ?? 0 })} · {t(data.status)}
+    {data.plugin === 'farm' && <small>{t('farm.count', { n:data.completedActions ?? 0 })}{!data.status.startsWith('nav.returnManual') && ' · ' + t(data.status)}
       {data.status === 'farm.respawn' && !!data.remainingSeconds && t('farm.remaining', {sec:data.remainingSeconds})}
     </small>}
-    {data.plugin === 'farm_shiny' && <small>{t(data.status)}</small>}
+    {data.plugin === 'farm_shiny' && !data.status.startsWith('nav.returnManual') && <small>{t(data.status)}</small>}
     {data.plugin === 'hatch' && <div className="stack"><small>{t(data.status)}</small><NestTimes data={data} /></div>}
     {data.goalCount > 0 && <div className="h-stack">
       <progress aria-label={t('task.progress')} className="fill" value={current} max={data.goalCount} />
       <span>{t('unit.range', { current, total: data.goalCount })}</span>
     </div>}
-    {!!data.target && <small>{t('task.pointNumber', { n: current + 1 })} · {pointLabel(data.target, relief)}</small>}
+    {!!data.target && <small>{t('task.pointNumber', { n: current + 1 })} · {pointXY(data.target)}</small>}
+    <HeightReadout data={data}/>
   </div>
 }
 export function Frame({ snapshot }: { snapshot?: Snapshot }) {
@@ -87,9 +129,10 @@ export function RuntimePanel() {
     <Caption side={<StateTag snapshot={data} />}>{t('task.live')}</Caption>
     {data && data.plugin && <Progress data={data} />}
     <div className="stat-grid">
-      <Fact label={t('task.status')}>{data && t(data.status)}</Fact>
-      <Fact label={t('task.screen')}>{data && t(data.page)}</Fact>
-      {data?.overlay && <Fact label={t('task.overlay')}>{t(data.overlay)}</Fact>}
+      {!(data?.plugin && data.status.startsWith('nav.returnManual')) &&
+        <Fact label={t('task.status')}>{data && t(data.status)}</Fact>}
+      <Fact label={t('task.screen')}>{data && t(data.pageCurrent ? data.page : 'vision.pending')}</Fact>
+      {data?.pageCurrent && data.overlay && <Fact label={t('task.overlay')}>{t(data.overlay)}</Fact>}
       <Fact label={t('task.pose')}>{pointLabel(data?.pose, relief)}</Fact>
     </div>
     <div className="stack compact-stack">
@@ -100,21 +143,4 @@ export function RuntimePanel() {
       <Activity size={15} />{t('nav.diagnostics')}<ChevronRight size={14} />
     </button>
   </section>
-}
-export function Logs() {
-  const data = useSnapshot()
-  const logs = data?.logs ?? []
-  if (desktop && !data) return <Loading />
-  return <div className="panel log-panel stack">
-    <div className="panel-header"><Caption side={<small>{t('unit.count', { n: logs.length })}</small>}>
-      {t('task.events')}</Caption></div>
-    <div className="panel-scroll">
-      {logs.length ? <ol className="log-list copy">
-        {logs.slice().reverse().map((line, index) =>
-          <li key={line.time + (logs.length - index)}><time>{time(line.time)}</time>
-            <div>{t(line.key)}{line.detail && <small>{line.detail}</small>}</div>
-          </li>)}
-      </ol> : <div className="muted-row">{t('task.noEvents')}</div>}
-    </div>
-  </div>
 }

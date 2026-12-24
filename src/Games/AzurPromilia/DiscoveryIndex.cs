@@ -8,11 +8,11 @@ public enum OverlaySource { Both, Patrol, Shiny }
 public sealed record DiscoverySnapshot(IReadOnlyList<Discovery> Rows,
     IReadOnlyDictionary<long, DiscoveryMeasurement> Measurements)
 {
-    // Journal timestamps are local. The game day changes at 04:00, not midnight.
-    public static DateTime ScanDay(DateTimeOffset local) => local.DateTime.AddHours(-4).Date;
+    private static readonly TimeSpan Beijing = TimeSpan.FromHours(8);
+    public static DateTime ScanDay(DateTimeOffset time) => time.ToOffset(Beijing).AddHours(-4).Date;
 
-    public static long ScanStartMs(DateTimeOffset local) =>
-        new DateTimeOffset(ScanDay(local).AddHours(4), local.Offset).ToUnixTimeMilliseconds();
+    public static long ScanStartMs(DateTimeOffset time) =>
+        new DateTimeOffset(ScanDay(time).AddHours(4), Beijing).ToUnixTimeMilliseconds();
 
     internal bool Unlocated(Discovery item) => Measurements.GetValueOrDefault(item.Id)?.Proof?.Unlocated == true ||
         item.Detail.StartsWith("encounter|", StringComparison.Ordinal) &&

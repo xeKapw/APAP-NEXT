@@ -14,7 +14,7 @@ internal sealed class FlightPin(GameSession game, FlightTerrain terrain, WorldPo
     private readonly List<WorldPoint> _tried = [];
     private long _next = started + 550, _lastFrame = -1, _mapUntil;
     private int _attempts, _closes;
-    private long _submittedAt, _readUntil;
+    private long _submittedAt, _readUntil, _panelUntil;
     private int _missingFrames, _ambiguousFrames;
     private bool _retriedCreate, _checkedTracking;
     private Pixel _createAt;
@@ -30,6 +30,9 @@ internal sealed class FlightPin(GameSession game, FlightTerrain terrain, WorldPo
     public bool Outstanding { get; private set; }
     private long _verifyUntil;
     public double? Measured { get; private set; }
+    internal long RangeMs { get; private set; }
+    internal bool Busy { get; private set; }
+    internal bool InPlace => _inPlace;
     public WorldPoint Player => _player;
     public bool OnMap => _phase is not (Phase.Brake or Phase.Read);
     // Unknown frames do not advance _next, so this grace cannot renew itself.
@@ -39,6 +42,7 @@ internal sealed class FlightPin(GameSession game, FlightTerrain terrain, WorldPo
     {
         if (!frame.Content.Contains(pixel) || !game.Foreground || !game.IsCurrent(frame)) return false;
         game.Act(run, scene, new(InputKind.Click, From: pixel), 650);
+        if (next is Phase.Create or Phase.Delete) _panelUntil = run.NowMs + 1600;
         _phase = next;
         return true;
     }
@@ -55,13 +59,15 @@ internal sealed class FlightPin(GameSession game, FlightTerrain terrain, WorldPo
     public async ValueTask<bool> Advance(Frame frame, Scene scene, RunContext run, CancellationToken token)
     {
         long now = run.NowMs;
-        if (now - started > 22000 || !game.Foreground || scene.Hits.ContainsKey("danger") ||
+        if (now - started > 22000 || !game.Foreground || scene.InCombat || scene.Hits.ContainsKey("danger") ||
             scene.Hits.ContainsKey("transportCost")) return true;
         if (now < _next || _lastFrame == frame.Sequence) return false;
         _lastFrame = frame.Sequence;
         run.Status("nav.pinMeasure");
         bool world = scene.Page == "ap.world" && scene.Overlay == null;
         bool map = scene.Page is "ap.map" or "ap.region";
+        bool marker = map && scene.Overlay is (null or "ap.marker") && !scene.Layers.Contains("ap.teleport") &&
+            !scene.Hits.ContainsKey("teleport") && !scene.Hits.ContainsKey("teleportTitle");
         if (!world && !map) return true;
         switch (_phase)
         {
@@ -69,7 +75,7 @@ internal sealed class FlightPin(GameSession game, FlightTerrain terrain, WorldPo
                 if (!world || !scene.Flying) return true;
                 if (vision.Find(frame, inspectFoot: true) is not { Width: 0 })
                 {
-                    run.Log.Add("nav.pinBusy");
+                    Busy = true;
                     return true;
                 }
                 // Update the measured position once after braking, before hiding the mini-map.
@@ -80,7 +86,8 @@ internal sealed class FlightPin(GameSession game, FlightTerrain terrain, WorldPo
                     _detail = $"brakeDrift={drift:F1}";
                     if (drift > 4) return true;
                     _player = stopped;
-                    if (terrain.Landing(terrain.CellAt(stopped)) == null) return true;
+                    // The flag's surface may be overhead. The player needs an independent lower bound.
+                    if (terrain.Floor(stopped) == null) return true;
                 }
                 else return true;
                 _phase = Phase.Open;
@@ -125,13 +132,14 @@ internal sealed class FlightPin(GameSession game, FlightTerrain terrain, WorldPo
                         // The actual click is quantized. Use its inverse projection, not the ideal pad centre.
                         _pin = fix.Unproject(pixel);
                         _error = 1 + terrain.Distance(_pin, candidate);
-                        if (_error > 2 || terrain.Landing(terrain.CellAt(_pin)) is not { } check ||
-                            Math.Abs(check.Height - pad.Height) > .6) continue;
+                        if (_error > 2 || terrain.PinAt(terrain.CellAt(_pin)) is not { } check ||
+                            check.Water != pad.Water || Math.Abs(check.Height - pad.Height) > .6) continue;
                         _height = check.Height;
                         _inPlace = inPlace;
                         _tried.Add(_pin);
                         if (!Click(frame, scene, run, pixel, Phase.Create)) return Exit();
-                        run.Log.Add("nav.pinSelect", $"{_detail} click={pixel.X},{pixel.Y} inPlace={inPlace}");
+                        run.Log.Add("nav.pinSelect", $"{_detail} click={pixel.X},{pixel.Y} inPlace={inPlace} " +
+                            $"water={check.Water} Z={_height:F1} d={terrain.Distance(_player, _pin):F1}");
                         return false;
                     }
                     return Exit();
@@ -139,7 +147,7 @@ internal sealed class FlightPin(GameSession game, FlightTerrain terrain, WorldPo
             case Phase.Create:
                 if (!map) return true;
                 _detail = Panel(scene);
-                if (scene.Overlay == null && scene.Hits.TryGetValue("pinCreate", out var create) &&
+                if (marker && scene.Hits.TryGetValue("pinCreate", out var create) &&
                     !scene.Hits.ContainsKey("pinDelete") && !scene.Hits.ContainsKey("pinTracked"))
                 {
                     Outstanding = Click(frame, scene, run, create.Center, Phase.Close);
@@ -149,6 +157,9 @@ internal sealed class FlightPin(GameSession game, FlightTerrain terrain, WorldPo
                     run.Log.Add("nav.pinPlaced", $"XY={_pin.X:F1},{_pin.Y:F1} Z={_height:F1} d={terrain.Distance(_player, _pin):F1} inPlace={_inPlace}");
                     return false;
                 }
+                // The marker heading can appear before its buttons. Wait for a fresh reading.
+                if (marker && now < _panelUntil && !scene.Hits.ContainsKey("pinDelete") &&
+                    !scene.Hits.ContainsKey("pinTracked")) return false;
                 // Some map scales let the player icon absorb the click. Only retry on an empty map.
                 if (_inPlace && _tried.Count == 1 && scene.Overlay == null &&
                     !scene.Hits.ContainsKey("customMarker") && !scene.Hits.ContainsKey("pinDelete") &&
@@ -158,7 +169,7 @@ internal sealed class FlightPin(GameSession game, FlightTerrain terrain, WorldPo
                     _next = now + 350;
                     return false;
                 }
-                if (_tried.Count < 4 && (scene.Overlay == "ap.teleport" || scene.Hits.ContainsKey("customMarker")))
+                if (_tried.Count < 4 && (scene.Overlay is "ap.teleport" or "ap.marker" || scene.Hits.ContainsKey("customMarker")))
                 {
                     game.Key(run, scene, "menu", 550);
                     _phase = Phase.Select;
@@ -171,7 +182,7 @@ internal sealed class FlightPin(GameSession game, FlightTerrain terrain, WorldPo
                 {
                     // Do not dismiss a still-open create panel immediately. Retry only
                     // the same button on a second fresh observation of that panel.
-                    if (_phase == Phase.Close && !_checkedTracking && scene.Overlay == null &&
+                    if (_phase == Phase.Close && !_checkedTracking && marker &&
                         scene.Hits.TryGetValue("pinCreate", out var pending) &&
                         !scene.Hits.ContainsKey("pinTracked") && !scene.Hits.ContainsKey("pinDelete"))
                     {
@@ -240,7 +251,11 @@ internal sealed class FlightPin(GameSession game, FlightTerrain terrain, WorldPo
                         _seen = true;
                         _attempts++;
                         _readers.Add(meters > 0 ? engine : $"{engine}-miss");
-                        if (meters > 0) _ranges.Add(meters);
+                        if (meters > 0)
+                        {
+                            _ranges.Add(meters);
+                            RangeMs = frame.CapturedMs;
+                        }
                     }
                     _next = run.NowMs + 150;
                     var range = Altitude.Consensus(_ranges);
@@ -251,7 +266,8 @@ internal sealed class FlightPin(GameSession game, FlightTerrain terrain, WorldPo
                         Measured = Altitude.Resolve(_height, d, r, _error, floor);
                         // A verified flat footprint can also bound a low hover, even though
                         // the sign of a very small vertical offset is indeterminate.
-                        if (Measured == null && terrain.Landing(terrain.CellAt(_player)) is { } pad &&
+                        if (Measured == null && terrain.PinAt(terrain.CellAt(_player)) is { } pad &&
+                            Math.Abs(pad.Height - floor) <= .6 &&
                             Altitude.NearGround(pad.Height, _height, d, r, _error))
                             Measured = pad.Height;
                         run.Log.Add("nav.pinRange", $"r={r:F1} d={d:F1} floor={floor:F1} Z={Measured:F1} estimate={desired:F1}");
@@ -266,9 +282,9 @@ internal sealed class FlightPin(GameSession game, FlightTerrain terrain, WorldPo
                     // Opening the marker panel leaves the map centred on the player. Re-register
                     // the pixel actually selected, including for a nearby alternate landing pad.
                     _detail = Panel(scene);
-                    if (!map || scene.Overlay != null || !Outstanding ||
-                        !scene.Hits.TryGetValue("pinDelete", out var delete) || !scene.Hits.ContainsKey("pinTracked") ||
-                        scene.Hits.ContainsKey("pinCreate")) return Exit();
+                    if (!marker || !Outstanding || scene.Hits.ContainsKey("pinCreate")) return Exit();
+                    if (!scene.Hits.TryGetValue("pinDelete", out var delete) || !scene.Hits.ContainsKey("pinTracked"))
+                        return now < _panelUntil ? false : Exit();
                     var fix = game.CurrentMap ?? game.Locator!.LocateMap(frame, scene, token);
                     bool same = terrain.SamePin(fix, _picked, _pin, out var offset);
                     _detail += $" matches={fix?.Inliers} pick={_picked.X},{_picked.Y} pinOffset={offset:F1}";

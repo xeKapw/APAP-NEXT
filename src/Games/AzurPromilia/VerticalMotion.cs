@@ -17,28 +17,23 @@ public sealed class VerticalMotion
     private FlightHeight? _tracker;
     public bool Pending => _remaining > 0;
     internal double CountedSeconds => (_duration - _remaining) / (Ascending ? 1000d : -1000d);
-    internal double? Rate { get; private set; }
-    internal double ProjectedMeters(double reference) =>
-        Rate is { } rate ? rate * _duration / (Ascending ? 1000d : -1000d) : reference;
     public bool Ascending { get; private set; }
     internal bool SustainedClimb => Pending && Ascending && _sent.HasValue && _duration - _remaining >= 600;
 
     internal static double? StationaryHold(FlightSpeed speed, long at, double seconds, double extra,
         bool sprinting, bool authored)
     {
-        if (authored) return speed.RouteHold(seconds, AltitudeMode.Stop, at, extra,
-            sprinting ? null : speed.MeasuredRate(AltitudeMode.Stop, at));
-        double meters = FlightSpeed.Meters(seconds, AltitudeMode.Stop) + extra;
-        return speed.DurationForDistance(meters, AltitudeMode.Stop, at, sprinting);
+        if (authored) return speed.Duration(seconds, AltitudeMode.Stop, at, extra);
+        double hold = speed.ChestHold(FlightSpeed.Meters(seconds, AltitudeMode.Stop) + extra, at, sprinting);
+        return Math.Abs(hold) <= FlightSpeed.MaxHoldSeconds ? hold : null;
     }
 
     internal static (int Milliseconds, double Meters) Adjustment(FlightSpeed speed, long now, double delta, int limitMs, bool sprinting = false)
     {
         if (delta == 0 || !double.IsFinite(delta) || limitMs <= 0) return default;
-        var rate = sprinting ? null : speed.MeasuredRate(AltitudeMode.Stop, now);
-        double seconds = speed.ForMeters(delta, AltitudeMode.Stop, now, rate);
+        double seconds = speed.ChestHold(delta, now, sprinting);
         int ms = (int)Math.Clamp(Math.Round(Math.Abs(seconds) * 1000), 1, limitMs);
-        return (ms, speed.SurveyDelta(now, now, now + ms, AltitudeMode.Stop, delta > 0, rate));
+        return (ms, speed.ChestDelta(now, ms, delta > 0, sprinting));
     }
 
     // Space/Ctrl can still suppress a party change on the first frame after release.
@@ -53,20 +48,16 @@ public sealed class VerticalMotion
         return goal > start ? goal : Math.Max(goal, floor);
     }
 
-    internal readonly record struct Correction(double Seconds, double Meters, double? Rate);
+    internal readonly record struct Correction(double Seconds, double Meters);
 
     // Zero: no stationary hold here. Null: no safe plan; never truncate a long leg.
     internal static Correction? Plan(FlightSpeed speed, long now, double delta, double tolerance,
-        int attempts, bool climbOnly, bool sprinting = false)
+        int attempts, bool climbOnly)
     {
-        if (Math.Abs(delta) <= tolerance || climbOnly && delta < 0) return new(0, 0, null);
+        if (Math.Abs(delta) <= tolerance || climbOnly && delta < 0) return new(0, 0);
         if (attempts >= 3 || !double.IsFinite(delta)) return null;
-        if (speed.FitsHold(delta, AltitudeMode.Stop, now, sprinting))
-        {
-            var rate = sprinting ? null : speed.MeasuredRate(AltitudeMode.Stop, now);
-            return new(speed.ForMeters(delta, AltitudeMode.Stop, now, rate), delta, rate);
-        }
-        return null;
+        return speed.DurationForDistance(delta, AltitudeMode.Stop, now) is double seconds
+            ? new(seconds, delta) : null;
     }
 
     internal bool Reached(double remaining) => Ascending ? remaining <= 0 : remaining >= 0;
@@ -81,43 +72,55 @@ public sealed class VerticalMotion
         _sent = null;
     }
 
-    public void Start(double seconds) => Start(seconds, null);
-
     // Authored time and measured distance are alternative inputs to the same hold.
     // A residual has already been priced once and never receives a second launch lift.
     internal (double Hold, double Meters, AltitudeMode Mode) StartRoute(FlightSpeed speed, long at,
-        bool sprinting, double seconds, AltitudeMode mode, double extra = 0, double? residual = null,
+        double seconds, AltitudeMode mode, double extra = 0, double? residual = null,
         bool final = false, FlightHeight? tracker = null)
     {
         // A final point has no outgoing leg. Convert the displacement, not the raw key time.
-        double meters = residual ?? (FlightSpeed.Meters(seconds, mode) + extra);
+        double meters = residual ?? (FlightSpeed.ReferenceMeters(seconds, mode) + extra);
         bool brake = final && mode == AltitudeMode.Smooth;
         var execution = brake ? AltitudeMode.Stop : mode;
-        var rate = sprinting ? null : speed.MeasuredRate(execution, at);
-        double hold = residual.HasValue || brake && meters != 0
-            ? speed.ForMeters(meters, execution, at, rate)
-            : speed.RouteHold(seconds, mode, at, extra, rate);
-        Start(hold, rate);
-        _action = new(ProjectedMeters(meters), execution, _duration, rate);
+        double hold = residual.HasValue || brake
+            ? speed.ForMeters(meters, execution, at)
+            : speed.Duration(seconds, mode, at, extra);
+        if (!residual.HasValue && !brake)
+            meters = speed.VerticalDelta(at, at, at + (long)Math.Round(Math.Abs(hold) * 1000),
+                hold > 0 ? VerticalDirection.Up : VerticalDirection.Down, execution);
+        Start(hold);
+        _action = new(meters, execution, _duration);
         _tracker = tracker ?? new FlightHeight(speed);
         _tracker.BeginAction();
         return (hold, _action.Value.Meters, execution);
     }
 
-    internal void StartDistance(Correction plan)
+    // A scheduled route action can wait through a turn before its first moving pulse.
+    // Do not reprice an action after a renewal, a release or a partial interruption.
+    internal FlightDisplacement? BeginForward(FlightSpeed speed, long now, long leadMs)
     {
-        Start(plan.Seconds, plan.Rate);
-        _action = new(ProjectedMeters(plan.Meters), AltitudeMode.Stop, _duration, plan.Rate);
+        if (_sent.HasValue || _remaining != _duration || _action is not { Mode: AltitudeMode.Smooth } action)
+            return null;
+        var adjusted = action.AtForwardStart(speed, now, leadMs);
+        if (adjusted.Duration == action.Duration) return null;
+        _action = adjusted;
+        _remaining = _duration = adjusted.Duration;
+        return adjusted;
     }
 
-    internal void Start(double seconds, double? rate)
+    internal void StartDistance(Correction plan)
+    {
+        Start(plan.Seconds);
+        _action = new(plan.Meters, AltitudeMode.Stop, _duration);
+    }
+
+    public void Start(double seconds)
     {
         if (Pending || !double.IsFinite(seconds) || Math.Abs(seconds) is <= 0 or > FlightSpeed.MaxHoldSeconds)
             throw new ArgumentOutOfRangeException(nameof(seconds));
         Ascending = seconds > 0;
         _tracker = null;
         _action = null;
-        Rate = rate;
         _remaining = Math.Max(1, (int)Math.Round(Math.Abs(seconds) * 1000));
         _duration = _remaining;
         _sent = null;

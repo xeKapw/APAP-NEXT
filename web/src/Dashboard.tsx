@@ -41,37 +41,40 @@ export default function Dashboard() {
   const canStart = !disabledPlugins.includes('patrol') && !!first && checked.length <= 256 && validNumber(patrol.rounds, { min: 1, max: 999, step: 1 })
   return <div className="dashboard page-scroll">
     <div className="dashboard-inner">
-      <section className="overview-hero">
-        <div className="overview-info">
-          <div className="h-stack"><StateTag snapshot={snapshot} />
-            <span className="h-stack"><MapPinned size={15} />{mapName(currentMap)}</span>
+      <div className="overview-top">
+        <section className="overview-hero">
+          <div className="overview-info">
+            <div className="h-stack"><StateTag snapshot={snapshot} />
+              <span className="h-stack"><MapPinned size={15} />{mapName(currentMap)}</span>
+            </div>
+            {active && snapshot ? <>
+              {!snapshot.status.startsWith('nav.returnManual') &&
+                <h2>{t(snapshot.status === 'task.' + snapshot.state && snapshot.plugin ? 'task.' + snapshot.plugin : snapshot.status)}</h2>}
+              <Progress data={snapshot} />
+            </> : <>
+              <h2>{first ? t('home.selection', { n: checked.length }) : t('home.choose')}</h2>
+              {first ? <>
+                <p className="line" title={first.name}>{t('home.first')} <strong>{mapName(first.mapId)} · {first.name}</strong></p>
+                <p>{t('home.batch', { maps: mapCount, rounds: patrol.rounds || 0, pending: pending.length })}
+                  {patrol.resume && ' · ' + t('task.resume')}</p>
+                {checked.some(route => route.manualStart) && <p className="warn-ink">{t('home.manual')}</p>}
+              </> : <p>{t('home.selectHelp')}</p>}
+            </>}
           </div>
-          {active && snapshot ? <>
-            <h2>{t(snapshot.status === 'task.' + snapshot.state && snapshot.plugin ? 'task.' + snapshot.plugin : snapshot.status)}</h2>
-            <Progress data={snapshot} />
-          </> : <>
-            <h2>{first ? t('home.selection', { n: checked.length }) : t('home.choose')}</h2>
-            {first ? <>
-              <p className="line" title={first.name}>{t('home.first')} <strong>{mapName(first.mapId)} · {first.name}</strong></p>
-              <p>{t('home.batch', { maps: mapCount, rounds: patrol.rounds || 0, pending: pending.length })}
-                {patrol.resume && ' · ' + t('task.resume')}</p>
-              {checked.some(route => route.manualStart) && <p className="warn-ink">{t('home.manual')}</p>}
-            </> : <p>{t('home.selectHelp')}</p>}
-          </>}
-        </div>
-        <div className="overview-actions">
-          <button className="button primary" disabled={!ready}
-            onClick={() => active || !canStart ? go('map') : run(() => start(patrol.jobs()))}>
-            {active || !canStart ? <Compass size={17}/> : <Play fill="currentColor" size={15}/>}
-            {t(disabledPlugins.includes('patrol') ? 'nav.plugins' : active ? 'home.monitor' : canStart ? 'home.start' : 'home.choose')}
-          </button>
-          <button className="button" onClick={() => edit(selected)}>
-            {selected ? <Waypoints size={16} /> : <Plus size={16} />}{t(selected ? 'editor.open' : 'editor.create')}
-          </button>
-          <button className="link" onClick={() => configure('device')}><Settings2 size={15}/>{t('home.configure')}</button>
-        </div>
+          <div className="overview-actions">
+            <button className="button primary" disabled={!ready}
+              onClick={() => active || !canStart ? go('map') : run(() => start(patrol.jobs()))}>
+              {active || !canStart ? <Compass size={17}/> : <Play fill="currentColor" size={15}/>}
+              {t(disabledPlugins.includes('patrol') ? 'nav.plugins' : active ? 'home.monitor' : canStart ? 'home.start' : 'home.choose')}
+            </button>
+            <button className="button" onClick={() => edit(selected)}>
+              {selected ? <Waypoints size={16} /> : <Plus size={16} />}{t(selected ? 'editor.open' : 'editor.create')}
+            </button>
+            <button className="link" onClick={() => configure('device')}><Settings2 size={15}/>{t('home.configure')}</button>
+          </div>
+        </section>
         <Readiness />
-      </section>
+      </div>
 
       <div className="overview-stats">
         <Metric glyph={Sparkles} title={t('home.findings')} value={today.ready ? today.marks.length - suspects : '—'}

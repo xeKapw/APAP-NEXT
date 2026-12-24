@@ -19,8 +19,10 @@ internal sealed class PinVision : IDisposable
 
     internal static PinVision? Open(string? root, GameVision vision, string locale)
     {
-        if (root == null || locale != "zh-CN") return null;
-        var file = Path.Combine(root, "navigation", "custom_pin_flag_rgba.png");
+        if (locale != "zh-CN") return null;
+        const string name = "custom_pin_flag_rgba.png";
+        var file = Path.Combine(AppContext.BaseDirectory, "content", "games", GameLibrary.GameId, "icons", "common", name);
+        if (!File.Exists(file) && root != null) file = Path.Combine(root, "navigation", name);
         if (!File.Exists(file)) return null;
         try
         {

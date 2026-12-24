@@ -35,17 +35,28 @@ internal static unsafe class SkillIcons
 
     private static bool LettersVisible(Mat hsv, int width, int height, int originX, int originY)
     {
-        int top = (int)(height * 0.945) - originY, bottom = (int)(height * 0.985) - originY;
-        int left = (int)(width * 0.84) - originX, right = (int)(width * 0.97) - originX;
-        if (top < 0 || left < 0 || bottom > hsv.Rows || right > hsv.Cols) return false;
-        int white = 0;
-        for (int y = top; y < bottom; y++)
+        // A full-screen flash can light up the entire corner. Require compact
+        // white strokes on the darker key caps at two distinct label positions.
+        int half = Math.Max(3, (int)Math.Round(height * .0075));
+        int cy = (int)Math.Round(height * .965) - originY;
+        int labels = 0;
+        foreach (var button in Buttons)
         {
-            var row = (Vec3b*)hsv.Ptr(y);
-            for (int x = left; x < right; x++)
-                if (row[x].Item2 >= 200 && row[x].Item1 <= 55) white++;
+            int cx = (int)Math.Round(width * button.X) - originX;
+            if (cx < half || cx + half >= hsv.Cols || cy < half || cy + half >= hsv.Rows) continue;
+            int white = 0, dark = 0;
+            for (int y = cy - half; y <= cy + half; y++)
+            {
+                var row = (Vec3b*)hsv.Ptr(y);
+                for (int x = cx - half; x <= cx + half; x++)
+                {
+                    if (row[x].Item2 >= 200 && row[x].Item1 <= 55) white++;
+                    if (row[x].Item2 < 202) dark++;
+                }
+            }
+            if (white >= Math.Max(3, half * half / 6) && dark >= half * half / 2 && ++labels >= 2) return true;
         }
-        return white >= Math.Max(18, (int)(28 * Math.Pow(height / 1080.0, 2)));
+        return false;
     }
 
     private static Window? Around((double X, double Y, double Radius) button, Mat corner, int width, int height,
@@ -116,8 +127,6 @@ internal static unsafe class SkillIcons
         if (Around(button, hsv, width, height, originX, originY) is not { } window) return null;
         int inner = 0, brightest = 0;
         double sum = 0, square = 0;
-        Span<int> histogram = stackalloc int[256];
-        histogram.Clear();
         int pixels = 0, total = 0;
         double innerEdge = Math.Pow(window.Radius * 0.65, 2), buttonEdge = Math.Pow(window.Radius * 0.92, 2);
         for (int y = window.Top; y < window.Top + window.Height; y++)
@@ -139,7 +148,6 @@ internal static unsafe class SkillIcons
                 {
                     pixels++;
                     total += pixel.Item2;
-                    histogram[pixel.Item2]++;
                 }
             }
         }
@@ -148,53 +156,33 @@ internal static unsafe class SkillIcons
         if (brightest < DarkestUsable || Math.Sqrt(Math.Max(0, square / inner - mean * mean)) < LeastContrast) return null;
         brightness = (double)total / pixels;
 
-        // The cooldown shade darkens the lower quarter of the button; the digit is the white stroke in its centre.
-        int digitRadius = Math.Max(8, (int)Math.Round(window.Radius * 0.58));
-        int left = Math.Max(0, window.CentreX - digitRadius), top = Math.Max(0, window.CentreY - digitRadius);
-        int right = Math.Min(window.Width, window.CentreX + digitRadius + 1), bottom = Math.Min(window.Height, window.CentreY + digitRadius + 1);
-        using var strokes = new Mat(bottom - top, right - left, MatType.CV_8UC1, Scalar.All(0));
-        for (int y = top; y < bottom; y++)
-        {
-            var row = (Vec3b*)hsv.Ptr(window.Top + y);
-            var target = (byte*)strokes.Ptr(y - top);
-            for (int x = left; x < right; x++)
-                if (row[window.Left + x].Item2 >= 235 && row[window.Left + x].Item1 <= 35) target[x - left] = 255;
-        }
-        int minHeight = Math.Max(8, (int)Math.Round(window.Radius * 0.30)), maxHeight = Math.Max(12, (int)Math.Round(window.Radius * 0.55));
-        int maxWidth = Math.Max(6, (int)Math.Round(window.Radius * 0.42));
-        double centreX = window.CentreX - left, centreY = window.CentreY - top, reach = window.Radius * 0.22;
+        // E's radial shade recedes while the countdown is still visible. Look for
+        // outlined digits at several intensities so the bright artwork can separate.
+        int radius = window.Radius;
+        int pad = (int)Math.Round(radius * .58);
+        int x0 = window.Left + window.CentreX - pad, y0 = window.Top + window.CentreY - pad;
+        using var centre = new Mat(hsv, new Rect(x0, y0, 2 * pad + 1, 2 * pad + 1));
+        using var strokes = new Mat();
         using var labels = new Mat();
         using var stats = new Mat();
         using var centres = new Mat();
-        Cv2.ConnectedComponentsWithStats(strokes, labels, stats, centres, PixelConnectivity.Connectivity8);
-        bool digit = false;
-        int count = stats.Rows;
-        for (int i = 1; i < count && !digit; i++)
+        foreach (int level in (ReadOnlySpan<int>)[180, 210, 240, 165, 195, 225, 250])
         {
-            int w = stats.Get<int>(i, 2), h = stats.Get<int>(i, 3), area = stats.Get<int>(i, 4);
-            double x = Coordinate(centres, i, 0), y = Coordinate(centres, i, 1);
-            digit = minHeight <= h && h <= maxHeight && w >= 2 && w <= maxWidth && area >= 20 &&
-                area / (double)(w * h) >= 0.28 && Math.Abs(x - centreX) <= reach && Math.Abs(y - centreY) <= reach;
+            Cv2.InRange(centre, new Scalar(0, 0, level), new Scalar(180, 65, 255), strokes);
+            int count = Cv2.ConnectedComponentsWithStats(strokes, labels, stats, centres, PixelConnectivity.Connectivity8);
+            for (int i = 1; i < count; i++)
+            {
+                int w = stats.Get<int>(i, 2), h = stats.Get<int>(i, 3), area = stats.Get<int>(i, 4);
+                if (h < radius * .30 || h > radius * .55 || w < 2 || w > radius * .43 ||
+                    area < radius * radius * .009 || area < w * h * .23) continue;
+                if (Math.Abs(Coordinate(centres, i, 0) - pad) <= radius * .24 &&
+                    Math.Abs(Coordinate(centres, i, 1) - pad) <= radius * .11) return false;
+            }
         }
-        return digit && Quarter(histogram, pixels) <= 135 ? false : true;
+        return true;
     }
 
     // The centroid depth differs between OpenCV builds.
     private static double Coordinate(Mat centres, int row, int column) =>
         centres.Depth() == MatType.CV_32F ? centres.Get<float>(row, column) : centres.Get<double>(row, column);
-
-    /// <summary>Lower quartile with linear interpolation, as numpy computes it.</summary>
-    private static double Quarter(ReadOnlySpan<int> histogram, int pixels)
-    {
-        double position = .25 * (pixels - 1);
-        int low = (int)position, count = 0, lower = 0;
-        for (int i = 0; i < histogram.Length; i++)
-        {
-            int end = count + histogram[i];
-            if (count <= low && low < end) lower = i;
-            if (end > low + 1) return lower + (position - low) * (i - lower);
-            count = end;
-        }
-        return lower;
-    }
 }

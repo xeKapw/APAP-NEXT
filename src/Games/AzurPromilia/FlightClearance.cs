@@ -6,6 +6,22 @@ internal readonly record struct TerrainColumn(Layer[] Layers, float? Ground, flo
 {
     // The baked obstacle raster clips at ground + 35 m. Beyond that the roof is unknown.
     internal bool Clipped => !FullRange && Obstacle - Ground >= 34.97;
+
+    // A submerged bed does not prevent takeoff. A roof does, even if markers
+    // pass through it. Water has no walking links and must be the top surface.
+    internal Layer? LaunchLayer()
+    {
+        if (TreeTop != null || !FullRange && Obstacle == null || Ground is not float ground ||
+            FlightTop is not double top) return null;
+        Layer? surface = Layers switch
+        {
+            [{ Kind: >= 3, Links: 0x11111111 } land] => land,
+            [.., { Kind: 1 } water] => water,
+            _ => null
+        };
+        return surface is { } l && Math.Abs(ground - l.Height) <= 1 && top - l.Height <= 2 ? l : null;
+    }
+
     // A column maximum is a conservative bound for new paths, not a solid pillar.
     internal bool BlocksCruise(double z)
     {

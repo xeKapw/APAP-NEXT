@@ -15,13 +15,38 @@ public sealed partial class GameSession
     internal bool CheckingPartial => _party.CheckingPartial;
     public int FallenParty { get; private set; }
     public WorldPoint? FallenAt { get; private set; }
-    private long _healUntil;
+    private long _healUntil, _lowAt;
+    private int _lowSlots;
+    private bool _restoring;
+    private bool _canRest;
+    public int RestSlots { get; private set; }
+
+    public bool CheckBossRest(Frame frame, Scene scene, RunContext run)
+    {
+        if (!_canRest || scene.InCombat || scene.Mounted || scene.Transition ||
+            scene.MiniMap == null || !BossBar.SkillHudVisible(frame) || !IsCurrent(frame)) return false;
+        var (a, b, c) = PartyHealth.Read(frame);
+        int slots = PartyEvidence.LowSlots(a, b, c);
+        long elapsed = frame.CapturedMs - _lowAt;
+        if (slots == 0 || elapsed > 1800 || (_lowSlots & slots) == 0)
+        {
+            _lowSlots = slots;
+            _lowAt = frame.CapturedMs;
+            return false;
+        }
+        if (elapsed < 350) return false;
+        RestSlots = slots & _lowSlots;
+        run.Log.Add("farm.bossHeal", $"slots={RestSlots} hp={a:P0}/{b:P0}/{c:P0}");
+        return true;
+    }
 
     public WorldPoint? HealingPin(Route route, WorldPoint? here) =>
         route.HealingPin(here, _teleports, _metersPerPixel);
 
     public void ConfigureMixedRecovery(Route route, RunContext run)
     {
+        RestSlots = _lowSlots = 0;
+        _canRest = Settings.HealBetweenBosses && HealingPin(route, null) != null;
         _retryAfter = route.FarmOptions?.DeathRetryCount ?? 0;
         if (_retryAfter == 0 || HealingPin(route, null) != null) return;
         _retryAfter = 0;
@@ -30,17 +55,18 @@ public sealed partial class GameSession
 
     // One teleport and one post-landing check for both farm plugins. A fresh line
     // carries just the original fallen slots, never a previous session's HUD state.
-    public void StartHealing(Positioning position, WorldPoint pin, int slots, RunContext run, Waypoint? departure = null)
+    public void StartHealing(Positioning position, WorldPoint pin, int slots, RunContext run, Waypoint? departure = null, bool restoring = false)
     {
         run.Release();
         EndStation();
+        _restoring = restoring;
         FallenParty = slots;
         _healUntil = 0;
         position.Reset(pin, departure: departure, requireTeleport: true,
             landingToleranceM: Math.Max(24, departure?.Radius ?? 0));
         run.Update(run.Live with { Status = "farm.healing", Target = pin, Prediction = null, Rejoin = null,
             WaitUntilMs = 0 });
-        run.Log.Add("farm.partialDeath", $"({pin.X:F1}, {pin.Y:F1})");
+        run.Log.Add(restoring ? "farm.bossHeal" : "farm.partialDeath", $"({pin.X:F1}, {pin.Y:F1})");
     }
 
     public void ResumeHealing(long releasedAt)
@@ -75,7 +101,8 @@ public sealed partial class GameSession
     {
         if (scene.Mounted || scene.MiniMap == null || !BossBar.SkillHudVisible(frame)) return false;
         var (a, b, c) = PartyHealth.Read(frame);
-        if (!PartyEvidence.RecoveredSlots(FallenParty, a, b, c) || !IsCurrent(frame)) return false;
+        if (!IsCurrent(frame) || !(_restoring ? PartyEvidence.Restored(FallenParty, a, b, c)
+            : PartyEvidence.RecoveredSlots(FallenParty, a, b, c))) return false;
         FallenParty = 0;
         _party = default;
         return true;
@@ -147,7 +174,11 @@ public sealed partial class GameSession
                 _battleStart = _wipeUntil = 0;
                 return true;
             }
-            if (!wipe) _wipeUntil = 0;
+            // At critical HP the fill may be narrower than one sampled column.
+            // Keep defending while the combat HUD is live, without changing kill evidence.
+            if (!wipe || PartyEvidence.LiveCombatHud(scene.InCombat, bossBar, scene.Transition,
+                wipe && !scene.Mounted && scene.Overlay == null ? PartyHealth.Active(frame) : 0))
+                _wipeUntil = 0;
             else if (_wipeUntil == 0 && (scene.InCombat || bossBar || _battleStart != 0 || _lastBoss != null || FallenParty != 0))
             {
                 _wipeUntil = now + 7500;

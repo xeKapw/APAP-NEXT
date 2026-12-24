@@ -66,6 +66,7 @@ public sealed class BattleSequence
         _next = _entered = _comboAfter = _smartAfterR = _ultUntil = _lastSeen = _switchAfter = _resumeAfter = 0;
         _verify = null;
         _hidden = _weave = false;
+        _returnFrame = null;
         _request = null;
         Array.Clear(_tryAfter);
         _lit.Clear();
@@ -84,8 +85,24 @@ public sealed class BattleSequence
             if (_ultUntil == 0 || captured > _ultUntil) return false;
             _ultUntil = captured + 5500;
             _hidden = true;
+            _returnFrame = null;
         }
         return now <= _ultUntil;
+    }
+
+    private long? _returnFrame;
+
+    // Ignore an isolated flash during an ultimate. Reusing the same capture
+    // cannot confirm recovery, and a missing HUD cancels the candidate.
+    internal bool ConfirmHud(bool visible, long captured)
+    {
+        if (!_hidden || !visible || captured > _ultUntil)
+        {
+            _returnFrame = null;
+            return visible;
+        }
+        _returnFrame ??= captured;
+        return captured > _returnFrame.Value;
     }
 
     internal bool HudVisible(long captured, long now)

@@ -7,6 +7,7 @@ internal static partial class Program
 {
     private static void LayerLinks(AtlasInfo atlas, NavMeshPack mesh)
     {
+        SpawnPlanning(atlas, mesh);
         // The third surface becomes the second and then the only one across a tile seam.
         var grid = new LayerGrid(key =>
         {
@@ -50,6 +51,22 @@ internal static partial class Program
         var layers = new GroundLayers(atlas, mesh, overlap, (_, _) => true, _ => false);
         var start = At(0);
         var goal = At(6);
+        Waypoint Station(int x) => new(At(x).X, At(x).Y, Station: new(30, 0, 0, Search: "sweep", Combat: "normal"));
+        var pad = new Waypoint(start.X, start.Y, Height: 165.5);
+        var picked = new Route("", "test", atlas.Id, atlas.Version, 0, [pad, Station(8), Station(4)],
+            Purpose: RoutePurpose.Mixed, FarmVersion: 1);
+        var generated = SpawnRoute.Connect(picked, [pad], layers, 1, default);
+        Check(generated.Points[1].Position == goal && generated.Points[1].Height == 165.5 &&
+            generated.Points[2].Position == At(4), "an unreachable spawn uses the closest connected ground within range");
+        Check(layers.Find(start, At(30), 3, null, default, false, 165.5, spawnRadius: 18).Length == 0,
+            "a remote spawn stays disconnected rather than silently moving to a different area");
+        var blocked = new GroundLayers(atlas, mesh, overlap, (a,b) => b != At(3), _ => false);
+        var ordered = picked with { Points = [pad, Station(2), Station(3), Station(0)] };
+        var near = SpawnRoute.Connect(ordered with { Points = [.. ordered.Points] }, [pad], blocked, 1, default, true);
+        Check(near.Points[1].Position == At(2) && near.Points[2].Position == At(0) && near.Points[3].Position == At(3),
+            "prefer the next accessible habitat without dropping a blocked selection or changing the first");
+        Check(SpawnRoute.Connect(ordered, [pad], blocked, 1, default).Points[2].Position == At(3),
+            "explicit selection order is preserved across a disconnected leg");
         Check(layers.Find(start, goal, 2, null, default, true).SequenceEqual([start, goal]) &&
             layers.CurrentHeight == 165.5 && layers.EndHeight == 165.5,
             "ambiguous landing takes the connected road, not the isolated roof");
@@ -76,6 +93,11 @@ internal static partial class Program
 
         var area = new CombatArea(new(start.X, start.Y, Station: new(0, 0, 0)), null, start, 20);
         var chase = new CombatGround(new(atlas, mesh, overlap, (_, _) => true, _ => false), layers);
+        var dodge = new CombatGround(null, null);
+        Check(dodge.DodgeSide(area with { Radius = 2 }, start, 0, 900, out var blockedBy) == null &&
+            blockedBy == "path.range.range", "both dodge directions report the leash limit");
+        Check(dodge.DodgeSide(area, start, 0, 900, out _) == "left" &&
+            dodge.DodgeSide(area, start, 0, 1000, out _) == "right", "clear dodge follows the lock side");
         CombatMove forward = new(0, 280);
         chase.Reset();
         chase.Observe(At(1), 0);

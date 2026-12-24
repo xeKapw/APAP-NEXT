@@ -43,6 +43,14 @@ public sealed class PatrolRotation(bool enabled, double interval, string partyKe
     public bool FlightGrace(long capturedMs) => Within(capturedMs, 1200);
     public bool Settling(long now) => Within(now, 850);
 
+    internal bool SprintWindow(long now, bool flying, WorldPoint here, double speed)
+    {
+        if (Checking || Finishing || Within(now, 900)) return false;
+        if (!enabled) return true;
+        if (flying) return !_change.Missed && _lastSwitch is long last && now - last < IntervalMs - 450;
+        return _groundAnchor is not { } anchor || here.DistanceTo(anchor) + speed * .6 < 35;
+    }
+
     public void Tick(RunContext run, Scene scene, Waypoint target, double remaining, double speed,
         bool cruising, bool verticalActive, int active = 0)
     {

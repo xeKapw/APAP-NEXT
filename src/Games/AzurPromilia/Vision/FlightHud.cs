@@ -21,6 +21,12 @@ internal sealed class FlightHud(ReadText read, string locale, Func<bool>? sprint
     public (int Speed, long At)? Panel(Frame frame) =>
         _capture == frame.CaptureId && _panel is { } p && frame.CapturedMs - p.At is >= 0 and <= 3500 ? p : null;
 
+    internal void BlockSprintSamples(long now)
+    {
+        _blockedUntil = Math.Max(_blockedUntil, now + 3500);
+        ClearPanel();
+    }
+
     // Only return a calibration sample once, and only if its source frame qualified.
     internal bool Sprinting { get; private set; }
     public (double? Food, (int Speed, long At)? Sample) Observe(Frame frame, Scene scene, CancellationToken token,
@@ -34,11 +40,18 @@ internal sealed class FlightHud(ReadText read, string locale, Func<bool>? sprint
             _next = 0;
         }
         Sprinting = sprint?.Invoke() == true;
-        if (Sprinting) _blockedUntil = now + 3000;
-        if (!scene.Flying || scene.InCombat || scene.Page != "ap.world" || scene.Overlay != null ||
-            now < _blockedUntil || lightEffect || token.IsCancellationRequested)
+        if (Sprinting) BlockSprintSamples(now);
+        if (scene.InCombat || scene.Page != "ap.world" || scene.Overlay != null ||
+            now < _blockedUntil || token.IsCancellationRequested || (!lightEffect && !scene.Flying))
         {
             ClearPanel();
+            return default;
+        }
+        // The flight icon can disappear during a switch. Keep the pre-switch
+        // crop pending until the HUD settles, with its original expiry.
+        if (lightEffect)
+        {
+            _foodAt = 0;
             return default;
         }
         if (now < _foodAt) return default;
@@ -47,7 +60,7 @@ internal sealed class FlightHud(ReadText read, string locale, Func<bool>? sprint
         int X(int x) => area.Center.X + (int)Math.Round((x - 960) * scale);
         int Y(int y) => area.Y + (int)Math.Round(y * scale);
         double food = Food(frame, X(1118), Y(836));
-        if (_food != food)
+        if (food > 0 && _food != food)
         {
             _food = food;
             ClearPanel();
@@ -76,7 +89,8 @@ internal sealed class FlightHud(ReadText read, string locale, Func<bool>? sprint
         }
         _at = now;
         _calibrationSample = calibrating;
-        _next = now + 3000;
+        // Keep above the 2.5 s confirmation floor without matching a 3 s rotation.
+        _next = now + (calibrating ? 2600 : 3000);
         _pending = Task.Run(async () =>
         {
             using var owned = digits;
@@ -103,8 +117,10 @@ internal sealed class FlightHud(ReadText read, string locale, Func<bool>? sprint
     {
         if (box.Width < 1 || box.Height < 1 ||
             box.Intersect(new(0, 0, frame.Width, frame.Height)) != box) return null;
-        int stride = box.Width * 4;
-        var pixels = new byte[stride * box.Height];
+        // Windows OCR receives the crop at native size. Enlarge small HUD glyphs.
+        int scale = box.Height < 48 ? 2 : 1;
+        int stride = box.Width * scale * 4;
+        var pixels = new byte[stride * box.Height * scale];
         Array.Fill(pixels, (byte)255);
         bool ink = false;
         for (int y = 0; y < box.Height; y++)
@@ -114,12 +130,16 @@ internal sealed class FlightHud(ReadText read, string locale, Func<bool>? sprint
             int b = frame.Pixels[i], g = frame.Pixels[i + 1], r = frame.Pixels[i + 2];
             if (g <= 138 || g - r <= 63 || b <= 78 || g - b is <= 11 or >= 90 || b - r <= 31) continue;
             ink = true;
-            int j = y * stride + x * 4;
-            pixels[j] = pixels[j + 1] = pixels[j + 2] = 0;
+            for (int dy = 0; dy < scale; dy++)
+            for (int dx = 0; dx < scale; dx++)
+            {
+                int j = (y * scale + dy) * stride + (x * scale + dx) * 4;
+                pixels[j] = pixels[j + 1] = pixels[j + 2] = 0;
+            }
         }
         if (!ink) return null;
-        return new(frame.WindowId, frame.Sequence, frame.CapturedMs, box.Width, box.Height, stride,
-            pixels, new(0, 0, box.Width, box.Height), frame.Source, pooled: false);
+        return new(frame.WindowId, frame.Sequence, frame.CapturedMs, box.Width * scale, box.Height * scale, stride,
+            pixels, new(0, 0, box.Width * scale, box.Height * scale), frame.Source, pooled: false);
     }
 
     private static double Food(Frame frame, int x, int y)

@@ -4,6 +4,64 @@ namespace Apap.Games.AzurPromilia.Vision;
 
 public static class BossBar
 {
+    internal static bool Fury(Frame frame, PixelRect fury, out int red, out int gold, out int needed)
+    {
+        red = gold = 0;
+        for (int y = fury.Y; y < fury.Bottom; y++)
+        for (int x = fury.X; x < fury.Right; x++)
+        {
+            int i = y * frame.Stride + x * 4;
+            int r = frame.Pixels[i + 2], g = frame.Pixels[i + 1], b = frame.Pixels[i];
+            if (r < 165 || r - g < 55 || r - b < 45) continue;
+            red++;
+            if (g >= 105 && g - b >= 35) gold++;
+        }
+        // The red glow above the strip is not the gold lettering underneath.
+        needed = Math.Max(16, fury.Width * fury.Height / 10);
+        return red >= needed && gold >= needed / 3;
+    }
+
+    // A bright title and both long edges of the slot survive an unreadable fill.
+    // Sample the two halves separately so a local hit effect cannot replace the HUD.
+    internal static bool HasPanel(Frame frame)
+    {
+        var rect = frame.Content;
+        if (rect.Width < 640 || rect.Height < 360) return false;
+        int X(int x) => rect.X + (int)Math.Round(rect.Width * (x / 1920d));
+        int Row(int y) => (rect.Y + (int)Math.Round(rect.Height * (y / 1080d))) * frame.Stride;
+        var p = frame.Pixels;
+        int Light(int i) => Math.Min(p[i], Math.Min(p[i + 1], p[i + 2]));
+        int title = 0;
+        for (int y = 64; y <= 79; y += 2)
+        for (int x = 880; x < 1040; x += 2)
+            if (Light(Row(y) + X(x) * 4) >= 185) title++;
+        if (title < 24) return false;
+        // The break gauge begins at the left of the slot. Reject bright scenery
+        // by checking both dark margins along the same horizontal stretch.
+        int gauge = 0;
+        for (int x = 658; x < 720; x += 2)
+        {
+            int i = X(x) * 4;
+            int fill = Light(Row(118) + i);
+            if (fill >= 185 && fill - Math.Max(Light(Row(114) + i), Light(Row(122) + i)) >= 60)
+                gauge++;
+        }
+        if (gauge >= 24) return true;
+        int top = Row(89), bottom = Row(107), insideTop = Row(91), insideBottom = Row(104);
+        for (int side = 0; side < 2; side++)
+        {
+            int edges = 0;
+            for (int x = 670 + side * 300; x < 950 + side * 300; x += 10)
+            {
+                int i = X(x) * 4;
+                if (Light(top + i) > Light(insideTop + i) + 14 &&
+                    Light(bottom + i) > Light(insideBottom + i) + 14) edges++;
+            }
+            if (edges < 12) return false;
+        }
+        return true;
+    }
+
     public static bool SkillHudVisible(Frame frame)
     {
         var rect = frame.Content;
@@ -41,6 +99,10 @@ public static class BossBar
         int redColumns = 0, start = -1, last = -1, track = 0, white = 0;
         int breakTop = Y(BreakTop), breakEnd = Math.Max(breakTop + 1, Y(BreakBottom));
         int thinTop = Y(105), thinEnd = Math.Max(thinTop + 1, Y(107)), thinWhite = 0;
+        // Ignore isolated red islands beyond the fill. A fixed HUD badge can
+        // cover about 24 columns near the first quarter of the bar.
+        int gap = Math.Max(2, width / 65), badgeGap = Math.Max(gap, width / 18);
+        int badgeLeft = X(780), badgeRight = X(825);
         int minRed = bossSite ? 150 : 165;
         var pixels = frame.Pixels;
         for (int x = left; x < right; x++)
@@ -58,7 +120,8 @@ public static class BossBar
                 }
             }
             if (red + dark >= height * .35) track++;
-            if (red >= height * .35)
+            if (red >= height * .35 && (last < 0 || x - last - 1 <= gap ||
+                last >= badgeLeft && x <= badgeRight && x - last - 1 <= badgeGap))
             {
                 if (start < 0) start = x;
                 last = x;
@@ -126,7 +189,7 @@ public static class BossBar
         int dots = 0;
         for (int i = 0; i < 3; i++)
             if (Pip(1221 + 20 * i)) { pips |= 1 << i; dots++; }
-        bool anchored = start >= 0 && start - left < Math.Max(10, width * .12)
+        bool anchored = start >= 0 && start - left < Math.Max(4, width * .025)
             && redColumns >= (last - start + 1) * .8;
         // A known boss site can have one bar and no pips. The break gauge may
         // be empty, so it only corroborates a sliver, never gates a regular fill.

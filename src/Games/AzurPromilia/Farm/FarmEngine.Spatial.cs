@@ -27,7 +27,8 @@ public sealed partial class FarmEngine
             cruising: _mode == Mode.Travel && _keys.Forward && _keys.ForwardHeldMs(run) >= 1200,
             lightEffect: _slotTwo || frame.CapturedMs - _scanSwitchAt < 1200);
         if (food is { } ratio) _game.Speed.Food(ratio);
-        if (sample is { } p) _game.Speed.Observe(p.At, p.Speed, DateTimeOffset.UtcNow);
+        if (sample is { } p && _game.Speed.Observe(p.At, p.Speed, DateTimeOffset.UtcNow))
+            run.Log.Add("nav.flightSpeed", $"line={_route.Id} panel={p.Speed} base={_game.Speed.Estimate?.Base} stacking={_game.Speed.Estimate?.Stacking}");
     }
 
     private double? GoalZ(int index)
@@ -77,6 +78,8 @@ public sealed partial class FarmEngine
                 return Failed(run, "nav.heightUnavailable");
             _launchClearance = peak + 6;
         }
+        run.Log.Add("nav.flightHeight", $"line={_route.Id} point={(_departure ? 1 : _index + 1)} event=launch air={airArrival} " +
+            $"XY={_here.X:F1},{_here.Y:F1} floor={z:F2} start={_plannedZ:F2} lift={launch.Lift:F2} departureZ={_departureZ:F2} clearance={_launchClearance:F2}");
         _ground = null;
         _mode = recovery ? Mode.Recover : Mode.Travel;
         if (!recovery) ResetPoint(now);
@@ -120,10 +123,11 @@ public sealed partial class FarmEngine
             return FarmStep.Running;
         }
         var point = _route.Points[_departure ? 0 : _index];
+        bool newTarget = !_departure && _goalIndex != _index;
         double? goal = _departure ? _departureZ : GoalZ(_index);
         double? predicted = _height?.Read(now).Z;
         if (goal is not double target || (predicted ?? _plannedZ) is not double start)
-            return Failed(run, "nav.heightUnavailable");
+            return Failed(run, "nav.heightUnavailable", $"point={(_departure ? 1 : _index + 1)} goal={goal:F2} predicted={predicted:F2} planned={_plannedZ:F2}");
         bool inside = _departure ? _here.DistanceTo(point.Position) <= point.Radius : reached;
         if (_launchClearance is double clearance)
         {
@@ -131,6 +135,10 @@ public sealed partial class FarmEngine
             else target = Math.Max(target, clearance);
         }
         double delta = target - start;
+        if (run.Live.Height is { } observation && observation.AtMs == _picture?.CapturedMs)
+            run.Update(run.Live with { Height = observation with { TargetZ = target } });
+        if (newTarget)
+            run.Log.Add("nav.flightTarget", $"line={_route.Id} point={_index + 1} id={point.PointId} goal={goal:F2} target={target:F2} start={start:F2} precise={predicted.HasValue} delta={delta:F2}");
         if (_departure && !inside) return Failed(run, "nav.originFar");
         if (_vertical.Pending && !_vertical.Ascending && !inside)
         {
@@ -143,7 +151,8 @@ public sealed partial class FarmEngine
         if (_verticalAt == 0)
         {
             if (VerticalMotion.Plan(_game.Speed, now, delta, point.Vertical?.Tolerance ?? .1,
-                _adjustments, !inside, _game.Hud.Sprinting) is not { } plan) return Failed(run, "nav.heightUnavailable");
+                _adjustments, !inside) is not { } plan)
+                return Failed(run, "nav.heightUnavailable", $"point={(_departure ? 1 : _index + 1)} target={target:F2} delta={delta:F2} adjustments={_adjustments} inside={inside}");
             if (plan.Seconds == 0)
             {
                 if (!_departure) return null;

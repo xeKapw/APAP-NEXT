@@ -9,8 +9,11 @@ namespace Apap.Windows;
 
 public sealed record SessionEnvironmentItem(string Key, bool Ok, string? Detail = null,
     bool Experimental = false, string? Reason = null);
-public sealed record SessionEnvironmentReport(bool Ready, bool CanRepair, bool CanRestore,
-    IReadOnlyList<SessionEnvironmentItem> Items, string? Error = null);
+public sealed record SessionEnvironmentReport(bool CanRepair, bool CanRestore,
+    IReadOnlyList<SessionEnvironmentItem> Items, string? Error = null, string? Warning = null)
+{
+    public bool Ready => Error == null && Items.All(i => i.Ok);
+}
 
 public static class SessionEnvironment
 {
@@ -18,9 +21,11 @@ public static class SessionEnvironment
     const string Terminal = @"SYSTEM\CurrentControlSet\Control\Terminal Server";
     const string Gpu = "bEnumerateHWBeforeSW";
     const string Backup = @"SOFTWARE\APAP NEXT\SessionEnvironment";
+    const string BackupConflict = "session.backupConflict";
+    const string StartupBackup = @"SOFTWARE\APAP\StartupGuard";
     const string Term = "TermService", Schedule = "Schedule";
 
-    public static SessionEnvironmentReport Check(string root)
+    public static SessionEnvironmentReport Check(string root, bool connected = false)
     {
         string? error = null;
         bool Read(Func<bool> probe)
@@ -36,23 +41,40 @@ public static class SessionEnvironment
 
         SessionEnvironmentItem system = new("system", false, Reason: "session.system.unknown");
         Read(() => (system = CheckSystem()).Ok);
+        bool admin = Read(() =>
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+        });
         bool child = Read(ChildEnabled);
         bool term = Read(() => Running(Term)), schedule = Read(() => Running(Schedule));
         bool gpu = Read(() => Value(Policy, Gpu) is 1);
         bool host = Read(ValidHost), runtime = Read(DesktopRuntime);
-        SessionEnvironmentItem[] items = [system, new("child", child), new("term", term),
+        // The connected host can legitimately hold the startup lease for three minutes.
+        bool startup = connected || Read(StartupRestored);
+        List<SessionEnvironmentItem> items = [system, new("admin", admin, Reason: "session.adminRequired"), new("child", child), new("term", term),
             new("schedule", schedule), new("gpu", gpu), new("host", host), new("runtime", runtime)];
+        if (!connected) items.Add(new("startup", startup, Reason: startup ? null : "session.startupPending"));
+        string? warning = null;
         bool restore = Read(() =>
         {
             using var saved = Registry.LocalMachine.OpenSubKey(Backup);
             if (saved == null || saved.ValueCount <= 1) return false;
             if (Owns(saved, root)) return true;
-            error = "session.backupConflict";
+            warning = BackupConflict;
             return false;
         });
-        bool fix = system.Ok && !(child && term && schedule && gpu);
+        bool fix = system.Ok && !(child && term && schedule && gpu && startup);
         if (fix && !term && !Read(LocalOnly)) error ??= "session.remotePolicy";
-        return new(items.All(i => i.Ok), fix && error == null, restore, items, error);
+        bool canChange = admin && warning == null && (startup || (host && runtime));
+        return new(canChange && fix && error == null,
+            canChange && (restore || (!startup && error == null)), items, error, warning);
+    }
+
+    static bool StartupRestored()
+    {
+        using var pending = Registry.LocalMachine.OpenSubKey(StartupBackup);
+        return pending == null;
     }
 
     static bool Owns(RegistryKey saved, string root) => string.Equals(saved.GetValue("Root") as string,
@@ -118,15 +140,23 @@ public static class SessionEnvironment
                 return before with { Error = "session.adminRequired" };
             if (restore ? !before.CanRestore : !before.CanRepair) return before;
             // With child sessions disabled Windows can return ERROR_NOT_FOUND and the empty sentinel.
-            if (!WTSGetChildSessionId(out uint id) && (Marshal.GetLastWin32Error() != 1168 || id != uint.MaxValue))
+            if (!SessionExit.TryChild(out uint id))
                 return before with { Error = "session.checkFailed" };
             if (id != uint.MaxValue) return before with { Error = "session.busy" };
+
+            // Only the verified host understands lease ownership and the original per-user backups.
+            if (!StartupRestored())
+            {
+                ChildHost.RestoreStartup();
+                if (!StartupRestored()) return before with { Error = "session.startupPending" };
+                if (restore && Check(root) is { CanRestore: false } restored) return restored;
+            }
 
             // Keep the undo journal under administrator control, outside the importable profile.
             using var saved = Registry.LocalMachine.CreateSubKey(Backup);
             if (!restore && saved.ValueCount <= 1)
                 saved.SetValue("Root", Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)));
-            if (!Owns(saved, root)) return before with { Error = "session.backupConflict" };
+            if (!Owns(saved, root)) return before with { CanRepair = false, CanRestore = false, Warning = BackupConflict };
             if (restore)
             {
                 if (saved.GetValue("Child") is 0)
@@ -168,7 +198,7 @@ public static class SessionEnvironment
                 }
             }
             var after = Check(root);
-            if (restore ? !after.CanRestore : after.Items.Where(i => i.Key is "child" or "term" or "schedule" or "gpu").All(i => i.Ok)) return after;
+            if (restore ? !after.CanRestore : after.Items.Where(i => i.Key is "child" or "term" or "schedule" or "gpu" or "startup").All(i => i.Ok)) return after;
         }
         catch (Exception ex) { Trace.TraceError("Session environment restore={0}: {1}", restore, ex); }
         return Check(root) with { Error = restore ? "session.restoreFailed" : "session.repairFailed" };
@@ -241,6 +271,13 @@ public static class SessionEnvironment
         Wait(service, Active);
     }
 
+    internal static void RestoreViewer()
+    {
+        using var service = Open("GameViewerService", Query | Start);
+        if (State(service) == Stopped) Require(StartServiceW(service, 0, 0));
+        Wait(service, Active);
+    }
+
     static void ConfigureStart(string name, int mode)
     {
         using var service = Open(name, Configure);
@@ -292,7 +329,7 @@ public static class SessionEnvironment
     [DllImport("wtsapi32.dll", SetLastError = true)]
     static extern bool WTSEnableChildSessions(bool enabled);
     [DllImport("wtsapi32.dll", SetLastError = true)]
-    static extern bool WTSGetChildSessionId(out uint id);
+    internal static extern bool WTSGetChildSessionId(out uint id);
     [DllImport("advapi32.dll", SetLastError = true)]
     static extern ScHandle OpenSCManagerW(nint machine, nint database, int access);
     [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode, ExactSpelling = true)]

@@ -20,7 +20,7 @@
 
 ## 飞行测高
 
-- `dotnet run --project tools/NavLab -c Release -- --install-flag` 单独将本机 v92 的透明小旗模板复制到隔离版用户目录 `models/navigation/custom_pin_flag_rgba.png`。安装和使用均不上传。运行时只读取本地模板和匹配的多层简化图。
+- 简中客户端优先读取随包的 `icons/common/custom_pin_flag_rgba.png`。缺少时才回退到本机 `models/navigation/custom_pin_flag_rgba.png`。运行时还需要与当前地图匹配的分层数据。
 - `dotnet run --project tools/VisionInspector -c Release -- --input <截图或目录> --pin --models "$env:LOCALAPPDATA/APAP-NEXT-FarmLab/models"` 只读取实图。输出 `box` 为空矩形表示未找到，null 表示无法唯一判断，`range` 为 0 表示没有可信距离。用 `--target ap.map --marker-detail` 替代 `--pin` 可检查右侧标记面板的按钮识别。
 
 ## 隔离版刷闪

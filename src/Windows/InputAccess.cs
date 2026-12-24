@@ -6,10 +6,13 @@ namespace Apap.Windows;
 
 public sealed partial class GameDevice
 {
+    // Only request a relaunch when the current process is known to be unelevated.
+    public static bool IsUnelevated => Elevated((uint)Environment.ProcessId) == false;
+
     // Read only the elevation flag of the actual window owner. No input probe is sent.
     public static bool RequiresElevation(DeviceOptions options)
     {
-        if (Elevated((uint)Environment.ProcessId) != false) return false;
+        if (!IsUnelevated) return false;
         var window = WindowTarget.Find(options);
         return window != 0 && WindowTarget.TryMeasure(window, out var client) &&
             client.ProcessId != 0 && Elevated(client.ProcessId) == true;
@@ -25,8 +28,8 @@ public sealed partial class GameDevice
             return GetTokenInformation(token, TokenElevation, out var value, sizeof(int), out _) ? value != 0 : null;
     }
 
-    [DllImport("kernel32.dll")]
-    private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern SafeProcessHandle OpenProcess(uint access, bool inherit, uint pid);
     [DllImport("advapi32.dll")]
     private static extern bool OpenProcessToken(SafeProcessHandle process, uint rights, out SafeAccessTokenHandle token);
     [DllImport("advapi32.dll")]

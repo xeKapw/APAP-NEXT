@@ -36,6 +36,8 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
     private readonly Stack<Cluster> _spare = [];
     private readonly Dictionary<(int, int), Cluster> _grid = [];
     private readonly List<Cluster> _hits = [];
+    private (OverlaySample Sample, Rect Area, bool Through)? _layout;
+    private DrawingGroup? _pinLayer;
     private readonly Dictionary<(int, int), (Point Center, double Distance, OverlayPin Pin)> _edgeBins = [];
     private readonly List<(Point Center, double Distance, OverlayPin Pin)> _edgeOrder = [];
     private readonly Cluster _edgeIcon = new();
@@ -43,9 +45,27 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
     private OverlayPin? _selected, _pressed;
     private Rect _confirm = Rect.Empty;
     private double _hitRadius;
-    private bool _saving;
+    internal Task PendingSave { get; private set; } = Task.CompletedTask;
+    private readonly MapGesture _gesture = new();
+    private HwndSource? _source;
 
-    internal void Attach(Window shell)
+    private nint OnInput(nint window, int message, nint wParam, nint lParam, ref bool handled)
+    {
+        if (_gesture.Changed(message, lParam))
+        {
+            workspace.MapMoved(_gesture.Dragging);
+            if (_window.IsVisible) _window.Hide();
+        }
+        return 0;
+    }
+
+    private void StopWatching()
+    {
+        if (_gesture.Dragging) workspace.MapMoved(false);
+        _gesture.Watch(_handle, 0);
+    }
+
+    internal void Attach(CancellationToken closing)
     {
         _window.Content = this;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(32) };
@@ -54,13 +74,20 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
             try
             {
                 UpdateWindow();
-                int interval = !workspace.DisplayOptions.Enabled ? 400 : _sample == null ? 100 : 32;
+                int interval = !workspace.DisplayOptions.Enabled ? 400 : _sample == null || _sample.View.Large ? 100 : 32;
                 if (timer.Interval.TotalMilliseconds != interval) timer.Interval = TimeSpan.FromMilliseconds(interval);
             }
-            catch (Exception e) { timer.Stop(); _window.Hide(); workspace.NoteFault(e); }
+            catch (Exception e) { timer.Stop(); StopWatching(); _window.Hide(); workspace.NoteFault(e); }
         };
         timer.Start();
-        shell.Closed += (_, _) => { timer.Stop(); _picker?.Close(); _window.Close(); };
+        closing.Register(() =>
+        {
+            timer.Stop();
+            StopWatching();
+            _source?.RemoveHook(OnInput);
+            _picker?.Close();
+            _window.Close();
+        });
     }
 
     private void UpdateWindow()
@@ -73,8 +100,11 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
             OverlayWindow.Bounds(next.Window) is not { } client || client.Width != next.Width || client.Height != next.Height ||
             Math.Min(client.Width, client.Height) < 120 || (!next.View.Large && !options.Mini))
         {
+            StopWatching();
             if (_window.IsVisible) _window.Hide();
-            if (!options.Enabled && _spriteSource != null)
+            _layout = null;
+            _pinLayer = null;
+            if (!options.Enabled && (_spriteSource != null || _hits.Count != 0))
             {
                 _settingsDrawing = null;
                 _settingsKey = default;
@@ -92,12 +122,27 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
         if (_handle == 0)
         {
             _handle = new WindowInteropHelper(_window).EnsureHandle();
+            _source = HwndSource.FromHwnd(_handle);
+            _source?.AddHook(OnInput);
             _excluded = OverlayWindow.Prepare(_handle);
         }
-        if (!_excluded && next.Source == CaptureMode.Dxgi) { _window.Hide(); return; }
+        if (!_excluded && next.Source == CaptureMode.Dxgi) { StopWatching(); _window.Hide(); return; }
         _client = client;
         bool large = next.View.Large;
         bool through = workspace.Automating || (!large && options.Locked);
+        if (large && options.Large && !through)
+        {
+            bool wasDragging = _gesture.Dragging;
+            _gesture.Watch(_handle, next.Window);
+            if (wasDragging != _gesture.Dragging) workspace.MapMoved(_gesture.Dragging);
+        }
+        else StopWatching();
+        if (_gesture.Released()) workspace.MapMoved(false);
+        if (large && (_gesture.Dragging || next.Gesture != workspace.GestureUntil))
+        {
+            if (_window.IsVisible) _window.Hide();
+            return;
+        }
         if (!large || through) { _selected = _pressed = null; _drawer = false; }
         if (IsMouseCaptured && (large != (_sample?.View.Large == true) || through)) ReleaseMouseCapture();
         var area = new PixelRect(client.X + 40, client.Y + 40, client.Width - 80, client.Height - 80);
@@ -135,7 +180,7 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
         if (_sample?.View.Large == true)
         {
             e.Handled = true;
-            if (_saving) return;
+            if (!PendingSave.IsCompleted) return;
             var p = Local(e);
             if (ClickSettings(p)) return;
             if (_selected != null && _confirm.Contains(p))
@@ -165,20 +210,24 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
         UpdateWindow();
     }
 
-    protected override async void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    private async Task CollectPin(OverlayPin pin)
+    {
+        try
+        {
+            if (await Task.Run(() => workspace.CollectPin(pin))) _selected = null;
+        }
+        catch (Exception error) { workspace.NoteFault(error); }
+        finally { InvalidateVisual(); }
+    }
+
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         if (_pressed is { } pin)
         {
             e.Handled = true;
             ReleaseMouseCapture();
             if (_selected != pin || !_confirm.Contains(Local(e))) return;
-            _saving = true;
-            try
-            {
-                if (await Task.Run(() => workspace.CollectPin(pin))) _selected = null;
-            }
-            catch (Exception error) { workspace.NoteFault(error); }
-            finally { _saving = false; InvalidateVisual(); }
+            PendingSave = CollectPin(pin);
             return;
         }
         if (_drag != null)
@@ -223,6 +272,7 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
     private static readonly Brush EggEdge = new SolidColorBrush(Color.FromRgb(17, 179, 167));
     private static readonly Brush SpecialEdge = new SolidColorBrush(Color.FromRgb(244, 157, 36));
     private static readonly Brush Ink = new SolidColorBrush(Color.FromArgb(224, 18, 38, 48));
+    private static readonly Brush RejoinArea = new SolidColorBrush(Color.FromArgb(100, 255, 255, 255));
     private static readonly Brush Play = new SolidColorBrush(Color.FromRgb(128, 83, 193));
     private static readonly Brush Creature = new SolidColorBrush(Color.FromRgb(202, 62, 115));
     private static readonly Typeface Font = new("Microsoft YaHei UI");
@@ -414,6 +464,12 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
     private void DrawLines(DrawingContext dc, OverlaySample s, WorldPoint center, double width)
     {
         double scale = width / s.Options.Range;
+        if (s.RejoinAreas is { Length: > 0 } areas)
+        {
+            Point Local(WorldPoint p) => new(width / 2 + (p.X - center.X) * scale, width / 2 + (p.Y - center.Y) * scale);
+            for (int i = 1; i < areas.Length; i += 2)
+                dc.DrawRectangle(RejoinArea, null, new Rect(Local(areas[i - 1]), Local(areas[i])));
+        }
         if (s.Plan != null) _planStroke.Draw(dc, s.Plan, PlannedLine, center, width, scale);
         if (s.CombatStops is { } stops)
         {
@@ -469,23 +525,57 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
             _spriteSize = size;
             _spriteSource = s.Icons;
         }
+        _confirm = Rect.Empty;
+        bool showPins = mini || !view.SettingsOnly && workspace.DisplayOptions.Large;
+        if (!showPins) _selected = null;
+        if (mini || !showPins || _layout is not { } cached || !ReferenceEquals(cached.Sample, s) ||
+            cached.Area != rect || cached.Through != _through)
+        {
+            LayoutPins(s, rect, size, right, radius, mini, showPins);
+            _layout = !mini && showPins ? (s, rect, _through) : null;
+            _pinLayer = null;
+        }
+        // Keep the projected hit list on selection. Only a selected cluster can change its representative.
+        if (!mini && showPins && _selected == null)
+        {
+            if (_pinLayer == null)
+            {
+                var layer = new DrawingGroup();
+                using (var ctx = layer.Open())
+                    foreach (var group in _hits) DrawCluster(ctx, group, size, false);
+                layer.Freeze();
+                _pinLayer = layer;
+            }
+            dc.DrawDrawing(_pinLayer);
+        }
+        else foreach (var group in _hits) DrawCluster(dc, group, size, mini);
+        if (_edgeBins.Count > 0) DrawTracked(dc, size);
+        if (mini) DrawNearest(dc, s, w, size);
+        DrawDetails(dc, s, w, h, right);
+        if (view.Detail) dc.Pop();
+        if (!mini && !_through) DrawSettings(dc, w, h, s);
+        if (mini && view.Dim) dc.Pop();
+        dc.Pop(); dc.Pop();
+    }
+
+    private void LayoutPins(OverlaySample s, Rect rect, double size, double right, double radius, bool mini, bool showPins)
+    {
+        var view = s.View;
+        double w = rect.Width, h = rect.Height;
         foreach (var old in _hits)
         {
             old.Pins.Clear();
             if (_spare.Count < 2048) _spare.Push(old);
         }
         _hits.Clear();
-        _confirm = Rect.Empty;
         _grid.Clear();
         _edgeBins.Clear();
         _edgeOrder.Clear();
         var gear = GearCenter(w, h);
         double gearRadius = 28 + size * .65, spacing = size * .92;
-        bool showPins = mini || !view.SettingsOnly && workspace.DisplayOptions.Large;
-        if (!showPins) _selected = null;
+        if (!showPins) return;
         foreach (var item in s.Pins)
         {
-            if (!showPins) break;
             double x, y;
             if (view.Map != null)
             {
@@ -528,9 +618,12 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
             cluster.Pins.Add(item);
             _hits.Add(_grid[(col, row)] = cluster);
         }
-        foreach (var group in _hits) DrawCluster(dc, group, size, mini);
-        if (_edgeBins.Count > 0) DrawTracked(dc, size);
-        if (mini) DrawNearest(dc, s, w, size);
+    }
+
+    private void DrawDetails(DrawingContext dc, OverlaySample s, double w, double h, double right)
+    {
+        var view = s.View;
+        bool mini = !view.Large;
         if (!mini && _selected != null)
         {
             int index = _hits.FindIndex(hit => hit.Pins.Contains(_selected));
@@ -583,10 +676,6 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
             else dc.DrawEllipse(Brushes.DeepSkyBlue, Outline, default, 6, 6);
             dc.Pop();
         }
-        else if (view.Detail) dc.Pop();
-        if (!mini && !_through) DrawSettings(dc, w, h, s);
-        if (mini && view.Dim) dc.Pop();
-        dc.Pop(); dc.Pop();
     }
 
     private static readonly Pen NearestLine = new(Brushes.White, 2) { DashStyle = DashStyles.Dash };

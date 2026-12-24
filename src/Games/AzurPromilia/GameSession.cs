@@ -37,11 +37,27 @@ public sealed partial class GameSession : IDisposable
     public (int Milliseconds, double Meters) StationaryAdjustment(long now, double delta, int limitMs) =>
         VerticalMotion.Adjustment(Speed, now, delta, limitMs, Hud.Sprinting);
     public double StationaryRise(long start, int milliseconds) =>
-        Speed.SurveyDelta(start, start, start + milliseconds, AltitudeMode.Stop, true,
-            Hud.Sprinting ? null : Speed.MeasuredRate(AltitudeMode.Stop, start));
+        Speed.ChestDelta(start, milliseconds, true, Hud.Sprinting);
     public void ConfirmLaunch(long at) => Speed.Launch(at);
     public SpatialTrack Spatial { get; }
     internal FlightHud Hud { get; }
+    private long _nextTravelSprint;
+
+    internal void TryTravelSprint(RunContext run, Scene scene, Waypoint target, WorldPoint here,
+        Movement movement, PatrolRotation rotation)
+    {
+        long now = run.NowMs;
+        if (!Settings.TravelSprint || now < _nextTravelSprint || !movement.SprintReady ||
+            scene.Page != "ap.world" || scene.Overlay != null || scene.InCombat || WatchingStation ||
+            ReturningFromMob || scene.Flying != (target.Travel == Travel.Air) ||
+            !rotation.SprintWindow(now, scene.Flying, here, movement.Speed)) return;
+
+        run.Send(new(InputKind.Tap, Settings.Bindings["sprint"], 80, ForegroundOnly: true));
+        _nextTravelSprint = now + 6000;
+        Hud.BlockSprintSamples(now);
+        run.Log.Add("nav.travelSprint", $"air={scene.Flying} remaining={here.DistanceTo(target.Position):F1}");
+    }
+
     public string TargetMap { get; }
     internal Func<string, RegionDecision?>? NavigationPolicy { get; }
     public ReadText ReadHudText => _vision.ReadHudText;
@@ -50,6 +66,11 @@ public sealed partial class GameSession : IDisposable
 
     internal KiboSite? TeleportAt(WorldPoint point) => _teleports.FirstOrDefault(n =>
         point.DistanceTo(new(n.X * _metersPerPixel, n.Y * _metersPerPixel)) <= 1);
+
+    internal FlightTerrain? FlightTerrainFor(AtlasInfo atlas) =>
+        NavMesh is { Layers: { } layers } mesh && mesh.MapId == atlas.Id && layers.Matches(atlas)
+            ? new(atlas, mesh, layers, _teleports) : null;
+
     internal double? LaunchGround(WorldPoint here, Waypoint? departure)
     {
         double? landing = null;
@@ -89,6 +110,8 @@ public sealed partial class GameSession : IDisposable
     public int Discontinuity { get; private set; }
     internal bool CombatViewMissing { get; private set; }
     public string? BlockedReason { get; private set; }
+    // The observation owns the frame; asynchronous consumers must retain it.
+    public Action<RunContext, Frame>? OnBlockedFrame { get; init; }
     internal bool Foreground => _device().Foreground;
     /// <summary>The owner clears battles itself: positions stay valid and controls are kept while fighting.</summary>
     internal bool Fights => _fight;
@@ -302,6 +325,7 @@ public sealed partial class GameSession : IDisposable
         _previousPage = scene.Page;
         if (_block != (scene.Overlay ?? scene.Page) || scene.InCombat) _block = null;
         run.Update(run.Live with { Page = scene.Page, Overlay = scene.Overlay ?? "",
+            PageCapture = frame.CaptureId, PageMs = frame.CapturedMs, PageSource = frame.Source,
             HeadingDeg = scene.HeadingDeg, CameraDeg = scene.CameraDeg,
             Steering = scene.Page == "ap.world" && scene.Overlay == null ? run.Live.Steering : null,
             Mounted = scene.Mounted, Flying = scene.Flying });
@@ -433,6 +457,8 @@ public sealed partial class GameSession : IDisposable
         bool accepted = (returningFromHarvest && scene.Overlay is null or "ap.settlement" or "ap.blocker" && !scene.Hits.ContainsKey("danger")) ||
                         (pendingCard && scene.Overlay == "ap.cost" && scene.Hits.ContainsKey("confirmCard")) ||
                         (hatchResult && scene.Overlay is null or "ap.blocker" or "ap.settlement") ||
+                        (readingPin && scene is { Page: "ap.map" or "ap.region", Overlay: "ap.marker" } &&
+                            !scene.Hits.ContainsKey("danger") && !scene.Hits.ContainsKey("transportCost")) ||
                         (scene.Overlay == "ap.teleport" && acceptTeleport) ||
                         (scene.Overlay == "ap.settlement" && awaitingReward);
         if (!accepted && (scene.Overlay != null || scene.Page == "ap.unknown"))
@@ -445,7 +471,7 @@ public sealed partial class GameSession : IDisposable
                 _waitUntil = now + 280;
                 return null;
             }
-            Obstruction(scene, run);
+            Obstruction(scene, run, frame);
             return null;
         }
         _block = null;
@@ -455,7 +481,7 @@ public sealed partial class GameSession : IDisposable
         return scene;
     }
 
-    private void Obstruction(Scene scene, RunContext run)
+    private void Obstruction(Scene scene, RunContext run, Frame frame)
     {
         string top = scene.Overlay ?? scene.Page;
         Interrupt(run, "session.obscured");
@@ -504,6 +530,7 @@ public sealed partial class GameSession : IDisposable
         }
         // Still on the same obstruction after the last action and its observation window.
         BlockedReason = "session.blocked";
+        OnBlockedFrame?.Invoke(run, frame);
     }
 
     public void Dispose()

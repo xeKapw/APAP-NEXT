@@ -29,7 +29,7 @@ internal sealed class CombatOverlay(Workbench workspace) : FrameworkElement
         new(new SolidColorBrush(Color.FromRgb(213, 168, 255)), 1.8)
     ];
 
-    internal void Attach(Window shell)
+    internal void Attach(CancellationToken closing)
     {
         var timer = new DispatcherTimer(DispatcherPriority.Background);
         timer.Tick += (_, _) =>
@@ -43,7 +43,7 @@ internal sealed class CombatOverlay(Workbench workspace) : FrameworkElement
             catch (Exception error) { timer.Stop(); _window?.Hide(); workspace.NoteFault(error); }
         };
         timer.Start();
-        shell.Closed += (_, _) => { timer.Stop(); _window?.Close(); };
+        closing.Register(() => { timer.Stop(); _window?.Close(); });
     }
 
     private void UpdateWindow()

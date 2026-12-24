@@ -34,8 +34,9 @@ export function savedPreview(row: Summary, revision?: string) {
   return result
 }
 
-export function usePlan(route: Route | undefined, revision?: string, row?: Summary) {
-  const [result, setResult] = useState<{ route: Route; plan?: Plan; error?: string; revision?: string }>()
+export function usePlan(route: Route | undefined, revision?: string, row?: Summary, zoneBase?: Route) {
+  const [result, setResult] = useState<{ route: Route; plan: Plan; revision?: string; base?: Route }>()
+  const [failure, setFailure] = useState<{ route: Route; error: string; revision?: string }>()
   const [attempt, retry] = useState(0)
   // 空间草稿只统计画布上的平面直连距离，不生成可执行路段。保存仍由后端校验。
   const points = !row && route?.spatialVersion === 1 ? route.points : undefined
@@ -54,18 +55,30 @@ export function usePlan(route: Route | undefined, revision?: string, row?: Summa
     const timer = setTimeout(() => {
       const preview = row ? savedPreview(row, revision) : request('preview', { route })
       preview.then(plan => {
-        if (live) setResult({ route, plan, revision })
+        if (!live) return
+        setResult({ route, plan, revision, base: zoneBase })
+        setFailure(undefined)
       }, err => {
-        if (live) setResult({ route, error: message(err), revision })
+        if (live) setFailure({ route, error: message(err), revision })
       })
     }, row ? 0 : 150)
     return () => { live = false; clearTimeout(timer) }
-  }, [route, attempt, revision, row, points])
-  const current = points ? { plan: local, error: undefined }
-    : route && result?.route === route && result.revision === revision ? result : undefined
+  }, [route, attempt, revision, row, points, zoneBase])
+  const error = route && failure?.route === route && failure.revision === revision ? failure.error : undefined
+  const plan = points ? local : route && result?.route === route && result.revision === revision && !error ? result.plan : undefined
+  // During zone edits, keep only unchanged geometry while the next preview is
+  // pending or a fence is temporarily invalid. Never reuse distance, gaps in
+  // altered circuits or action order in the inspector.
+  const drawingPlan = useMemo(() => {
+    if (plan || !route || !zoneBase || result?.base !== zoneBase || result.revision !== revision ||
+      route.boundary !== result.route.boundary) return plan
+    const circuits = result.plan.circuits?.filter(leg =>
+      route.points[leg.from].station?.sweep === result.route.points[leg.from].station?.sweep)
+    return { legs: result.plan.legs, distance: 0, circuits }
+  }, [plan, route, zoneBase, revision, result])
   return {
-    loading: !current && !!route?.points.length, plan: current?.plan, error: current?.error,
-    replan: () => { if (row) plans.delete(row); setResult(undefined); retry(n => n + 1) },
+    loading: !plan && !error && !!route?.points.length, plan, drawingPlan, error,
+    replan: () => { if (row) plans.delete(row); setResult(undefined); setFailure(undefined); retry(n => n + 1) },
   }
 }
 export type Preview = ReturnType<typeof usePlan>

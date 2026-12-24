@@ -43,6 +43,7 @@ $required = $flightRoutes + $terrain + @($profiles.Keys) + @(
     'content/games/azur-promilia/models/zh-CN/keys.txt',
     'content/games/azur-promilia/icons/common/lockon_star_tpl.png',
     'content/games/azur-promilia/icons/common/player-arrow.png',
+    'content/games/azur-promilia/icons/common/custom_pin_flag_rgba.png',
     'content/games/azur-promilia/icons/common/month-gem.png',
     'content/games/azur-promilia/icons/common/month-drop.png',
     'content/games/azur-promilia/icons/common/month-coins.png',
@@ -93,12 +94,17 @@ try {
         }
     }
     $hostHashes = @{}
-    if ($WithChild -or ($source.Keys -like 'apap_child_session_host.*')) {
+    $hasChild = $source.Keys -like 'apap_child_session_host.*'
+    if ($PSBoundParameters.ContainsKey('WithChild') -and !$WithChild -and $hasChild) { throw '本机版不应包含子会话宿主' }
+    if ($WithChild -or $hasChild) {
         foreach ($line in Get-Content "$PSScriptRoot/ChildHost.sha256") {
             $hostHashes[$line.Substring(66)] = $line.Substring(0,64)
         }
-        foreach ($inputName in 'ChildHost.patch', 'SessionCompatibility.cs', 'build-child.ps1', 'ChildHost.sha256') {
-            $required += "notices/child-session/$inputName.txt"
+        foreach ($line in Get-Content "$PSScriptRoot/ChildHost.sources.sha256") {
+            $hostHashes["notices/child-session/$($line.Substring(66)).txt"] = $line.Substring(0,64)
+        }
+        foreach ($inputName in 'ChildHost.sources.sha256', 'ChildHost.sha256') {
+            $hostHashes["notices/child-session/$inputName.txt"] = (Get-FileHash "$PSScriptRoot/$inputName").Hash
         }
         $required += @($hostHashes.Keys) + @('notices/child-session/LICENSE.txt', 'System.Windows.Forms.dll',
             'System.Windows.Forms.Primitives.dll', 'System.ServiceProcess.ServiceController.dll', 'hostfxr.dll', 'hostpolicy.dll', 'coreclr.dll')

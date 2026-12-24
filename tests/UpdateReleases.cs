@@ -7,6 +7,10 @@ internal static partial class Program
 {
     private static void UpdateReleases()
     {
+        Check(new[] { "system", "direct", "http", "socks5" }.All(mode =>
+            new UpdateProxy(mode, 1).Valid && new UpdateProxy(mode, 65535).Valid), "update proxy supported modes and port bounds");
+        Check(!new UpdateProxy("http", 0).Valid && !new UpdateProxy("socks5", 65536).Valid &&
+            !new UpdateProxy("http://example.com", 7890).Valid, "update proxy rejects invalid ports and arbitrary endpoints");
         using var releases = JsonDocument.Parse("""
             [
               {"draft":true}, {"draft":false,"prerelease":true},

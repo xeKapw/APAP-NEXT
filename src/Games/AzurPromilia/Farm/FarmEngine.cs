@@ -259,6 +259,8 @@ public sealed partial class FarmEngine : IDisposable
                 return Found(run, hit, scan.Fix ?? (state == LocationState.Measured ? _position.Position : _lastHere));
             if (!scan.Reused && scene.MiniMap != null) _scannedAt = frame.Sequence;
         }
+        if (Mixed && state == LocationState.Measured && RouteMovement.StopOutsideBoundary(_route, _position.Position, run))
+            return FarmStep.Review;
         if (_mode == Mode.Fight)
         {
             if (state != LocationState.Measured) return WaitForCombatView(run, "position");
@@ -291,6 +293,10 @@ public sealed partial class FarmEngine : IDisposable
             ? FarmPath.Lead(_here, _velocity.X, _velocity.Y, run.NowMs - frame.CapturedMs, 30)
             : _here;
         if (Mixed && _located && _mode == Mode.Fight && StationBoundary(run) is { } boundary) return boundary;
+        if (_mode == Mode.Fight && _fight == Stage.Loop && _confirmed && !scene.Transition && !scene.Mounted &&
+            _output is { WatchingHud: false } &&
+            _bossPoint && _outputPlan is { Defense: not RingAction.Off } &&
+            CheckDefense(frame, scene, run, token)) return FarmStep.Running;
         if (!Mixed) run.Update(run.Live with { GoalIndex = GoalOffset + Math.Min(Index, Count),
             Target = _index < _route.Points.Length ? _route.Points[_index].Position : null });
         return _mode switch
@@ -312,6 +318,8 @@ public sealed partial class FarmEngine : IDisposable
         _lowMobAt = null;
         if (!_combatGap.Active)
         {
+            _vision.ResetRing();
+            _defenseUntil = 0;
             run.Release();
             run.Log.Add("farmShiny.waitHud", reason);
         }
@@ -326,6 +334,7 @@ public sealed partial class FarmEngine : IDisposable
 
     public void Interrupt(long releasedAt)
     {
+        _defenseUntil = 0;
         _output?.Restart();
         if (Mixed && _mode == Mode.Fight) _game.CombatGround.Reset(_route.Points[_index].Height);
         _opener.Cancel();
@@ -527,6 +536,7 @@ public sealed partial class FarmEngine : IDisposable
             now - _flightDashAt >= (long)(_settings.FlightDashCooldownS * 1000))
         {
             run.Send(Tap("sprint", 65));
+            _game.Hud.BlockSprintSamples(now);
             _flightDashAt = now;
         }
         var severity = _stuck.Update(_here, holdingForward, now / 1000.0, distance);

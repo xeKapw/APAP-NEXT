@@ -34,9 +34,12 @@ export function message(reason: unknown) {
 export function mapName(id?: string) {
   return id ? t('atlas.' + id) : t('common.empty')
 }
+export function pointXY(point: Point) {
+  return t('unit.point', { x: point.x.toFixed(1), y: point.y.toFixed(1) })
+}
 export function pointLabel(point?: Point | null, relief?: Relief) {
   if (!point) return t('common.empty')
-  const xy = t('unit.point', { x: point.x.toFixed(1), y: point.y.toFixed(1) })
+  const xy = pointXY(point)
   const z = heightAt(point, relief)
   return z == null ? xy : xy + ' ' + t('unit.m', { n: z.toFixed(1) })
 }

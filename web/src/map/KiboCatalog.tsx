@@ -22,8 +22,9 @@ export function Portrait({ item }: { item: KiboSpecies }) {
 const kinds = ['special', 'egg', 'boss', 'tp'] as const
 const none: KiboSite[] = []
 
-export function useKibo(mapId?: string) {
-  const relief = useRelief()
+export function useKibo(mapId?: string, field?: ReturnType<typeof useRelief>) {
+  const terrain = useRelief()
+  const relief = field ?? terrain
   const [catalog, setCatalog] = useState<KiboCatalog>()
   const [failure, setFailure] = useState('')
   const [version, setVersion] = useState(0)
@@ -60,7 +61,7 @@ export function useKibo(mapId?: string) {
     if (on) setLayers(prev => ({ ...prev, special: true }))
   }
   return { sites, species, chosen, visible, only, isolate, layers, toggle, pick, failure,
-    ready: !!catalog, retry: () => setVersion(n => n + 1) }
+    ready: !!catalog && catalog.mapId === mapId, retry: () => setVersion(n => n + 1) }
 }
 export type CatalogState = ReturnType<typeof useKibo>
 
@@ -121,8 +122,8 @@ export function siteClass(site: KiboSite) {
   return 'site-symbol ' + site.kind + (site.tier ? ' ' + site.tier : '')
 }
 
-function siteGlyph(site: KiboSite, chosen: Set<string>) {
-  const species = site.species.find(item => chosen.has(item.id))
+export function siteGlyph(site: KiboSite, chosen?: Set<string>) {
+  const species = site.species.find(item => chosen?.has(item.id))
   const node = document.createElement('i')
   node.className = siteClass(site)
   if (species) {
@@ -139,8 +140,8 @@ function siteGlyph(site: KiboSite, chosen: Set<string>) {
   return node
 }
 
-export function KiboSites({ map, data, events, selected }: {
-  map: LeafletMap; data: CatalogState; events: PointEvents; selected?: string
+export function KiboSites({ map, data, events, selected, passive = false }: {
+  map: LeafletMap; data: CatalogState; events: PointEvents; selected?: string; passive?: boolean
 }) {
   const group = useGroup(map)
   const action = useRef(events)
@@ -152,17 +153,17 @@ export function KiboSites({ map, data, events, selected }: {
       const names = [...new Set(site.species.map(s => s.name))]
       const label = [site.category, names.length ? names.join('、') : site.label, pointLabel(site)].filter(Boolean).join(' · ')
       const marker = pin(group, site, node, '', {
-        zIndexOffset: site.kind === 'tp' ? -800 : site.kind === 'boss' ? -950 : -1200, interactive: true, keyboard: false, bubblingMouseEvents: false, riseOnHover: true,
+        zIndexOffset: site.kind === 'tp' ? -800 : site.kind === 'boss' ? -950 : -1200, interactive: !passive, keyboard: false, bubblingMouseEvents: false, riseOnHover: !passive,
       }, node.classList.contains('with-portrait') ? 26 : site.kind === 'tp' ? 16 : site.kind === 'boss' ? site.tier === 'minor' ? 12 : 15 : 10)
       nodes.current.set(site.id, node)
-      bindPoint(marker, site, label, action)
+      if (!passive) bindPoint(marker, site, label, action)
     }
     return () => { nodes.current.clear(); group.clearLayers() }
-  }, [group, data.visible, data.chosen])
+  }, [group, data.visible, data.chosen, passive])
   useEffect(() => {
     const node = selected ? nodes.current.get(selected) : undefined
     node?.classList.add('picked-site')
     return () => node?.classList.remove('picked-site')
-  }, [data.visible, selected])
+  }, [data.visible, selected, passive])
   return null
 }

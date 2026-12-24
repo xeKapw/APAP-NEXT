@@ -91,7 +91,7 @@ public sealed class Rewards(GameSession game, string category) : IActivity
         run.Submit(Spec, OutputField.Result, result);
         _result = result;
         _claimedAt = 0;
-        run.Journal.RecordCycle(_page, DateOnly.FromDateTime(DateTime.Now.AddHours(-4)), result, replaceExisting: result == "reward.received");
+        run.Journal.RecordCycle(_page, GameDay.Today, result, replaceExisting: result == "reward.received");
         run.Update(run.Live with { GoalIndex = 1, Status = result });
         run.Log.Add(result);
     }

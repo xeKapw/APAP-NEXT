@@ -186,11 +186,12 @@ public sealed class Farm : IActivity
             if (_camp is { Waiting: true } idle && !_game.BossInView && run.NowMs < idle.NextProbe &&
                 !idle.Expired(run.NowMs)) return StepResult.Continue;
             if (_camp != null || soft > 0 || hard > 0 || anchor.Station?.Inner != null || anchor.Station?.Outer != null ||
-                anchor.Station != null && _route.Fences?.Length > 0)
+                _route.Boundary != null || anchor.Station != null && _route.Fences?.Length > 0)
             {
                 var distance = _game.MeasureFence(frame, scene, anchor.Position, run, cancel);
                 if (distance != null && run.Live.Pose is { } pos)
                 {
+                    if (RouteMovement.StopOutsideBoundary(_route, pos, run)) return StepResult.Review;
                     var limit = area.Limit(anchor.Position, pos, _route.Fences);
                     if (limit != StationLimit.Inside) return Outside(run, anchor, limit);
                 }
@@ -201,6 +202,10 @@ public sealed class Farm : IActivity
                 }
                 if (_camp is { } visit)
                 {
+                    if (_borrowed && visit.Waiting && visit.FreshKill && !_game.BossInView &&
+                        run.NowMs < visit.Due - 10000 && _game.Settings.HealBetweenBosses &&
+                        _game.CheckBossRest(frame, scene, run))
+                        return StepResult.Continue;
                     if (visit.Waiting && _game.BossInView)
                     {
                         visit.Due = 0;
@@ -243,6 +248,7 @@ public sealed class Farm : IActivity
                 checkParty: _borrowed && returning).ConfigureAwait(false);
             cancel.ThrowIfCancellationRequested();
             if (BattleResult(run) is { } result) return result;
+            if (arrival == Arrival.Review) return StepResult.Review;
             if (_borrowed && _next == 0 && arrival is Arrival.Skip or Arrival.Unavailable)
                 return StepResult.Unavailable;
             if (returning && _travel.Measured is { } back &&
@@ -457,7 +463,7 @@ public sealed class Farm : IActivity
     }
 
     private static int Today(RunContext run, BossCamp camp) =>
-        run.Journal.Completions(camp.Subject, DateOnly.FromDateTime(DateTime.Now)).Count;
+        run.Journal.Completions(camp.Subject, GameDay.Today).Count;
 
     private void BindStation(RunContext run, Waypoint anchor, int index)
     {
@@ -472,7 +478,7 @@ public sealed class Farm : IActivity
                 _camp = new(anchor, site, FarmStation.BossSubject(MapId, entry.Id), _next == index ? end : _next);
                 if (_borrowed) _camp.Kills = run.CompletedHere(run.Live.GoalIndex, _camp.Subject);
                 var now = DateTimeOffset.Now;
-                var prior = run.Journal.Completions(_camp.Subject, DateOnly.FromDateTime(now.LocalDateTime));
+                var prior = run.Journal.Completions(_camp.Subject, GameDay.Of(now.LocalDateTime));
                 _camp.ResumeWait(run.NowMs, now.ToUnixTimeMilliseconds() - prior.LastMs);
                 run.Log.Add("farm.boundBoss", $"#{index + 1} · {entry.Label} · {site.DistanceTo(anchor.Position):F1} m · {prior.Count}");
             }
@@ -484,6 +490,7 @@ public sealed class Farm : IActivity
     {
         var now = DateTimeOffset.Now;
         int today = run.CompleteAction(_borrowed ? run.Live.GoalIndex : _next, camp.Subject, now);
+        camp.FreshKill = true;
         camp.Kills++;
         run.Log.Add("farm.bossKill", $"{camp.Subject} · {camp.Kills}/{camp.Area.BossCampKills} · {today}");
         camp.ResumeWait(run.NowMs, 0);

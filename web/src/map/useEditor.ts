@@ -1,8 +1,11 @@
 import { compileHolds } from './flightPlan'
+import { applyZones, emptyHistory, incomplete, regionFor, restoreZone, updateZone, vertices, type Zone, type Region } from './zoneSketch'
 import { useAtlasRelief } from './TerrainMap'
 import { routeRelief } from './relief'
 import { useEffect, useMemo, useState } from 'react'
-import { setDeparture, type Departure } from './departures'
+import { useKibo } from './KiboCatalog'
+import type { KiboSite } from '../kibo'
+import { departures, setDeparture, type Departure } from './departures'
 import { request, useRouteInUse } from '../bridge'
 import type { Atlas, Point, Route, Waypoint } from '../model'
 import { t } from '../text'
@@ -46,7 +49,7 @@ type Draft = {
 export type Shape = 'fences' | 'roads'
 export type Tool = 'pan' | 'point' | 'insert' | 'teleport' | 'station' | Shape
 export type Section = 'list' | 'features'
-type Sketch = { zone?: 'inner'|'outer'|'sweep'; type: Shape; index: number; points: Point[] }
+type Sketch = { zone?: Zone; type: Shape; index: number; points: Point[] }
 
 function blank(atlas: Atlas, shiny = false): Route {
   return {
@@ -67,23 +70,49 @@ function at<T>(items: T[], index: number, replacement: T): T[] {
 export function useEditor(editing: boolean) {
   const { home, refreshRoutes, editRequest, selected, clearEdit, setDraftChanged, selectMap } = useWorkspace()
   const [draft, setDraft] = useState<Draft>()
-  const [sketch, setSketch] = useState<Sketch>()
+  const [drawing, setDrawing] = useState<Sketch>()
+  const [history, setHistory] = useState(emptyHistory)
   const [tool, setTool] = useState<Tool>('point')
   const [pointKind, setPointKind] = useState<'pass' | 'stop'>()
   const [section, setSection] = useState<Section>('list')
   const [onlyCurrentLayer, filterLayer] = useState(false)
   const [selection, selectAgain] = useState(0)
-  const [focus, setFocus] = useState<{ point: Point }>()
+  const [focus, setFocus] = useState<{ point: Point; fit?: Point[]; zoom?: boolean }>()
+  const [picks, setPicks] = useState<KiboSite[]>()
+  const [filter, setFilter] = useState('')
+  const [nearest, setNearest] = useState(true)
+  const [travel, setTravel] = useState<'auto'|'ground'|'air'>('auto')
+  const [patrol, setPatrol] = useState(true)
+  const [start, setStart] = useState('')
+  const field = useAtlasRelief(editing ? home?.atlas : undefined)
+  const catalog = useKibo(editing ? home?.atlas.id : undefined, field)
+  const starts = useMemo(() => departures(field?.mapVersion ? field.starts.filter(n => n.landing) : [], []), [field])
+  const spawns = useMemo(() => {
+    const query = filter.trim().toLowerCase()
+    return catalog.sites.filter(s => (s.kind === 'special' || s.kind === 'boss') &&
+      (!query || s.label.toLowerCase().includes(query) || s.category.toLowerCase().includes(query)
+      || s.species.some(item => item.name.toLowerCase().includes(query) || item.id.toLowerCase().includes(query)
+        || item.number != null && String(item.number).padStart(3, '0').includes(query))))
+  }, [catalog.sites, filter])
   const [conflict, setConflict] = useState(false)
   const [askDelete, confirmDelete] = useState(false)
-  const [switchTo, confirmSwitch] = useState<{ id: string; shiny: boolean }>()
+  const [switchTo, confirmSwitch] = useState<{ id: string; shiny: boolean; pick?: boolean }>()
   const [initialized, setInitialized] = useState(false)
   const { busy, run } = useAction()
   const raw = draft?.now.route
   const terrain = useAtlasRelief(editing && raw?.flightReference ? home?.atlas : undefined)
-  const route = useMemo(() => raw && compileHolds(raw, routeRelief(raw, terrain)), [raw, terrain])
+  const base = useMemo(() => raw && compileHolds(raw, routeRelief(raw, terrain)), [raw, terrain])
+  const route = useMemo(() => base && applyZones(base, history.edits), [base, history.edits])
   const index = draft?.now.index ?? -1
   const current = route?.points[index]
+  const zone = drawing?.zone
+  const region = useMemo(() => zone && base && regionFor(base, zone, index), [zone, base, index])
+  const paused = !!zone && !region
+  const sketch = useMemo(() => zone && drawing && base
+    ? { ...drawing, index: region?.index ?? index, points: region ? vertices(base, region, history.edits) : [] }
+    : drawing, [zone, drawing, base, index, region, history.edits])
+  const unfinished = history.edits.find(incomplete)
+  const deleting = history.edits.some(e => e.index === region?.index && e.zone === zone && !e.points.length)
   const invalidPoint = route?.points.findIndex((point, i) => !validWaypoint(point) ||
     (home && !insideAtlas(point, home.atlas)) ||
     ((route.spatialVersion === 1 || route.farmVersion && point.vertical) && !validVertical(point, i, route.flightReference))) ?? -1
@@ -94,23 +123,29 @@ export function useEditor(editing: boolean) {
   const copyOnly = conflict || inUse || (!!route?.id && saved?.source !== 'local')
   const minVertices = sketch?.type === 'fences' || sketch?.zone === 'sweep' ? 3 : 2
 
-  useEffect(() => setDraftChanged(changed), [changed, setDraftChanged])
+  useEffect(() => setDraftChanged(changed || !!picks?.length || busy), [changed, picks, busy, setDraftChanged])
   useEffect(() => { if (inUse || !editing) confirmDelete(false) }, [inUse, editing])
   function reset(route: Route) {
+    setPicks(undefined)
     setDraft(init(route))
     setPointKind(undefined)
     setConflict(false)
     filterLayer(false)
     setSection('list')
-    setSketch(undefined)
+    setDrawing(undefined)
+    setHistory(emptyHistory)
     setTool(route.points.length ? 'pan' : 'point')
     setFocus(undefined)
     setInitialized(true)
   }
-  async function open(id: string, shiny = false) {
+  async function open(id: string, shiny = false, pick = false) {
     if (!home) return
     confirmSwitch(undefined)
-    if (!id) return reset(blank(home.atlas, shiny))
+    if (!id) {
+      reset(blank(home.atlas, shiny))
+      if (pick) startPicking()
+      return
+    }
     const target = home.routes.find(row => row.id === id)
     if (target && target.mapId !== home.atlas.id) return selectMap(target.mapId, id)
     const next = await request('route', { id })
@@ -122,15 +157,16 @@ export function useEditor(editing: boolean) {
     reset(next)
   }
   const group = editorGroup(route?.purpose, saved?.farmStations)
-  function selectRoute(id: string, shiny = group === 'shiny') {
-    if (changed) confirmSwitch({ id, shiny })
-    else void run(() => open(id, shiny))
+  function selectRoute(id: string, shiny = group === 'shiny', pick = false) {
+    if (changed || picks?.length) confirmSwitch({ id, shiny, pick })
+    else void run(() => open(id, shiny, pick))
   }
   useEffect(() => {
     if (!editing || !home || busy) return
     if (editRequest) {
       clearEdit()
-      if (!editRequest.id || editRequest.id !== route?.id) selectRoute(editRequest.id, !!editRequest.shiny)
+      if (editRequest.pick && picks) return
+      if (!editRequest.id || editRequest.id !== route?.id) selectRoute(editRequest.id, !!editRequest.shiny, editRequest.pick)
     } else if (!initialized) {
       setInitialized(true)
       void run(() => open(selected))
@@ -145,9 +181,46 @@ export function useEditor(editing: boolean) {
       now: { route: next, index: nextIndex }, group, future: [],
     })
   }
+  function startPicking() {
+    setPicks([])
+    setFilter('')
+    setStart('')
+    setTool('pan')
+  }
+  function toggleSpawn(site: KiboSite) {
+    if (!busy) setPicks(prev => prev && (prev.some(p => p.id === site.id)
+      ? prev.filter(p => p.id !== site.id) : [...prev, site]))
+  }
+  function generate() {
+    if (!picks?.length || busy || !route || !home) return
+    void run(async () => {
+      const next = await request('planSpawns', { mapId: home.atlas.id, ids: picks.map(p => p.id), nearest,
+        fences: route.fences, roads: route.roads, boundary: route.boundary, travel, patrol, start })
+      if (next.mapId !== home.atlas.id || next.mapVersion !== home.atlas.version) throw new Error('route.version')
+      const name = !route.id && route.name !== t('editor.defaultFarm') ? route.name :
+        t('editor.spawnName', { name: next.name, n: picks.length }).slice(0, 100)
+      const first = next.points.findIndex(p => p.station)
+      if (first < 0) throw new Error('editor.pickInvalid')
+      commit({ ...next, name }, first)
+      filterLayer(false)
+      setPicks(undefined)
+      setSection('list')
+      setFocus({ point: next.points[first], fit: next.points.flatMap(p => [p, ...p.station?.sweep ?? []]) })
+      const adjusted = next.points.filter(p => {
+        if (!p.station) return false
+        const original = picks[Number(p.pointId?.slice(1)) - 2]
+        return original && Math.hypot(p.x - original.x, p.y - original.y) > .01
+      }).length
+      const flights = next.points.filter((p, i) => p.travel === 'air' &&
+        (next.points[i - 1]?.travel !== 'air' || next.points[i - 1]?.station)).length
+      const rings = next.points.filter(p => p.station?.sweep?.length).length
+      notify(t('editor.pickedDraft', { n: picks.length, flights, rings }) + (adjusted ? t('editor.pickedAdjusted', { adjusted }) : ''))
+    })
+  }
   function undo() {
+    if (zone) return restoreRegion('past')
     if (sketch) {
-      setSketch({ ...sketch, points: sketch.points.slice(0, -1) })
+      setDrawing({ ...sketch, points: sketch.points.slice(0, -1) })
       return
     }
     if (!draft?.past.length) return
@@ -156,6 +229,7 @@ export function useEditor(editing: boolean) {
     setTool('pan')
   }
   function redo() {
+    if (zone) return restoreRegion('future')
     if (sketch || !draft?.future.length) return
     setDraft({ ...draft, future: draft.future.slice(1), now: draft.future[0],
       past: [...draft.past, draft.now], group: undefined })
@@ -164,43 +238,62 @@ export function useEditor(editing: boolean) {
   function switchTool(next: Tool, shapeIndex = -1) {
     if (!route) return
     if (next === 'roads' || next === 'fences') {
-      setSketch({ type: next, index: shapeIndex, points: route[next][shapeIndex] || [] })
+      setDrawing({ type: next, index: shapeIndex, points: route[next][shapeIndex] || [] })
       setSection('features')
     } else {
-      setSketch(undefined)
+      setDrawing(undefined)
+      setHistory(emptyHistory)
       if (next !== 'pan') setSection('list')
     }
     setTool(next)
   }
-  function drawZone(zone:'inner'|'outer'|'sweep') {
-    if (!current?.station) return
+  function drawZone(zone: Zone, owner = index) {
     const type = zone === 'sweep' ? 'roads' : 'fences'
-    const points = current.station[zone] ?? []
-    const repeated = zone === 'sweep' && points.length > 3 &&
-      points[0].x === points.at(-1)?.x && points[0].y === points.at(-1)?.y
-    setSketch({zone,type,index:-1,points:repeated ? points.slice(0,-1) : points})
+    setDrawing({ zone, type, index: owner, points: [] })
     setTool(type)
+    setSection('list')
+  }
+  function visitRegion(region: Region) {
+    drawZone(region.zone, region.index)
+    if (region.index >= 0) select(region.index)
+  }
+  function restoreRegion(action: 'past' | 'future') {
+    const restored = restoreZone(history, action)
+    if (!restored) return
+    setHistory(restored.history)
+    if (restored.index !== index || restored.zone !== zone) visitRegion(restored)
+  }
+  function updateVertices(change: (points: Point[]) => Point[], owner = index) {
+    if (!sketch || !base) return
+    if (zone) {
+      const target = regionFor(base, zone, owner)
+      if (!target) return
+      const points = change(vertices(base, target, history.edits))
+      if (points.length > (zone === 'sweep' && !base.farmVersion ? 127 : 128)) return notify(t('editor.zoneLimit'))
+      setHistory(updateZone(base, history, { ...target, points }))
+      if (target.index >= 0 && target.index !== index) select(target.index, false)
+    } else setDrawing({ ...sketch, points: change(sketch.points) })
   }
   function suggestCircuit() {
     if (!route || !current?.station || busy || sketch) return
     void run(async () => {
       const points = await request('suggestCircuit', {route,index})
       if (!points.length) throw new Error('editor.noRing')
-      setSketch({zone:'sweep',type:'roads',index:-1,points})
-      setTool('roads')
-      setSection('list')
+      drawZone('sweep')
+      setHistory(updateZone(route, emptyHistory, { index, zone: 'sweep', points }))
       setFocus({point:current})
     })
   }
   function finishSketch() {
-    if (!route || !sketch || sketch.points.length < minVertices) return
-    const { type, index, points } = sketch
-    if (sketch.zone && current?.station) {
-      patch({ station: { ...current.station, [sketch.zone]: sketch.zone === 'sweep' && !route.farmVersion ? [...points, points[0]] : points,
-        ...(sketch.zone === 'sweep' ? { closedSweep: !!route.farmVersion, laps: current.station.laps || 1 } : {}) } })
+    if (!route || !sketch) return
+    if (zone) {
+      if (unfinished) return visitRegion(unfinished)
+      if (history.edits.length) commit(route)
       switchTool('pan')
       return
     }
+    if (sketch.points.length < minVertices) return
+    const { type, index, points } = sketch
     const shapes = route[type]
     commit({ ...route, [type]: at(shapes, index < 0 ? shapes.length : index, points) })
     switchTool('pan')
@@ -209,7 +302,7 @@ export function useEditor(editing: boolean) {
     if (route) commit({ ...route, [type]: route[type].filter((_, i) => i !== index) })
   }
   function select(index: number, move = true) {
-    if (!draft || !route?.points[index] || sketch) return
+    if (!draft || !route?.points[index] || sketch && !zone) return
     setSection('list')
     selectAgain(n => n + 1)
     setDraft({ ...draft, now: { route: draft.now.route, index }, group: undefined })
@@ -258,7 +351,7 @@ export function useEditor(editing: boolean) {
   function place(p: Point) {
     if (!route) return
     if (sketch) {
-      setSketch({ ...sketch, points: sketch.points.concat(p) })
+      updateVertices(points => points.concat(p))
     } else if (tool === 'teleport') {
       patch({ teleport: p, bossName: null, bossLocale: null })
       setTool('pan')
@@ -275,11 +368,11 @@ export function useEditor(editing: boolean) {
     setSection('list')
     setTool('pan')
   }
-  function removeVertex(i: number) {
-    if (sketch) setSketch({ ...sketch, points: sketch.points.filter((_, index) => index !== i) })
+  function removeVertex(i: number, owner?: number) {
+    updateVertices(points => points.filter((_, index) => index !== i), owner)
   }
-  function moveVertex(index: number, point: Point) {
-    if (sketch) setSketch({ ...sketch, points: at(sketch.points, index, point) })
+  function moveVertex(index: number, point: Point, owner?: number) {
+    updateVertices(points => at(points, index, point), owner)
   }
   async function preserveDraft(error: unknown): Promise<never> {
     if (error instanceof Error && ['route.revision', 'route.missing'].includes(error.message)) {
@@ -320,10 +413,16 @@ export function useEditor(editing: boolean) {
     route, index, current, saved, busy, copyOnly, inUse, conflict, changed, invalidPoint,
     savedHold: raw?.points[index]?.altitudeSeconds,
     filterLayer, visibleLayer: onlyCurrentLayer && invalidPoint < 0 ? current?.layer : undefined,
-    group, selectRoute, switchTo, confirmSwitch, discard: () => switchTo && run(() => open(switchTo.id, switchTo.shiny)),
+    group, selectRoute, switchTo, confirmSwitch, discard: () => switchTo && run(() => open(switchTo.id, switchTo.shiny, switchTo.pick)),
+    catalog, startPicking, picker: picks && { picks, spawns, filter, setFilter, nearest, setNearest, toggleSpawn, generate,
+      travel, setTravel, patrol, setPatrol, starts, start, setStart,
+      clear: () => setPicks([]), cancel: () => { if (!busy) setPicks(undefined) },
+      locate: (point: Point) => setFocus({ point, zoom: true }), ready: catalog.ready, failure: catalog.failure, retry: catalog.retry },
     askDelete, confirmDelete, deleteRoute, exportRoute, canSave, save, section, setSection,
     drawZone, suggestCircuit, switchTool, tool, sketch, minVertices, removeVertex, moveVertex, removeShape, finishSketch,
-    undo, redo, canUndo: sketch ? !!sketch.points.length : !!draft?.past.length, canRedo: !sketch && !!draft?.future.length,
+    zoneBase: base, zoneEdits: history.edits, paused, deleting, unfinished, visitRegion,
+    undo, redo, canUndo: zone ? !!history.past.length : sketch ? !!sketch.points.length : !!draft?.past.length,
+    canRedo: zone ? !!history.future.length : !sketch && !!draft?.future.length,
     focus, selection, commit, chooseStart, select, patch, shift, place, removePoint, insertAt, nextKind, setPointKind,
   }
 }
