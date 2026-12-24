@@ -121,7 +121,7 @@ public sealed partial class GameSession : IDisposable
     /// <summary>The owner clears battles itself: positions stay valid and controls are kept while fighting.</summary>
     internal bool Fights => _fight;
     public bool IsCurrent(Frame frame) => _device().CaptureId == frame.CaptureId;
-    public MinigameVision Minigames => _minigames ??= new MinigameVision(_visualRoot);
+    public MinigameVision Minigames => _minigames ??= new MinigameVision(_visualRoot, Settings.GameLocale);
 
     /// <param name="fight">The owner clears battles itself and must keep observing and controlling during them.</param>
     public GameSession(Settings settings, GameAssets assets, ReadText text,

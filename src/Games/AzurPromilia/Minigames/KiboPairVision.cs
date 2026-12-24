@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Apap.Core;
 using OpenCvSharp;
 
@@ -7,6 +8,7 @@ public sealed class KiboBoard
 {
     public Dictionary<(int Col, int Row), int> Cells { get; } = [];
     public Dictionary<(int Col, int Row), PixelRect> Boxes { get; } = [];
+    public Dictionary<(int Col, int Row), double> Scores { get; } = [];
     public (int Col, int Row)? Selected { get; set; }
     public int Cols { get; set; } = 10;
     public int Rows { get; set; } = 8;
@@ -31,8 +33,13 @@ public sealed class KiboPairVision : IDisposable
     private const int TemplateSize = 48;
     private const double Threshold = 0.55, Margin = 0.04, MergeThreshold = 0.30;
     private const int Search = 2;
+    // 认不准时再在格心周围扫几像素取最高分（原 ok-ap KiboPairDetector 的 SWEEP_*）。
+    private const int SweepRadius = 2, SweepBudget = 12;
+    private const double SweepTrigger = 0.12, SweepGain = 0.06;
     private readonly List<(int Label, Mat Detail)> _templates = [];
     private readonly List<Mat> _owned = [];
+    private readonly Dictionary<(int Col, int Row), (byte[] Pixels, int Label, double Score)> _lastIcons = [];
+    private int _sweepLeft;
 
     public KiboPairVision(string assetDirectory)
     {
@@ -134,8 +141,8 @@ public sealed class KiboPairVision : IDisposable
 
     public KiboBoard? Read(Mat bgr)
     {
-        using var normalized = bgr.Width == 1920 ? bgr.Clone() :
-            ResizeToWidth(bgr, 1920);
+        using var normalized = Math.Abs(bgr.Width - 1920) <= 8 ? bgr.Clone() : ResizeToWidth(bgr, 1920);
+        _sweepLeft = SweepBudget;
         using var hsv = new Mat();
         Cv2.CvtColor(normalized, hsv, ColorConversionCodes.BGR2HSV);
         using var mask = CardMask(hsv);
@@ -146,7 +153,8 @@ public sealed class KiboPairVision : IDisposable
             double pitch = 0.0838667 * panel.Value.Width;
             double ox = panel.Value.X + 0.1226 * panel.Value.Width;
             double oy = panel.Value.Y + panel.Value.Height - 8.69 * pitch;
-            return ReadGrid(normalized, hsv, mask, ox, oy, pitch, pitch, panel);
+            var board = ReadGrid(normalized, hsv, mask, ox, oy, pitch, pitch, panel);
+            return ShiftRetry(normalized, hsv, mask, board, ox, oy, pitch, panel);
         }
         return ReadByCards(normalized, hsv, mask);
     }
@@ -155,7 +163,8 @@ public sealed class KiboPairVision : IDisposable
     {
         int height = Math.Max(1, (int)Math.Round(bgr.Height * width / (double)bgr.Width));
         var result = new Mat();
-        Cv2.Resize(bgr, result, new Size(width, height), 0, 0, InterpolationFlags.Area);
+        Cv2.Resize(bgr, result, new Size(width, height), 0, 0,
+            bgr.Width > width ? InterpolationFlags.Area : InterpolationFlags.Cubic);
         return result;
     }
 
@@ -205,11 +214,30 @@ public sealed class KiboPairVision : IDisposable
         return best;
     }
 
+    /// <summary>格点几乎全靠底板推；底板顶边被计时条吃掉或底边被遮挡时整盘会偏几像素，扫一遍最好的偏移。</summary>
+    private KiboBoard ShiftRetry(Mat bgr, Mat hsv, Mat mask, KiboBoard board, double ox, double oy,
+        double pitch, Rect? panel)
+    {
+        if (board.Count < 2) return board;
+        int unknown = board.UnknownCount;
+        if (unknown <= Math.Max(1, (int)(0.5 * board.Count))) return board;
+        var best = board;
+        int bestScore = board.Count - unknown;
+        foreach (var (dx, dy) in new[] { (0, -3), (0, 3), (-3, 0), (3, 0), (0, -6), (0, 6) })
+        {
+            var candidate = ReadGrid(bgr, hsv, mask, ox + dx, oy + dy, pitch, pitch, panel);
+            int score = candidate.Count - candidate.UnknownCount;
+            if (score > bestScore) { best = candidate; bestScore = score; }
+        }
+        return best;
+    }
+
     private KiboBoard ReadGrid(Mat bgr, Mat hsv, Mat mask, double ox, double oy, double px, double py, Rect? panel)
     {
         var board = new KiboBoard { Panel = panel, Cols = 10, Rows = 8, ReferenceHeight = bgr.Height };
         int card = Math.Max(8, (int)Math.Round(0.90 * Math.Min(px, py)));
         int icon = (int)Math.Round(0.56 * Math.Min(px, py));
+        var icons = new Dictionary<(int Col, int Row), (byte[] Pixels, int Label, double Score)>();
         for (int col = 0; col < board.Cols; col++)
         for (int row = 0; row < board.Rows; row++)
         {
@@ -229,10 +257,32 @@ public sealed class KiboPairVision : IDisposable
             var box = new PixelRect(x, y, card, card);
             board.Cells[(col, row)] = -1;
             board.Boxes[(col, row)] = box;
-            var (label, _) = Classify(bgr, box, icon);
+            byte[] pixels = CardPixels(bgr, box);
+            int label; double score;
+            if (_lastIcons.TryGetValue((col, row), out var cached) && cached.Pixels.AsSpan().SequenceEqual(pixels))
+            {
+                label = cached.Label; score = cached.Score;
+            }
+            else
+            {
+                (label, score) = Classify(bgr, box, icon);
+            }
+            if (label >= 0) icons[(col, row)] = (pixels, label, score);
             board.Cells[(col, row)] = label;
+            board.Scores[(col, row)] = score;
         }
+        _lastIcons.Clear();
+        foreach (var pair in icons) _lastIcons[pair.Key] = pair.Value;
         return board;
+    }
+
+    private static byte[] CardPixels(Mat bgr, PixelRect box)
+    {
+        using var region = new Mat(bgr, new Rect(box.X, box.Y, box.Width, box.Height));
+        using var copy = region.Clone();
+        var pixels = new byte[copy.Rows * copy.Cols * copy.Channels()];
+        Marshal.Copy(copy.Data, pixels, 0, pixels.Length);
+        return pixels;
     }
 
     private KiboBoard? ReadByCards(Mat bgr, Mat hsv, Mat mask)
@@ -251,7 +301,10 @@ public sealed class KiboPairVision : IDisposable
         if (boxes.Count < 6) return null;
         var sorted = boxes.OrderBy(b => b.Width).ToArray();
         int medianW = sorted[sorted.Length / 2].Width;
-        boxes = boxes.Where(b => Math.Abs(b.Width - medianW) <= 0.18 * medianW).ToList();
+        var sortedH = boxes.OrderBy(b => b.Height).ToArray();
+        int medianH = sortedH[sortedH.Length / 2].Height;
+        boxes = boxes.Where(b => Math.Abs(b.Width - medianW) <= 0.18 * medianW &&
+            Math.Abs(b.Height - medianH) <= 0.18 * medianH).ToList();
         if (boxes.Count < 6) return null;
         int card = (int)Math.Round((double)boxes.Select(b => Math.Max(b.Width, b.Height)).OrderBy(v => v).ElementAt(boxes.Count / 2));
         var xs = boxes.Select(b => b.X + b.Width / 2d).ToArray();
@@ -294,25 +347,66 @@ public sealed class KiboPairVision : IDisposable
     private (int Label, double Score) Classify(Mat bgr, PixelRect box, int icon)
     {
         int side = Math.Max(8, icon + 2 * Search);
-        int bx = (int)Math.Round(box.X + box.Width / 2d - side / 2d), by = (int)Math.Round(box.Y + box.Height / 2d - side / 2d);
-        if (bx < 0 || by < 0 || bx + side > bgr.Width || by + side > bgr.Height) return (-1, 0);
-        var iconMat = new Mat(bgr, new Rect(bx, by, side, side));
-        using var gray = new Mat(); Cv2.CvtColor(iconMat, gray, ColorConversionCodes.BGR2GRAY);
-        using var resized = new Mat(); Cv2.Resize(gray, resized, new Size(TemplateSize + 2 * Search, TemplateSize + 2 * Search), 0, 0, InterpolationFlags.Area);
-        using var detail = MinigameVision.Detail(resized, 2);
-        double best = -1, other = -1; int label = -1;
-        foreach (var (candidate, template) in _templates)
+        int baseX = (int)Math.Round(box.X + box.Width / 2d - side / 2d), baseY = (int)Math.Round(box.Y + box.Height / 2d - side / 2d);
+        int canvas = TemplateSize + 2 * Search;
+
+        List<(double Score, int Label)>? Scored(int dx, int dy)
         {
-            double score = MinigameVision.MatchMax(detail, template);
-            if (score > best) { other = Math.Max(other, best); best = score; label = candidate; }
-            else if (candidate != label) other = Math.Max(other, score);
+            int x1 = baseX + dx, y1 = baseY + dy;
+            if (x1 < 0 || y1 < 0 || x1 + side > bgr.Width || y1 + side > bgr.Height) return null;
+            using var iconMat = new Mat(bgr, new Rect(x1, y1, side, side));
+            using var gray = new Mat(); Cv2.CvtColor(iconMat, gray, ColorConversionCodes.BGR2GRAY);
+            using var resized = new Mat(); Cv2.Resize(gray, resized, new Size(canvas, canvas), 0, 0, InterpolationFlags.Area);
+            using var detail = MinigameVision.Detail(resized, 2);
+            var scores = new List<(double Score, int Label)>(_templates.Count);
+            foreach (var (label, template) in _templates)
+                scores.Add((MinigameVision.MatchMax(detail, template), label));
+            return scores;
         }
-        return best >= Threshold && best - other >= Margin ? (label, best) : (-1, best);
+
+        static (double Score, int Label) Top(List<(double Score, int Label)> scores)
+        {
+            double score = double.NegativeInfinity; int label = -1;
+            foreach (var (s, l) in scores) if (s > score) { score = s; label = l; }
+            return (score, label);
+        }
+
+        static double Other(List<(double Score, int Label)> scores, int label)
+        {
+            double other = -1;
+            foreach (var (s, l) in scores) if (l != label) other = Math.Max(other, s);
+            return other;
+        }
+
+        var center = Scored(0, 0);
+        if (center == null) return (-1, 0);
+        var (bestScore, bestLabel) = Top(center);
+        double otherScore = Other(center, bestLabel);
+        bool decided = bestScore >= Threshold + SweepTrigger && bestScore - otherScore >= Margin * 2;
+        if (!decided && SweepRadius > 0 && _sweepLeft > 0)
+        {
+            _sweepLeft--;
+            double floor = Threshold + SweepTrigger;
+            for (int dy = -SweepRadius; dy <= SweepRadius; dy++)
+            for (int dx = -SweepRadius; dx <= SweepRadius; dx++)
+            {
+                if (dx == 0 && dy == 0) continue;
+                var got = Scored(dx, dy);
+                if (got == null) continue;
+                var (score, label) = Top(got);
+                if (score <= bestScore + SweepGain || score < floor) continue;
+                double other = Other(got, label);
+                if (score - other < Margin) continue;
+                bestScore = score; bestLabel = label; otherScore = other;
+            }
+        }
+        if (bestScore < Threshold || bestScore - otherScore < Margin) return (-1, bestScore);
+        return (bestLabel, bestScore);
     }
 
     public void Dispose()
     {
         foreach (var mat in _owned) mat.Dispose();
-        _owned.Clear(); _templates.Clear();
+        _owned.Clear(); _templates.Clear(); _lastIcons.Clear();
     }
 }

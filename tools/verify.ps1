@@ -1,4 +1,4 @@
-﻿#Requires -Version 7.4
+#Requires -Version 7.4
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Path, [string]$ReleaseTag, [switch]$WithChild)
 
@@ -72,6 +72,14 @@ $required = $flightRoutes + $terrain + @($profiles.Keys) + @(
     'web/brand/star.webp', 'web/brand/sakura.webp',
     'web/index.html', 'web/third-party.txt', 'web/mark.svg', 'README.md', 'release-tag.txt', 'SHA256SUMS.txt'
 )
+# 自动小游戏资源（模板、说明与按语种分开的 OCR 文本规则）：明确列入发布清单。
+$verifyRoot = Split-Path $PSScriptRoot -Parent
+$required += @(
+    'content/games/azur-promilia/visual/zh-CN/minigames.json'
+    'content/games/azur-promilia/visual/ja-JP/minigames.json'
+)
+$required += @(Get-ChildItem -LiteralPath (Join-Path $verifyRoot 'content/games/azur-promilia/visual/common/minigames') -Recurse -File |
+    ForEach-Object { [IO.Path]::GetRelativePath($verifyRoot, $_.FullName).Replace('\', '/') })
 $source = @{}
 $zip = $null
 function Open-ReleaseStream([string]$Name) {

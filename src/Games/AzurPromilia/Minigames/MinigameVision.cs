@@ -27,24 +27,28 @@ public sealed class MinigameVision : IDisposable
 {
     private readonly string _root;
 
-    public MinigameVision(string visualRoot)
+    public MinigameVision(string visualRoot, string locale = "zh-CN")
     {
         _root = Path.Combine(visualRoot, "common", "minigames");
         Kibo = new KiboPairVision(Path.Combine(_root, "kibo_pair"));
         Rhythm = new RhythmVision();
         Treasure = new TreasureVision(Path.Combine(_root, "treasure"));
         Jenga = new JengaVision(Path.Combine(_root, "jenga"));
+        KiboText = KiboTextRules.Load(visualRoot, locale);
     }
 
     public KiboPairVision Kibo { get; }
     public RhythmVision Rhythm { get; }
     public TreasureVision Treasure { get; }
     public JengaVision Jenga { get; }
+    public KiboTextRules? KiboText { get; }
 
     public void Dispose()
     {
         Kibo.Dispose();
         Jenga.Dispose();
+        Treasure.Dispose();
+        Rhythm.Dispose();
     }
 
     internal static Mat Bgr(Frame frame)

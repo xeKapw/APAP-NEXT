@@ -434,6 +434,7 @@ internal static partial class Program
         FlightPlanning();
         BossStart();
         KiboAssociations(new());
+        KiboPairSolverChecks();
         PartyRotation();
         FarmMath();
         FlightProgressChecks();

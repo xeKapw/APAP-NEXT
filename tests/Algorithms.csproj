@@ -26,6 +26,7 @@
     <Compile Include="../src/Plugins/Farm/BossCamp.cs" Link="BossCamp.cs" />
     <Compile Include="../src/Games/AzurPromilia/SweepCircuit.cs" Link="SweepCircuit.cs" />
     <Compile Include="../src/Plugins/ShinyFarm/StationCooldowns.cs" Link="StationCooldowns.cs" />
+    <Compile Include="../src/Games/AzurPromilia/Minigames/KiboPairSolver.cs" Link="KiboPairSolver.cs"/>
     <ProjectReference Include="../src/Core/Core.csproj"/>
     <Compile Include="../src/Core/ProgressKeys.cs" Link="ProgressKeys.cs"/>
     <Compile Include="../src/Games/AzurPromilia/ClientRules.cs" Link="ClientRules.cs"/>

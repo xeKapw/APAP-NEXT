@@ -2541,5 +2541,8 @@
   "minigame.treasure.complete": "正在确认开锁完成",
   "minigame.timeout": "检测时长内没有完成小游戏",
   "minigame.kiboIncomplete": "连连看盘面识别不完整",
-  "minigame.kiboNoMoves": "连连看无法确认可安全重开"
+  "minigame.kiboNoMoves": "连连看无法确认可安全重开",
+  "minigame.kiboStale": "连连看配对多次未生效",
+  "minigame.kiboResetUnconfirmed": "连连看重开后未能确认新局",
+  "minigame.kibo.reset": "连连看无解，重新开局"
 }
