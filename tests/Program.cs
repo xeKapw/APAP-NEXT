@@ -19,6 +19,7 @@ internal static partial class Program
 
     public static void Main()
     {
+        CheckPageRecovery();
         var local = new OcrReadiness("zh-CN", "onnx", false, true, false);
         var japanese = local with { Locale = "ja-JP" };
         Check(!japanese.Blocked && (japanese with { Windows = true, Model = false }).Blocked, "Japanese plugin requires local model");
@@ -541,6 +542,9 @@ internal static partial class Program
             "a pinned map gets time to settle even at high frame rates");
         Check(Geometry.RetryRegistration(false, 1, 0) && !Geometry.RetryRegistration(false, 2, 40),
             "ordinary relocation still falls back after two misses");
+        Check(PositionContinuity.Continuous(true, 1680) && !PositionContinuity.Continuous(false, 1680),
+            "slow stationary landing samples do not relax movement continuity");
+        Check(!PositionContinuity.Continuous(true, 2501), "stale landing sample starts a new sequence");
         Check(Geometry.Settled(new(600, 500), new(598, 504), 1080), "small registration jitter");
         Check(!Geometry.Settled(new(600, 500), new(598, 511), 1080), "map still panning vertically");
         Check(!Geometry.Settled(new(600, 500), new(605, 500), 1080), "map still panning horizontally");
@@ -553,6 +557,20 @@ internal static partial class Program
                 clicks.All(p => p is { } hit && view.Contains(hit)), "reselect near the pin without clicking outside the map");
             Check(Geometry.MapSelection(pin, view, 1080, 3) == null, "selection retries stop");
         }
+        Check(Geometry.TryUndoZoom("selection", .25, .43) && Geometry.TryUndoZoom("stalled", .25, .45),
+            "large zoom change needs a failed selection or stalled drag");
+        Check(Geometry.TryUndoZoom("selection", .25, .36) && Geometry.TryUndoZoom("marker", 0, 0) &&
+            !Geometry.TryUndoZoom("registration", .25, .5) && !Geometry.TryUndoZoom("stalled", .2, double.NaN),
+            "repeated selection misses can recover even with an unknown initial zoom");
+        var zoomHints = new MapZoomHints();
+        zoomHints.Confirm("a", "tp", .45, .44);
+        Check(!zoomHints.ShouldEnlarge("a", "tp", .45), "ignore scale jitter");
+        zoomHints.Confirm("a", "tp", .45, .38);
+        Check(zoomHints.ShouldEnlarge("a", "tp", MapZoomHints.Scale(.30, 1620)) &&
+            !zoomHints.ShouldEnlarge("a", "tp", .38) && !zoomHints.ShouldEnlarge("b", "tp", .45) &&
+            !zoomHints.ShouldEnlarge("a", "other", .45), "normalized zoom hints are pin specific");
+        zoomHints.Confirm("a", "tp", 0, .45);
+        Check(!zoomHints.ShouldEnlarge("a", "tp", .45), "direct success removes zoom hint");
         Check(Geometry.MapSelection(new(view.Right, view.Y), view, 1080, 0) == null, "pan before selecting outside the map");
         foreach (var dest in new Pixel[] { new(-490, 4817), new(1550, 250), new(1340, -4700), new(7000, 7000) })
         {

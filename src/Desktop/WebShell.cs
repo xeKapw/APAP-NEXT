@@ -342,7 +342,7 @@ internal sealed partial class Shell
 
     private async void Receive(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
-        if (_closing.IsCancellationRequested || !IsEnabled || !Trusted(args.Source) || sender != _web?.CoreWebView2) return;
+        if (_closing.IsCancellationRequested || _sessionBlocked || !IsEnabled || !Trusted(args.Source) || sender != _web?.CoreWebView2) return;
         string? id = null;
         string command = "";
         string json = args.WebMessageAsJson;

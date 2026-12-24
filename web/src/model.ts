@@ -131,6 +131,7 @@ export type Settings = {
   autoRestart: boolean
   gameExe: string
   launcherExe: string
+  sessionClean: boolean
   catalogUrl: string
   turnPixelsPerDegree: number
   miniPixelsPerMeter: number
@@ -431,6 +432,7 @@ export interface Commands {
   sessionCheck: [void, SessionCheck]
   sessionElevate: [void, boolean]
   sessionRepair: [void, SessionCheck]
+  sessionPrograms: [void, boolean]
   sessionRestore: [void, SessionCheck]
   sessionSwitch: [void, SessionCheck | true]
   sessionLaunch: [void, boolean]

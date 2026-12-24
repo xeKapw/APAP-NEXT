@@ -9,13 +9,38 @@ internal sealed partial class Shell
     private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task _background = Task.CompletedTask;
 
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    private static extern bool EnableWindow(nint window, bool enabled);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool IsWindowEnabled(nint window);
+
+    private bool _sessionBlocked;
+
+    internal void BlockSessionInput(bool blocked)
+    {
+        if (_sessionBlocked == blocked) return;
+        var window = new WindowInteropHelper(this).Handle;
+        if (window == 0) return;
+        _sessionBlocked = true;
+        // EnableWindow reports the previous disabled state, not success.
+        EnableWindow(window, !blocked);
+        int error = System.Runtime.InteropServices.Marshal.GetLastPInvokeError();
+        if (IsWindowEnabled(window) == blocked)
+        {
+            _sessionBlocked = !blocked;
+            throw new System.ComponentModel.Win32Exception(error == 0 ? 31 : error);
+        }
+        _sessionBlocked = blocked;
+    }
+
     internal void BeginSessionExit()
     {
         if (_closing.IsCancellationRequested) return;
-        try { IsEnabled = false; }
-        catch (System.ComponentModel.Win32Exception error) when (_workspace != null)
+        try { BlockSessionInput(true); }
+        catch (System.ComponentModel.Win32Exception error)
         {
-            _workspace.RecordSession($"exit.disable {Apap.Core.RecentLog.ExceptionDetail(error)}", true);
+            _workspace?.RecordSession($"exit.disable {Apap.Core.RecentLog.ExceptionDetail(error)}", true);
         }
         _workspace?.BeginShutdown();
         try { _closing.Cancel(); }
@@ -125,6 +150,12 @@ internal sealed partial class Shell
     {
         switch (command)
         {
+            case "sessionPrograms":
+                if (_workspace == null) throw new DataError("session.guard.busy");
+                var programs = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs");
+                System.IO.Directory.CreateDirectory(programs);
+                using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(programs)
+                    { UseShellExecute = true })) return true;
             case "sessionElevate":
                 if (_workspace == null) throw new DataError("session.guard.busy");
                 _repairing = true;

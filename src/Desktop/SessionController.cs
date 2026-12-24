@@ -506,7 +506,7 @@ internal sealed class SessionController(string root, string content)
             {
                 if (!connect && !WorkbenchDialog.Confirm(old, quit ? "session.quitTitle" : "session.disconnect",
                     T(quit ? "session.quit" : "session.end"), quit ? "session.quitAction" : "session.endAction")) return;
-                old.IsEnabled = false;
+                old.BlockSessionInput(true);
                 if (connect)
                 {
                     try
@@ -643,6 +643,8 @@ internal sealed class SessionController(string root, string content)
         }
         catch (Exception error)
         {
+            failure = true;
+            pending = $"{pending} sessionSwitch {RecentLog.ExceptionDetail(error)}".TrimStart();
             if (_closingShell != null && _childId > 0)
             {
                 await CloseWorker(progress);
@@ -665,7 +667,15 @@ internal sealed class SessionController(string root, string content)
             if (_shell == old)
             {
                 if (_quitting || _lost) _ = SwitchAsync(false);
-                else old.IsEnabled = true;
+                else
+                {
+                    try { old.BlockSessionInput(false); }
+                    catch (Win32Exception error)
+                    {
+                        _local?.RecordSession($"session.restore {RecentLog.ExceptionDetail(error)}", true);
+                        Report(old, error);
+                    }
+                }
             }
             else if (_quitting)
             {
@@ -679,6 +689,7 @@ internal sealed class SessionController(string root, string content)
     private static void Report(Window owner, Exception error)
     {
         string key = error is DataError problem ? problem.Key : error.Message.Split('\n')[0].Trim();
-        WorkbenchDialog.Notify(owner, "session.failed", T(key) == key ? T("session.failed") + " · " + error.GetType().Name : T(key));
+        WorkbenchDialog.Notify(owner, "session.failed", T(key) == key ? T("session.failed") + " · " + error.GetType().Name : T(key),
+            error is Win32Exception ? RecentLog.ExceptionDetail(error) : null);
     }
 }

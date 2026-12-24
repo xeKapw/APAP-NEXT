@@ -1,4 +1,5 @@
 using Apap.Core;
+using Apap.Games.AzurPromilia.Vision;
 using Apap.Plugins.JapaneseClient;
 using Apap.Games.AzurPromilia;
 
@@ -45,6 +46,31 @@ internal static partial class Program
             Check(ReferenceEquals(original, other.Resolve(original, atlas)), "no unverified origin");
 
         Check(DepartureCheck.LabelMatches(["测试首领"], "测试首领"), "exact boss label");
+        var hits = new Dictionary<string, PixelRect> { ["teleport"] = default };
+        var detail = new Scene(1, "ap.map", "ap.teleport", hits) { PanelLabels = ["：0．怯影之翼"] };
+        Check(DepartureCheck.Matches(detail, true), "fresh boss panel");
+        Check(!DepartureCheck.Matches(detail, false), "stale panel rejected");
+        hits["teleportTitle"] = default;
+        Check(DepartureCheck.Matches(detail with { PanelLabels = [] }, true), "ordinary panel without name");
+        foreach (var blocked in new[] { "transportCost", "danger", "customMarker" })
+        {
+            hits[blocked] = default;
+            Check(!DepartureCheck.Matches(detail, true), "reject " + blocked);
+            hits.Remove(blocked);
+        }
+        hits.Remove("teleport");
+        Check(!DepartureCheck.Matches(detail, true), "no teleport button");
+        var continuity = new PositionContinuity();
+        continuity.Reset(pin);
+        PositionCheck Sample(long ms, double? heading) => continuity.Check(new(ms, "ap.world", null,
+            new Dictionary<string, PixelRect>(), heading), ms, 1, 1, new(pin, .81, .2, false), 10, false);
+        Check(Sample(0, null) == PositionCheck.Missing && Sample(3300, null) == PositionCheck.Missing,
+            "briefly missing heading does not reopen map");
+        Check(Sample(3500, 10) == PositionCheck.Wait && Sample(4200, 11) == PositionCheck.Wait &&
+            Sample(5000, 12) == PositionCheck.Accept, "slow stable landing");
+        continuity.Reset(pin);
+        Check(Sample(0, null) == PositionCheck.Missing && Sample(5600, null) == PositionCheck.Relocate,
+            "missing landing heading has bounded wait");
         Check(DepartureCheck.LabelMatches(["測試首領"], "测试首领"), "traditional boss label on shared route");
         Check(DepartureCheck.LabelMatches(["0试首领"], "测试首领"), "boss label with icon-clipped first char");
         Check(DepartureCheck.LabelMatches(["0斗蜥"], "角斗蜥"), "3-char boss label with clipped first char");
