@@ -25,6 +25,9 @@ import './discovery.css'
 
 const sources = [{ key: 'patrol', title: t('find.patrol') }, { key: 'farm', title: t('find.farm') }] as const
 const scopes = [{ key: 'today', title: t('map.today') }, { key: 'all', title: t('history.all') }] as const
+const reviews = ['all', 'pending', 'caught', 'falsePositive'] as const
+type ReviewFilter = typeof reviews[number]
+function status(item: Discovery) { return item.review || 'pending' }
 const options = { special: true, egg: true, suspect: true, farmShiny: true, manual: true, image: true, player: true }
 const locatorLayers = { ...defaults, coverage: false, prediction: false, measured: false, rejoin: false, target: false }
 type CategoryFilter = 'all' | Category
@@ -68,6 +71,8 @@ function MapView({ atlas, switchTo, source, setSource }: {
   const [menu, setMenu] = useState(false)
   const [panel, open] = useState(true)
   const [selected, select] = useState<number>()
+  const [details, expand] = useState<number>()
+  const [review, setReview] = useState<ReviewFilter>('pending')
   const catalog = useKibo(atlas.id)
   const [marking, mark] = useState(false)
   const [position, setPosition] = useState<Point>()
@@ -87,9 +92,11 @@ function MapView({ atlas, switchTo, source, setSource }: {
   // 后端已经按自然日和目标证据合并。图层仅过滤，不再根据屏幕距离合并相邻目标。
   const visible = useMemo(() => local.filter(item => !item.unlocated && layers[markerType(item)] &&
     (!fromFarmShiny(item) || layers.farmShiny)), [local, layers])
-  const listed = useMemo(() => category === 'all'
+  const byKind = useMemo(() => category === 'all'
     ? local
     : local.filter(item => markerType(item) === category), [local, category])
+  const byReview = useMemo(() => review === 'all' ? local : local.filter(item => status(item) === review), [local, review])
+  const listed = category === 'all' ? byReview : byReview.filter(item => markerType(item) === category)
   const current = useMemo(() => local.find(item => item.id === selected), [local, selected])
 
   function center(point: Point) {
@@ -127,6 +134,8 @@ function MapView({ atlas, switchTo, source, setSource }: {
     const kind = markerType(item)
     closeCard()
     select(item.id)
+    expand(fromMap ? undefined : item.id)
+    if (fromMap && review !== 'all') setReview(status(item))
     open(true)
     setMenu(false)
     mark(false)
@@ -137,8 +146,8 @@ function MapView({ atlas, switchTo, source, setSource }: {
     focusItem(item)
   }
   function toggleRow(item: Discovery) {
-    if (selected === item.id) {
-      select(undefined)
+    if (selected === item.id && details === item.id) {
+      expand(undefined)
       setTarget(undefined)
     } else {
       choose(item)
@@ -189,9 +198,9 @@ function MapView({ atlas, switchTo, source, setSource }: {
     closeCard()
     setTarget(undefined)
   }
-  function count(kind: CategoryFilter) {
+  function count(kind: CategoryFilter, rows = local) {
     if (!ready) return '—'
-    return kind === 'all' ? local.length : local.filter(item => markerType(item) === kind).length
+    return kind === 'all' ? rows.length : rows.filter(item => markerType(item) === kind).length
   }
   function removeManual(item: Discovery) {
     void deleting.run(async () => {
@@ -231,7 +240,13 @@ function MapView({ atlas, switchTo, source, setSource }: {
     })
     observer.observe(row)
     return () => observer.disconnect()
-  }, [panel, selected, category, listed.length, discoveryTarget])
+  }, [panel, selected, details, category, review, listed.length, discoveryTarget])
+  useEffect(() => {
+    if (current && review !== 'all' && status(current) !== review) {
+      select(undefined)
+      setTarget(undefined)
+    }
+  }, [current, review])
   useEffect(() => { if (menu || marking) closeCard() }, [menu, marking])
   useEffect(() => {
     function close(e: KeyboardEvent) {
@@ -333,12 +348,17 @@ function MapView({ atlas, switchTo, source, setSource }: {
         </div>
         <div className="findings-panel-controls">
           <Segments label={t('history.scope')} value={allDates ? 'all' : 'today'} items={scopes} onChange={switchScope} />
+          <Segments label={t('find.reviewStatus')} value={review} onChange={setReview}
+            items={reviews.map(key => ({
+              key, title: t(key === 'all' ? 'history.all' : 'find.' + key) + ' ' +
+                (key === 'all' ? byKind.length : byKind.filter(item => status(item) === key).length),
+            }))}/>
           <div className="finding-category-tabs" role="tablist" aria-label={t('find.category')}>
             {filterTabs.filter(tab => source !== 'farm' || tab !== 'manual').map(tab => <button key={tab} type="button" role="tab" aria-selected={category === tab}
               className={tab} onClick={() => selectCategory(tab)}>
               {tab !== 'all' && <DiscoveryIcon kind={tab} />}
               <span>{t(tab === 'all' ? 'history.all' : 'discovery.' + tab)}</span>
-              <b>{count(tab)}</b>
+              <b>{count(tab, byReview)}</b>
             </button>)}
           </div>
         </div>
@@ -348,10 +368,11 @@ function MapView({ atlas, switchTo, source, setSource }: {
           listed.length ? <div className="finding-list" role="list">
             {listed.map(item => {
               const kind = markerType(item)
-              const expanded = selected === item.id
+              const highlighted = selected === item.id
+              const expanded = highlighted && details === item.id
               const title = item.encounter ? t(item.review ? 'find.reviewedAlert' : 'find.alert') : item.habitat?.label ? t(item.kind) + ' · ' + item.habitat.label : t(item.kind)
               return <div key={item.id} role="listitem"
-                className={'finding-item' + (expanded ? ' expanded' : '')}
+                className={'finding-item' + (highlighted ? ' highlighted' : '') + (expanded ? ' expanded' : '')}
                 ref={node => {
                   if (node) rowRefs.current.set(item.id, node)
                   else rowRefs.current.delete(item.id)
@@ -362,6 +383,7 @@ function MapView({ atlas, switchTo, source, setSource }: {
                     <DiscoveryIcon kind={kind} />
                     <div className="finding-row-text">
                       <strong className="line">{title}</strong>
+                      {item.eggThief && <small className="egg-source">{t('find.eggThief')}</small>}
                       <small className="line">{itemSubtitle(item, kind, relief, allDates)}</small>
                     </div>
                     <ChevronDown size={15} className="finding-row-chevron" />
@@ -381,8 +403,8 @@ function MapView({ atlas, switchTo, source, setSource }: {
             })}
           </div> :
           <Blank icon={MapPinned}
-            title={t(allDates ? 'history.emptyDiscoveries' : 'history.emptyToday')}
-            text={allDates ? t('history.emptyDiscoveriesInfo') : undefined} />}
+            title={t(local.length ? 'find.emptyReview' : allDates ? 'history.emptyDiscoveries' : 'history.emptyToday')}
+            text={!local.length && allDates ? t('history.emptyDiscoveriesInfo') : undefined} />}
       </div>
     </aside>}
     {position && <MarkDialog position={position} close={() => setPosition(undefined)} mapId={atlas.id} />}

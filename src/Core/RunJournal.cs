@@ -5,7 +5,14 @@ namespace Apap.Core;
 
 public sealed record HistoryRow(long Id, DateTimeOffset Time, string Plugin, string RouteName, string Status,
     int GoalIndex, int GoalCount, long DurationMs, string RouteId = "", string MapId = "", string Reason = "",
-    int CompletedActions = 0);
+    int CompletedActions = 0)
+{
+    public HistoryRow Finish(string status, ProgressView live, long durationMs, string reason) => this with
+    {
+        Status = status, DurationMs = durationMs, GoalIndex = live.GoalIndex, CompletedActions = live.CompletedActions,
+        Reason = status is "task.failed" or "task.unavailable" or "task.partial" ? reason : ""
+    };
+}
 public sealed record Discovery(long Id, DateTimeOffset Time, string Kind, WorldPoint Position,
     string MapId, string Source, string Detail, string? Review = null, string Plugin = "");
 public sealed record ResultPage<T>(long Total, IReadOnlyList<T> Items);
@@ -31,6 +38,7 @@ public sealed partial class RunJournal : IAsyncDisposable
     private readonly Channel<Action<SqliteConnection>> _pending = Channel.CreateBounded<Action<SqliteConnection>>(
         new BoundedChannelOptions(2048) { SingleReader = true, AllowSynchronousContinuations = false });
     private readonly Task _writer;
+    private Exception? _writeFailure;
     // Only the execution worker changes these totals. A following round sees queued writes immediately.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateOnly Day, int Count, long LastMs)> _completed = new();
 
@@ -113,6 +121,9 @@ public sealed partial class RunJournal : IAsyncDisposable
             if ((long)check.ExecuteScalar()! == 0)
                 Execute(db, $"ALTER TABLE runs ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0");
         }
+        // NULL means no terminal snapshot (older versions or a still-running attempt). Zero is a real count.
+        using (var check = Query(db, "SELECT count(*) FROM pragma_table_info('runs') WHERE name='completed_actions'"))
+            if ((long)check.ExecuteScalar()! == 0) Execute(db, "ALTER TABLE runs ADD COLUMN completed_actions INTEGER");
         // Recovery time is a conservative retention boundary, not measured task duration.
         Execute(db, "UPDATE runs SET status='task.interrupted', interrupted_at=$0 WHERE status='task.running'",
             DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
@@ -150,17 +161,44 @@ public sealed partial class RunJournal : IAsyncDisposable
 
     private async Task WriteLoop()
     {
-        using var db = Open();
-        await foreach (var write in _pending.Reader.ReadAllAsync().ConfigureAwait(false))
+        try
         {
-            try { write(db); }
-            catch (SqliteException error) { _log.Add("storage.writeFailed", error.SqliteErrorCode.ToString()); }
+            using var db = Open();
+            await foreach (var write in _pending.Reader.ReadAllAsync().ConfigureAwait(false))
+            {
+                try { write(db); }
+                catch (Exception error) when (error is SqliteException or System.Text.Json.JsonException
+                    or NotSupportedException or ArgumentException or DataError)
+                {
+                    Interlocked.CompareExchange(ref _writeFailure, error, null);
+                    _log.Add("storage.writeFailed", error is SqliteException sql ? sql.SqliteErrorCode.ToString() : error.GetType().Name);
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            _pending.Writer.TryComplete(error);
+            _log.Add("storage.writeFailed", RecentLog.ExceptionDetail(error));
+            throw;
         }
     }
 
-    private void Enqueue(Action<SqliteConnection> write)
+    private void Enqueue(Action<SqliteConnection> write, bool sample = false)
     {
-        if (!_pending.Writer.TryWrite(write)) _log.Add("storage.backlog");
+        if (_pending.Writer.TryWrite(write)) return;
+        if (!sample) Interlocked.CompareExchange(ref _writeFailure, new DataError("storage.backlog"), null);
+        _log.Add("storage.backlog");
+    }
+
+    // Only at attempt/batch boundaries and explicit barriers, never on the frame path.
+    private async ValueTask EnqueueAsync(Action<SqliteConnection> write, CancellationToken cancel = default)
+    {
+        try { await _pending.Writer.WriteAsync(write, cancel).ConfigureAwait(false); }
+        catch (ChannelClosedException error)
+        {
+            _log.Add("storage.writeFailed", error.GetType().Name);
+            throw new DataError("storage.writeFailed", error);
+        }
     }
 
     public ModuleLog[] FlowLogs(Guid flow, int page)
@@ -176,26 +214,40 @@ public sealed partial class RunJournal : IAsyncDisposable
         return items.ToArray();
     }
 
-    public void RecordModule(ModuleLog entry) => Enqueue(db => Execute(db,
-        "INSERT OR REPLACE INTO module_log VALUES ($0,$1,$2)", entry.AttemptId, entry.FlowId?.ToString(),
-        System.Text.Json.JsonSerializer.Serialize(entry, JsonFile.Options)));
-
     public Func<string>? CurrentProfile { get; init; }
     private string Profile => CurrentProfile?.Invoke() ?? "";
 
-    public void Begin(long id, string plugin, string name, int count, string routeId = "", string mapId = "", RunSlot slot = default)
+    internal ValueTask WriteAttemptAsync(HistoryRow run, RunSlot slot, ModuleLog? entry = null,
+        string? timingKey = null, CancellationToken cancel = default)
     {
-        long stamp = DateTimeOffset.Now.ToUnixTimeMilliseconds();
         string profile = Profile;
-        Enqueue(db => Execute(db, """
-            INSERT INTO runs (id,started,plugin,label,status,total,route_id,map_id,batch,slot,iteration,retry,profile)
-            VALUES ($0,$1,$2,$3,'task.running',$4,$5,$6,$7,$8,$9,$10,$11)
-            """, id, stamp, plugin, name, count, routeId, mapId, slot.Batch, slot.Index, slot.Round, slot.Retry, profile));
+        return EnqueueAsync(db =>
+        {
+            // Creation or cancellation may precede the first running row. Both terminal records commit together.
+            string? payload = entry == null ? null : System.Text.Json.JsonSerializer.Serialize(entry, JsonFile.Options);
+            using var tx = db.BeginTransaction();
+            using var save = Query(db, """
+                INSERT INTO runs (id,started,plugin,label,status,total,route_id,map_id,batch,slot,iteration,retry,profile,
+                    goal,duration,reason,timing_key,completed_actions)
+                VALUES ($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+                ON CONFLICT(id) DO UPDATE SET status=excluded.status,goal=excluded.goal,duration=excluded.duration,
+                    reason=excluded.reason,timing_key=excluded.timing_key,completed_actions=excluded.completed_actions
+                WHERE runs.status='task.running' AND excluded.status<>'task.running' AND runs.started=excluded.started
+                """, run.Id, run.Time.ToUnixTimeMilliseconds(), run.Plugin, run.RouteName, run.Status, run.GoalCount,
+                run.RouteId, run.MapId, slot.Batch, slot.Index, slot.Round, slot.Retry, profile, run.GoalIndex,
+                run.DurationMs, run.Reason, timingKey ?? "", entry?.CompletedActions);
+            save.Transaction = tx;
+            if (save.ExecuteNonQuery() != 1) throw new DataError("storage.writeFailed");
+            if (entry != null)
+            {
+                using var module = Query(db, "INSERT INTO module_log(attempt,flow,payload) VALUES ($0,$1,$2)",
+                    run.Id, entry.FlowId?.ToString(), payload);
+                module.Transaction = tx;
+                module.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }, cancel);
     }
-
-    public void Finish(long id, string status, int next, long durationMs, string reason = "", string? timingKey = null) => Enqueue(db =>
-        Execute(db, "UPDATE runs SET status=$1,goal=$2,duration=$3,reason=$4,timing_key=$5 WHERE id=$0",
-            id, status, next, durationMs, reason, timingKey ?? ""));
 
     public ILookup<string, long> RecentDurations(string plugin)
     {
@@ -211,7 +263,7 @@ public sealed partial class RunJournal : IAsyncDisposable
     }
 
     public void Sample(long run, TrackPoint point, long sequence) => Enqueue(db =>
-        Execute(db, "INSERT INTO samples(run,x,y,pulse,seq) VALUES($0,$1,$2,$3,$4)", run, point.X, point.Y, point.Pulse ? 1 : 0, sequence));
+        Execute(db, "INSERT INTO samples(run,x,y,pulse,seq) VALUES($0,$1,$2,$3,$4)", run, point.X, point.Y, point.Pulse ? 1 : 0, sequence), sample: true);
 
     // The route badges and resume switch share the latest finished attempt in the same local scan day.
     public Dictionary<string, bool> RouteResults(string plugin)
@@ -374,7 +426,7 @@ public sealed partial class RunJournal : IAsyncDisposable
             r.GetInt32(r.GetOrdinal("completed")));
 
     private const string RunsWithCounts =
-        "(SELECT runs.*, (SELECT count(*) FROM completions WHERE run=runs.id) AS completed FROM runs)";
+        "(SELECT runs.*, coalesce(completed_actions, (SELECT count(*) FROM completions WHERE run=runs.id)) AS completed FROM runs)";
 
     public ResultPage<HistoryRow> History(int page, int size, string? plugin = null, string? profile = null) =>
         plugin != null && profile != null

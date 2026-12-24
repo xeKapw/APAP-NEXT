@@ -23,7 +23,7 @@ public sealed partial class GameVision
         // The icon already locates a single line.
         var line = ReadModel(source, box, token, singleLine: true);
         if (line is [{ Score: >= .9 }] && MarkerGeometry.Parse(line, box, 1, maximum) is > 0 and var meters)
-            return (meters, "ppocrv5");
+            return (meters, "ppocrv6-small");
         // Foliage and the flag's lower chevron can append a glyph after the unit.
         // Require a complete, high-confidence second read with the same number and unit.
         if (kind == "pin" && line is [var original])
@@ -33,7 +33,7 @@ public sealed partial class GameVision
             var retry = ReadModel(source, tight, token, singleLine: true);
             if (retry is [{ Score: >= .9 }] && MarkerGeometry.Parse(retry, tight, 1, maximum) is > 0 and var tentative &&
                 MarkerGeometry.ConfirmsDistance(original.Text, tentative))
-                return (tentative, "ppocrv5-tight");
+                return (tentative, "ppocrv6-small-tight");
         }
 
         token.ThrowIfCancellationRequested();
@@ -41,7 +41,7 @@ public sealed partial class GameVision
         // Against foliage the recognizer may see extra digits. Keep the complete white
         // text footprint, including the leading digit and unit, before trying system OCR.
         if (ReadWhite(patch, maximum, token) is > 0 and var white)
-            return (white, "ppocrv5-white");
+            return (white, "ppocrv6-small-white");
         // Keep the system reader's input at least as large as a doubled 1080p crop.
         double scale = Math.Max(2, 72d / box.Height);
         int width = (int)Math.Round(box.Width * scale), height = (int)Math.Round(box.Height * scale);

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
-import { appendJobs, compile, copy, flatten, fromJob, insert, readWorkflow, row, valid, workflowFile } from '../src/workflowPlan.ts'
+import { appendJobs, compile, copy, flatten, fromJob, insert, playlistForExport, readWorkflow, row, valid, workflowFile } from '../src/workflowPlan.ts'
 
 const plan = (...rows) => ({ name: 'test', id: 'plan', rows })
 const check = (...rows) => valid({ plans: [plan(...rows)], selected: 'plan' })
@@ -176,6 +176,71 @@ test('import preserves job options and inserts before shutdown only in the selec
   assert.equal(extra.plans[1].rows.at(-2).enabled, false)
 })
 
+test('playlist origin follows each copied step and expanded job, not the plugin or active version', () => {
+  const first = { id: 'demo', version: '1.0.0' }
+  const next = { ...first, version: '2.0.0' }
+  const egg = { plugin: 'egg', category: 'felis', routeId: '', rounds: 1, resume: false }
+  const data = appendJobs({ plans: [plan(row('egg'))], selected: 'plan' },
+    [{ ...egg, sourcePack: first }, { ...egg, sourcePack: next }])
+  const local = JSON.parse(JSON.stringify(data)).plans[0]
+  local.rows.push(copy(local.rows[1]), { ...row('farm'), farmRoutes: ['a', 'b'], sourcePack: next })
+  assert.ok(check(...local.rows))
+  const { jobs } = compile(local, [], '')
+  assert.deepEqual(jobs.map(j => j.plugin), ['egg', 'egg', 'egg', 'egg', 'farm', 'farm'])
+  assert.deepEqual(jobs.map(j => j.sourcePack), [undefined, first, next, first, next, next])
+})
+
+test('playlist batches keep their order, boundaries and timing, independent of the live farm selection', () => {
+  const sourcePack = { id: 'demo', version: '1.0.0' }
+  const base = { plugin: 'farm_shiny', routeId: '', rounds: 3, intervalSec: 12, resume: false, sourcePack }
+  const batches = [{ ...base, lines: ['b', 'a'], routeId: 'unused' }, { ...base, lines: ['a'], rounds: 2, intervalSec: 45 }]
+  const data = appendJobs({ plans: [plan()], selected: 'plan' }, batches)
+  batches[0].lines.reverse()
+  const local = JSON.parse(JSON.stringify(data)).plans[0]
+  assert.ok(check(...local.rows))
+  assert.equal(local.rows.length, 2)
+  assert.equal(local.rows[0].route, '')
+  const live = { lines: [{ id: 'other', mapId: 'felis' }], loop: { rounds: 0, settings: { scan: true } } }
+  const { jobs, workflow } = compile(local, [], '', [], live)
+  assert.deepEqual(jobs.map(j => [j.lines, j.rounds, j.intervalSec, j.sourcePack]),
+    [[['b', 'a'], 3, 12, sourcePack], [['a'], 2, 45, sourcePack]])
+  assert.deepEqual(workflow.groups.map(g => g.steps[0].count), [1, 1])
+  assert.deepEqual(jobs[0].farmSettings, live.loop.settings)
+  const shared = readWorkflow(JSON.stringify(workflowFile(local, '')), []).plan
+  assert.deepEqual(compile(shared, [], '').jobs.map(j => j.lines), [['b', 'a'], ['a']])
+  const exported = playlistForExport(shared, [], [{ id: 'a' }, { id: 'b' }], [], live.loop)
+  assert.deepEqual(exported.routes.map(r => r.id), ['b', 'a'])
+  assert.ok(exported.jobs.every(j => !j.sourcePack && !j.farmSettings))
+  assert.throws(() => playlistForExport(local, [], [{ id: 'b' }], live.lines, live.loop), /wf.missingRoutes/)
+})
+
+test('invalid or lost playlist batches cannot fall back to checked farm lines', () => {
+  const task = { ...row('farm_shiny'), sourcePack: { id: 'demo', version: '1.0' }, rounds: 1 }
+  const live = { lines: [{ id: 'other', mapId: 'felis' }], loop: { rounds: 1 } }
+  assert.throws(() => compile(plan(task), [], '', [], live), /pack.routeUnavailable/)
+  assert.throws(() => workflowFile(plan(task), ''), /pack.routeUnavailable/)
+  assert.throws(() => compile(plan({ ...task, lines: ['a'], rounds: 0 }), [], '', [], live), /wf.farmShinyUnbounded/)
+  for (const lines of [[], ['a', 'a'], [''], [1], Array.from({ length: 257 }, (_, i) => String(i))])
+    assert.ok(!check({ ...task, lines }))
+  assert.ok(!check({ ...task, lines: ['a'], intervalSec: 86401 }))
+  assert.ok(!check({ ...row('patrol'), lines: ['a'] }))
+})
+
+test('workflow exchange omits origin; playlist keeps it until the host checks embedded routes', () => {
+  const sourcePack = { id: 'sample', version: '1.2.3' }
+  const task = { ...row('hatch'), sourcePack }
+  const nested = plan({ ...row('loop'), body: [{ ...row('condition'), body: [task], alternate: [copy(task)] }] })
+  const file = workflowFile(nested, '')
+  assert.equal(file.version, 3)
+  assert.ok(!JSON.stringify(file).includes('sourcePack'))
+  assert.ok(!flatten(readWorkflow(JSON.stringify(file), []).plan.rows).some(r => r.sourcePack))
+  assert.equal(workflowFile(plan(task), '').version, 1)
+  assert.deepEqual(playlistForExport(plan(task), [], [], [], { rounds: 1 }).jobs[0].sourcePack, sourcePack)
+  assert.equal(flatten(nested.rows).filter(r => r.sourcePack).length, 2)
+  file.plan.rows[0].body[0].alternate[0].sourcePack = sourcePack
+  assert.throws(() => readWorkflow(JSON.stringify(file), []), /wf.badFile/)
+})
+
 test('shared workflows preserve settings, isolate IDs and require shutdown opt-in', () => {
   const task = { ...row('patrol'), route: 'route-7', map: 'area', skip: true, gap: 20, repeats: 3, confirm: true }
   const group = { ...row('loop'), body: [task, { ...row('wait'), enabled: false }] }
@@ -285,4 +350,21 @@ test('v3 preserves farm options and variable links in a nested alternative, igno
   loaded.rows[1].body[0].enabled = false
   assert.equal(flatten(loaded.rows, true).some(r => r.kind === 'farm'), false)
   assert.equal(compile(loaded, [], '').jobs.length, 1)
+})
+
+test('egg selection preserves the map, fixed nests and optional suspects through exchange', () => {
+  const selected = { ...row('egg'), map: 'felis', targets: ['promilia:101:egg:150217'], rescan: true }
+  const saved = readWorkflow(JSON.stringify(workflowFile(plan(row('egg'), selected), '')), []).plan
+  const { jobs } = compile(saved, [], '')
+  assert.equal(jobs[0].category, 'sprout-valley')
+  assert.equal(jobs[0].targets, undefined)
+  assert.equal(jobs[0].rescan, false)
+  assert.equal(jobs[1].category, 'felis')
+  assert.equal(jobs[1].plugin, 'egg')
+  assert.equal(fromJob(jobs[1]).rescan, true)
+  assert.deepEqual(fromJob(jobs[1]).targets, selected.targets)
+  assert.ok(!check({ ...selected, targets: [] }))
+  assert.ok(!check({ ...selected, targets: ['a', 'a'] }))
+  assert.ok(!check({ ...selected, map: 'other' }))
+  assert.ok(!check({ ...selected, route: 'unrelated' }))
 })

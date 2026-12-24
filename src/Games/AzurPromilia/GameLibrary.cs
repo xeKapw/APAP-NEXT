@@ -67,7 +67,7 @@ public sealed class GameLibrary
     }
 
     public GameLibrary(string home, string contentRoot, Version version, string locale, RecentLog log,
-        Action<Job> validateJob)
+        Action<Job> validateJob, Action<PackManifest> checkState)
     {
         _home = home;
         _clientLocale = locale;
@@ -94,7 +94,7 @@ public sealed class GameLibrary
         {
             try { Inspect(pack, path); }
             catch (OpenCVException e) { throw new DataError("pack.manifest", e); }
-        }, log, _clientLocale);
+        }, log, checkState, _clientLocale);
         Reload();
     }
 
@@ -237,6 +237,14 @@ public sealed class GameLibrary
             return jobs.Select(j => PlaylistRoutes.Open(j, id)).ToArray();
         }
         throw new DataError("pack.missing");
+    }
+
+    public Job CheckPlaylistSource(Job job)
+    {
+        if (job.SourcePack is not { } source) return job;
+        if (Workshop.PlaylistManifest(source) is not { } manifest) return job with { SourcePack = null };
+        PlaylistRoutes.CheckVersion(job, manifest, Workshop.ActiveVersion(source.Id));
+        return job;
     }
 
     public void SelectMap(string id)
@@ -525,7 +533,11 @@ public sealed class GameLibrary
         if (jobs.Length is 0 or > 256) throw new DataError("error.queue");
         var members = new Dictionary<string, byte[]>();
         var names = new Dictionary<string, string>();
-        foreach (var job in jobs) _validateJob(job);
+        foreach (var job in jobs)
+        {
+            _validateJob(job);
+            CheckPlaylistSource(job);
+        }
         string map = PlaylistRoutes.Map(jobs, id => Get(id));
         string locale = "common";
         // Every line goes into the pack once, under a name of its own.

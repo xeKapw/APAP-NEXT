@@ -1,0 +1,139 @@
+{
+  "id": "egg99-101-11",
+  "name": "城邦 10 执言者祭坛 · 默认路线2",
+  "mapId": "felis",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 1114.265288,
+      "y": 636.419799,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth",
+      "teleport": {
+        "x": 1114.265288,
+        "y": 636.419799
+      },
+      "interaction": "TP · 执言者祭坛"
+    },
+    {
+      "x": 1041.502036,
+      "y": 644.583867,
+      "kind": "pass",
+      "radius": 3.8,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -3.03,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1026.656718,
+      "y": 667.843449,
+      "kind": "pass",
+      "radius": 3.8,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1036.86024,
+      "y": 782.545798,
+      "kind": "pass",
+      "radius": 3.8,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -0.63,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1150.157392,
+      "y": 753.290595,
+      "kind": "pass",
+      "radius": 3.8,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -1.763,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1310.850469,
+      "y": 612.395274,
+      "kind": "pass",
+      "radius": 3.8,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1386.844987,
+      "y": 572.056558,
+      "kind": "pass",
+      "radius": 3.8,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -4.708,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1406.367169,
+      "y": 546.711021,
+      "kind": "pass",
+      "radius": 3.8,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1270.258737,
+      "y": 532.944416,
+      "kind": "pass",
+      "radius": 3.8,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1237.829638,
+      "y": 457.20804,
+      "kind": "pass",
+      "radius": 3.8,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 3.43,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1207.739561,
+      "y": 419.066841,
+      "kind": "pass",
+      "radius": 3.8,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 3.177,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1142.175484,
+      "y": 564.355762,
+      "kind": "stop",
+      "radius": 3.8,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

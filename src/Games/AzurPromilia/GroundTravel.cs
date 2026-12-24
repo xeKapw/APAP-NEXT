@@ -114,6 +114,7 @@ public sealed partial class GroundTravel : IRouteTravel
         if (route.Flight && (Spatial || Mixed) && game.FlightTerrainFor(atlas) is { } terrain)
         {
             _movement.Terrain = terrain;
+            _movement.MixedFlight = Mixed;
             _return = new(game, _movement.Terrain, _movement, _planner, _position);
         }
         _anchors = Mixed ? [] : route.Points.Where(p => p.Teleport.HasValue).DistinctBy(p => p.Teleport).ToArray();
@@ -130,6 +131,7 @@ public sealed partial class GroundTravel : IRouteTravel
         var point = localStop ?? _route.Points[index];
         if (point.Teleport != null) _rotation.ResetGround();
         _target = point;
+        _lowerForLanding = false;
         _legMeters = null;
         _planner.Layers?.Target(point.Teleport != null, point.Teleport != null ? point.Height : null);
         _descentStop = null;
@@ -392,6 +394,9 @@ public sealed partial class GroundTravel : IRouteTravel
         }
         _missingFlightAt = 0;
         if (RecoverEscape(here, target, scene, run) is { } escape) return escape;
+        if (Mixed && !Spatial && !_checkedLeg && scene.Flying && !scene.InCombat && !inRadius &&
+            target is { Travel: Travel.Air, AltitudeSeconds: 0 } && !_vertical.Pending)
+            target = PrepareTransfer(target, here, run);
         if (Spatial && _vertical.Pending && _goalZ is double goal &&
             _height?.Read(run.NowMs).Z is double z && _vertical.Reached(goal - z))
         {
@@ -605,35 +610,6 @@ public sealed partial class GroundTravel : IRouteTravel
                 _atDestination = false;
                 return Arrival.Approaching;
         }
-    }
-
-    private double? ReferenceZ(long now) => _height?.Read(now).Z ?? _plannedZ;
-
-    private void CheckLeg(Waypoint target, WorldPoint here, long now)
-    {
-        _checkedLeg = true;
-        if (_index == 0 || _localStop || target.StationaryAltitude || target.Vertical is not { } vertical ||
-            _goalZ is not double goal || ReferenceZ(now) is not double start || Math.Abs(goal - start) <= vertical.Tolerance) return;
-        double distance = here.DistanceTo(target.Position);
-        if (distance < target.Radius + 5 || distance > 1280) return;
-        if (_game.Spatial.Peak(here, target.Position) is not double peak) return;
-        _legStart = here;
-        _ridge = peak + 6;
-        _movingLimit = VerticalMotion.MovingLimit(start, goal, peak, vertical.Tolerance);
-        // Keep the measured arrival gate until the moving action has fully covered the leg.
-        if (_movingLimit != null)
-        {
-            _descentStop = target with { Kind = WaypointKind.Stop };
-            _canContinue = false;
-        }
-    }
-
-    private bool OnLeg(WorldPoint here, WorldPoint end)
-    {
-        double dx = end.X - _legStart.X, dy = end.Y - _legStart.Y;
-        double x = here.X - _legStart.X, y = here.Y - _legStart.Y;
-        double t = Math.Clamp((x * dx + y * dy) / (dx * dx + dy * dy), 0, 1);
-        return Math.Pow(x - dx * t, 2) + Math.Pow(y - dy * t, 2) <= 25;
     }
 
     // One fixed-time moving action per leg. Never let a vertical key outlive forward input.

@@ -1,0 +1,99 @@
+{
+  "id": "egg99-101-02",
+  "name": "城邦 02 融冬湖 · 默认路线2",
+  "mapId": "felis",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 907.874386,
+      "y": 528.602393,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth",
+      "teleport": {
+        "x": 907.874386,
+        "y": 528.602393
+      },
+      "interaction": "TP · 融冬湖"
+    },
+    {
+      "x": 834.352216,
+      "y": 488.705006,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 1.059,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 765.285426,
+      "y": 556.049881,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -0.656,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 866.893236,
+      "y": 597.039004,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 900.373336,
+      "y": 595.444622,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 948.781862,
+      "y": 569.218683,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 981.661954,
+      "y": 487.875771,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1081.262585,
+      "y": 399.646224,
+      "kind": "stop",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

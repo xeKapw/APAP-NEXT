@@ -4,10 +4,10 @@ import {
   RotateCcw, Route, ScanLine, Search, Settings2, Shield, SquareStack, X,
 } from 'lucide-react'
 import { desktop, request, useActive } from './bridge'
-import type { Work } from './model'
+import type { Work, WorkflowResult } from './model'
 import { t } from './text'
 import { Blank, Caption, Dialog, Fact, IconButton, Loading, notify, report, useAction, type Icon } from './ui'
-import { useWorkspace } from './workspace'
+import { useWorkspace, workflowResult } from './workspace'
 import './workshop.css'
 
 const types: Record<string, Icon> = { route: Route, map: Map, visual: ScanLine, playlist: SquareStack, strategy: Shield }
@@ -28,6 +28,13 @@ function WorkDetails({ work, busy, change, exportVersion }: {
   const { id, remoteVersion, active } = work
   const Glyph = types[work.type] ?? Boxes
   const action = t(local(work) ? 'workshop.deactivate' : 'workshop.unsubscribe')
+  async function appendPlaylist() {
+    const started = performance.now()
+    const jobs = await request('playlist', { id })
+    let result: WorkflowResult = 'failed'
+    try { result = enqueue(jobs) ? 'ok' : 'memoryOnly' }
+    finally { workflowResult(started, result, jobs.length, jobs[0].sourcePack) }
+  }
   return <>
     <div className="panel stack page-scroll">
       <section className="panel-section stack">
@@ -40,7 +47,7 @@ function WorkDetails({ work, busy, change, exportVersion }: {
         {work.type === 'strategy' && <small>{t('workshop.strategyNote')}</small>}
         {active && work.type === 'route' && <small>{t('workshop.copyToLocal')}</small>}
         {active && work.type === 'playlist' && <button className="button primary" disabled={readonly || playlist.busy || busy}
-          onClick={() => playlist.run(async () => { enqueue(await request('playlist', { id })) })}>
+          onClick={() => playlist.run(appendPlaylist)}>
           <SquareStack size={16} />{t('wf.append')}
         </button>}
         {work.available && <button className="button primary" disabled={busy || readonly}

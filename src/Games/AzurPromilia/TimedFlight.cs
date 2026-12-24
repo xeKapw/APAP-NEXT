@@ -38,8 +38,13 @@ public sealed partial class TimedFlight : IRouteTravel
     private bool _localStop;
     public bool HasLayers => _planner.Layers != null;
 
-    public TimedFlight(GameSession game, AtlasInfo atlas, Route route)
+    private readonly bool _knownDeparture;
+
+    public TimedFlight(GameSession game, AtlasInfo atlas, Route route) : this(game, atlas, route, null) { }
+
+    internal TimedFlight(GameSession game, AtlasInfo atlas, Route route, double? originZ)
     {
+        _knownDeparture = originZ.HasValue;
         _game = game;
         _rotation = new(game.Settings.SwitchParty, game.Settings.SwitchSeconds, game.Settings.PartyKeys);
         _position = new Positioning(game);
@@ -64,6 +69,7 @@ public sealed partial class TimedFlight : IRouteTravel
                 ? node.LandingAltitude : null;
             _height.Restore(_terrain.Origin(first.Position, marker), 0);
         }
+        if (originZ.HasValue) _height.Restore(originZ, 0);
         _anchors = route.Points.Where(p => p.Teleport.HasValue).DistinctBy(p => p.Teleport).ToArray();
     }
 
@@ -114,7 +120,7 @@ public sealed partial class TimedFlight : IRouteTravel
         {
             if (point.Teleport != null) _rotation.ResetGround();
             _game.Scanner?.Reset();
-            _position.Reset(point.Teleport, lastMeasured, point);
+            _position.Reset(point.Teleport, lastMeasured, point, requireTeleport: _knownDeparture && point.Teleport.HasValue);
         }
         if (point.Teleport is { } a) _used.Add(a);
         _continuity = _game.Discontinuity;

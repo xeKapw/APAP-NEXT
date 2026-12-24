@@ -11,7 +11,21 @@ internal sealed class FlightTerrain(AtlasInfo atlas, NavMeshPack mesh, LayerGrid
     internal WorldPoint SceneAt(WorldPoint p) => mesh.WorldToScene(atlas, p);
     internal double Distance(WorldPoint a, WorldPoint b) => SceneAt(a).DistanceTo(SceneAt(b));
 
-    internal WorldPoint[]? Bypass(WorldPoint from, WorldPoint to, double altitude)
+    internal (double Stop, double Moving)? Uphill(WorldPoint from, WorldPoint to, double start)
+    {
+        if (!CanAdjust(from, start, start + 1)) return null;
+        var a = SceneAt(from);
+        var b = SceneAt(to);
+        double length = a.DistanceTo(b);
+        return FlightClearance.Uphill(start, length, (t, side) =>
+        {
+            var p = Geometry.Lerp(a, b, t);
+            var sample = World(p.X - side * (b.Y - a.Y) / length, p.Y + side * (b.X - a.X) / length);
+            return mesh.TerrainAt(atlas, sample, grid);
+        });
+    }
+
+    internal WorldPoint[]? Bypass(WorldPoint from, WorldPoint to, double altitude, FlightBlock? block)
     {
         var start = CellAt(from);
         var end = CellAt(to);
@@ -24,11 +38,11 @@ internal sealed class FlightTerrain(AtlasInfo atlas, NavMeshPack mesh, LayerGrid
         {
             var p = CellAt(Geometry.Lerp(from, to, i / distance));
             var t = mesh.TerrainAt(atlas, World(p.X, p.Z), grid);
-            if (t.BlocksCruise(altitude)) { knownBlock = true; break; }
+            if (block?.Covers(p) == true || t.BlocksCruise(altitude)) { knownBlock = true; break; }
         }
         if (!knownBlock) return null;
         var path = FlightClearance.Preview(start, end, altitude,
-            c => FlightClearance.Top(atlas, mesh, grid, c), levelOnly: true);
+            c => FlightClearance.Top(atlas, mesh, grid, c), levelOnly: true, block: block);
         if (path == null) return null;
         List<WorldPoint> line = [from];
         // Follow the farthest visible bend. Check the actual fractional endpoints too.
@@ -37,7 +51,7 @@ internal sealed class FlightTerrain(AtlasInfo atlas, NavMeshPack mesh, LayerGrid
         for (int i = 0; i < path.Count - 1;)
         {
             int next = path.Count - 1;
-            while (next > i && !ClearChord(line[^1], Point(next), altitude)) next--;
+            while (next > i && !ClearChord(line[^1], Point(next), altitude, block: block)) next--;
             if (next == i || i == 0 && next == path.Count - 1) return null;
             line.Add(Point(next));
             i = next;
@@ -46,25 +60,42 @@ internal sealed class FlightTerrain(AtlasInfo atlas, NavMeshPack mesh, LayerGrid
         return line.ToArray();
     }
 
-    internal bool ClearChord(WorldPoint a, WorldPoint b, double altitude, bool includeNeighbors = true)
+    internal bool ClearChord(WorldPoint a, WorldPoint b, double altitude, bool includeNeighbors = true, FlightBlock? block = null)
     {
+        double ceiling = altitude - FlightClearance.Margin(block);
         int count = Math.Max(1, (int)Math.Ceiling(Distance(a, b) * 2));
         Cell? last = null;
         for (int i = 0; i <= count; i++)
         {
             var p = Geometry.Lerp(a, b, i / (double)count);
-            if (!(mesh.TerrainAt(atlas, p, grid).FlightTop <= altitude - 6)) return false;
+            if (!(mesh.TerrainAt(atlas, p, grid).FlightTop <= ceiling)) return false;
             // An authored leg follows its existing line. A new bypass also needs room for bends.
             if (!includeNeighbors) continue;
             var cell = CellAt(p);
             if (last == cell) continue;
             last = cell;
-            for (int x = -1; x <= 1; x++)
-                for (int y = -1; y <= 1; y++)
-                    if (!(FlightClearance.Top(atlas, mesh, grid, cell + new Cell(x, y)) <= altitude - 6))
-                        return false;
+            if (!ClearAround(cell, ceiling, block)) return false;
         }
         return true;
+    }
+
+    private bool ClearAround(Cell cell, double ceiling, FlightBlock? block)
+    {
+        for (int x = -1; x <= 1; x++)
+        for (int y = -1; y <= 1; y++)
+        {
+            var neighbor = cell + new Cell(x, y);
+            if (block?.Covers(neighbor) == true || !(FlightClearance.Top(atlas, mesh, grid, neighbor) <= ceiling))
+                return false;
+        }
+        return true;
+    }
+
+    internal double? LandingDelta(WorldPoint here, double z)
+    {
+        if (Floor(here) is not double floor || z - floor <= 14) return null;
+        double goal = floor + 8;
+        return CanAdjust(here, z, goal) && ClearAround(CellAt(here), goal - 6, null) ? goal - z : null;
     }
 
     internal Cell CellAt(WorldPoint p)

@@ -61,8 +61,8 @@ public sealed class Patrol : IActivity
         var point = _route.Points[current];
         if (!_targetSet)
         {
-            run.Update(run.Live with { GoalIndex = _next, Target = point.Position,
-                Prediction = null, Rejoin = null, Status = "patrol.target" });
+            run.Stage(run.Live with { GoalIndex = _next, Target = point.Position,
+                Prediction = null, Rejoin = null, Status = "patrol.target" }, $"{_next + 1}/{Count}");
             var previous = _next == 0 ? null : _route.Points[(_next - 1) % _route.Points.Length];
             if (!Route.GroundLeg(previous, point, _route.Points[0].Layer) &&
                 !(_levelFlight && Route.LevelFlightLeg(previous, point, _route.Points[0].Layer)))
@@ -98,7 +98,7 @@ public sealed class Patrol : IActivity
         if (!confirmed) _skipped++;
         _next++;
         _targetSet = false;
-        run.Log.Add(confirmed ? "patrol.reached" : "patrol.skipped", _next.ToString());
+        run.Stage(confirmed ? "patrol.reached" : "patrol.skipped", _next.ToString());
         run.Update(run.Live with { GoalIndex = _next, Target = null, Prediction = null, Rejoin = null });
         if (_next < Count) return StepResult.Continue;
         run.Submit(Spec, OutputField.Skipped, _skipped);

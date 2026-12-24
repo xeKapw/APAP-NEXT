@@ -8,7 +8,8 @@ export function clearSelection(routes: Summary[], checked: string[], hidden: str
 
 export function sortedRoutes(rows: Summary[], order: string[] = []) {
   const priority = new Map(order.map((id, index) => [id, index]))
-  const group = (r: Summary) => r.name.split(' · ')[1] || r.source
+  // The original built-in patrol set has no suffix and comes before named sets.
+  const group = (r: Summary) => r.name.split(' · ')[1] || (r.source === 'builtin' ? '' : r.source)
   return rows.slice().sort((a, b) =>
     (priority.get(a.id) ?? Infinity) - (priority.get(b.id) ?? Infinity) ||
     group(a).localeCompare(group(b), 'zh-CN') || a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))

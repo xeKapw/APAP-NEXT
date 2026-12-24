@@ -19,6 +19,10 @@
     <Compile Include="../src/Games/AzurPromilia/Base/Recovery.cs" Link="Base/Recovery.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Base/Confirm.cs" Link="Base/Confirm.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/BossOutcome.cs" Link="BossOutcome.cs" />
+    <Compile Include="../src/Plugins/EggThief/EggTargets.cs" Link="Eggs/EggTargets.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Vision/EggWords.cs" Link="Eggs/EggWords.cs"/>
+    <Compile Include="../src/Plugins/EggThief/EggOrder.cs" Link="Eggs/EggOrder.cs"/>
+    <Compile Include="../src/Plugins/EggThief/FineApproach.cs" Link="Eggs/FineApproach.cs"/>
     <Compile Include="../src/Plugins/Farm/BossCamp.cs" Link="BossCamp.cs" />
     <Compile Include="../src/Games/AzurPromilia/SweepCircuit.cs" Link="SweepCircuit.cs" />
     <Compile Include="../src/Plugins/ShinyFarm/StationCooldowns.cs" Link="StationCooldowns.cs" />
@@ -76,6 +80,7 @@
     <Compile Include="../src/Games/AzurPromilia/FlightSpeed.Vertical.cs" Link="FlightSpeed.Vertical.cs"/>
     <Compile Include="../src/Games/AzurPromilia/LegacyFlight.cs" Link="LegacyFlight.cs"/>
     <EmbeddedResource Include="../src/Games/AzurPromilia/flightCalibration.json" LogicalName="flightCalibration.json"/>
+    <Compile Include="../src/Games/AzurPromilia/LevelCruise.cs" Link="LevelCruise.cs"/>
     <Compile Include="../src/Games/AzurPromilia/FlightPlanner.cs" Link="FlightPlanner.cs"/>
     <Compile Include="../src/Games/AzurPromilia/FlightLayers.cs" Link="FlightLayers.cs"/>
     <Compile Include="../src/Plugins/DailyChests/ChestContracts.cs" Link="DailyChests/ChestContracts.cs"/>

@@ -41,14 +41,14 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
         _boss = cooldowns.ShinyBoss(point);
         if (_boss == null)
         {
-            if (point.Station is { Mode: "boss", Combat: "s" }) run.Log.Add("farm.noBoss", $"#{Reached + 1}");
+            if (point.Station is { Mode: "boss", Combat: "s" }) run.Stage("farm.noBoss", $"#{Reached + 1}");
             return false;
         }
         string subject = FarmStation.BossSubject(route.MapId, _boss.Id);
         var now = DateTimeOffset.Now;
         var prior = run.Journal.Completions(subject, GameDay.Of(now.LocalDateTime));
         int today = prior.Count;
-        run.Log.Add("farm.boundBoss", $"#{Reached + 1} · {_boss.Label} · {today}");
+        run.Stage("farm.boundBoss", $"#{Reached + 1} · {_boss.Label} · {today}");
         bool full = point.Station!.DailyFull(today);
         if (!full && run.CompletedHere(run.Live.GoalIndex, subject) < point.Station.BossCampKills)
         {
@@ -56,7 +56,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
             if (left > 0) _bossDue = run.NowMs + left;
             return false;
         }
-        run.Log.Add(full ? "farm.dailyFull" : "farm.campDone", $"{subject} · {today}");
+        run.Stage(full ? "farm.dailyFull" : "farm.campDone", $"{subject} · {today}");
         return true;
     }
 
@@ -66,7 +66,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
         var point = route.Points[Reached];
         if (!cooldowns.AtBoss(point, _boss, fix.Hit) || !cooldowns.AtBoss(point, _boss, fix.End))
         {
-            run.Log.Add("farm.bossPending");
+            run.Stage("farm.bossPending");
             return false;
         }
         string subject = FarmStation.BossSubject(route.MapId, _boss.Id);
@@ -76,7 +76,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
         if (!point.Station.DailyFull(today) && run.CompletedHere(run.Live.GoalIndex, subject) < point.Station.BossCampKills)
             _bossDue = run.NowMs + (long)(point.Station.BossRespawnS * 1000);
         _freshKill = true;
-        run.Log.Add("farmShiny.bossKill", $"#{Reached + 1} · {_boss.Label} · {today}");
+        run.Stage("farmShiny.bossKill", $"#{Reached + 1} · {_boss.Label} · {today}");
         return true;
     }
 
@@ -88,7 +88,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
         if (until == 0) return;
         if (anchor.Station!.Combat == "s") run.Journal.NoteCleared(FarmBatch.Id, route.Id, anchor.Position);
         var key = anchor.Station.Combat == "normal" ? "farm.normalCooldown" : "farm.sCooldown";
-        run.Log.Add(key, $"#{Reached + 1} {anchor.PointId} · {(until - now + 999) / 1000}s");
+        run.Stage(key, $"#{Reached + 1} {anchor.PointId} · {(until - now + 999) / 1000}s");
         run.Journal.NoteCooldown(FarmBatch.Id, route.Id, anchor.Position, key);
         onCleared(anchor.Position, until);
     }
@@ -155,18 +155,18 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
             {
                 if (now >= _bossDue) run.Status("farm.probe");
                 if (now < _bossDue + 10000) return FarmStep.Running;
-                run.Log.Add("farm.noRespawn", _boss.Label);
+                run.Stage("farm.noRespawn", _boss.Label);
                 run.Update(run.Live with { WaitUntilMs = 0 });
                 _bossDue = 0;
                 return FinishCommand(frame, run, cancel);
             }
-            run.Log.Add("farm.respawned", _boss.Label);
+            run.Stage("farm.respawned", _boss.Label);
             _bossDue = 0;
         }
         if (!_started)
         {
             _started = true;
-            run.Log.Add("farmShiny.mixedStep", $"#{Reached + 1} {route.Points[Reached].PointId} {action.Kind}");
+            run.Stage("farmShiny.mixedStep", $"#{Reached + 1} {route.Points[Reached].PointId} {action.Kind}");
             run.Update(run.Live with { Target = point.Position, WaitUntilMs = 0 });
             switch (action.Kind)
             {
@@ -224,15 +224,14 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
                 if (limit == StationLimit.Hard)
                 {
                     run.Release();
-                    run.Status("farm.boundary");
-                    run.Log.Add("farm.boundary", measured.DistanceTo(anchor.Position).ToString("F1"));
+                    run.Stage(run.Live with { Status = "farm.boundary" }, measured.DistanceTo(anchor.Position).ToString("F1"));
                     return FarmStep.Review;
                 }
                 if (onRing && limit == StationLimit.Soft)
                 {
                     _refreshAt = null;
                     _stops = [];
-                    run.Log.Add("farm.back", measured.DistanceTo(anchor.Position).ToString("F1"));
+                    run.Stage("farm.back", measured.DistanceTo(anchor.Position).ToString("F1"));
                     ReturnToCenter(run);
                     return FarmStep.Running;
                 }
@@ -269,7 +268,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
                     run.Release();
                     _sweep = null;
                     if (remaining > 0)
-                        run.Log.Add("farm.skipCooldown", $"#{Reached + 1} {point.PointId} · {(remaining + 999) / 1000}s");
+                        run.Stage("farm.skipCooldown", $"#{Reached + 1} {point.PointId} · {(remaining + 999) / 1000}s");
                     _commands = [.. MixedRoute.Commands(route, Reached, skipStation: true, healedAt: healing?.Pin)];
                 }
             }
@@ -301,7 +300,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
                 _normal.Dispose();
                 _normal = null;
                 _sweep = NewCircuit();
-                run.Log.Add("farm.retryPoint", $"#{Reached + 1}");
+                run.Stage("farm.retryPoint", $"#{Reached + 1}");
                 return FarmStep.Running;
             }
             if (result == StepResult.Review) return FarmStep.Review;
@@ -393,7 +392,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
         _commands = [];
         Reached++;
         Departed |= Reached > 1;
-        run.Log.Add("farm.point", Reached.ToString());
+        run.Stage("farm.point", Reached.ToString());
         run.Update(run.Live with { GoalIndex = engine.GoalOffset + Reached, Target = null, Prediction = null,
             Rejoin = null, WaitUntilMs = 0 });
         if (Reached < route.Points.Length) return FarmStep.Running;
@@ -415,7 +414,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
             return;
         }
         _nextStop = 0;
-        run.Log.Add("farm.retryPoint", $"#{Reached + 1}");
+        run.Stage("farm.retryPoint", $"#{Reached + 1}");
         ReturnToCenter(run, HomeLeg.Retry);
     }
 
@@ -440,7 +439,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
                 MixedRoute.EndsAtStation(route, Reached, lastLine))
             {
                 run.Release();
-                run.Log.Add("farm.sweepFinish");
+                run.Stage("farm.sweepFinish");
                 return false;
             }
             ReturnToCenter(run);

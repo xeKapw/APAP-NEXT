@@ -32,7 +32,7 @@ internal sealed partial class Workbench
     }
 
     private ResultPage<MappedDiscovery> MappedDiscoveries(int page, int size) =>
-        _kiboResources.MapPage(Discoveries(), page, size, KiboCatalog);
+        WithEggReceipts(_kiboResources.MapPage(Discoveries(), page, size, KiboCatalog));
 
     private KiboInfo KiboDetail(string mapId, long id)
     {

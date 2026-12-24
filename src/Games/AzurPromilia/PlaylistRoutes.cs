@@ -15,7 +15,7 @@ internal static class PlaylistRoutes
     // Only the exported copy drops local overrides. Older packs may still supply them on open.
     public static Job Bind(Job job, Func<string, string> bind) => Remap(job with
     {
-        Party = null, FarmSettings = null,
+        Party = null, FarmSettings = null, SourcePack = null,
         RouteId = job.Plugin == RoutePurpose.FarmShiny ? "" : job.RouteId
     }, bind);
 
@@ -27,8 +27,18 @@ internal static class PlaylistRoutes
         _ => job
     };
 
-    public static Job Open(Job job, string packId) => Remap(job, id => Embedded(id)
-        ? PackageKey("workshop-" + packId, id["routes/".Length..]) : id);
+    public static Job Open(Job job, string packId) => Remap(job, id => Embedded(id) ? EmbeddedKey(packId, id) : id);
+
+    private static string EmbeddedKey(string packId, string path) => PackageKey("workshop-" + packId, path["routes/".Length..]);
+
+    // Route IDs survive an upgrade. Only copied jobs still using an embedded line require the original release.
+    public static void CheckVersion(Job job, PackManifest source, string? activeVersion)
+    {
+        if (source.Version == activeVersion) return;
+        var ids = RoutePurpose.Named(job);
+        if (ids.Length > 0 && source.Files.Keys.Any(path => Embedded(path) && ids.Contains(EmbeddedKey(source.Id, path))))
+            throw new DataError("pack.routeUnavailable");
+    }
 
     private static bool Embedded(string id) => id.StartsWith("routes/", StringComparison.Ordinal);
 

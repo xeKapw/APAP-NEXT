@@ -55,6 +55,10 @@ public static class SessionEnvironment
         List<SessionEnvironmentItem> items = [system, new("admin", admin, Reason: "session.adminRequired"), new("child", child), new("term", term),
             new("schedule", schedule), new("gpu", gpu), new("host", host), new("runtime", runtime)];
         if (!connected) items.Add(new("startup", startup, Reason: startup ? null : "session.startupPending"));
+        SessionEnvironmentItem? slot = null;
+        if (!connected && admin && term && system.Ok)
+            Read(() => (slot = SessionExit.SlotProblem()) == null);
+        if (slot != null) items.Add(slot);
         string? warning = null;
         bool restore = Read(() =>
         {
@@ -66,7 +70,7 @@ public static class SessionEnvironment
         });
         bool fix = system.Ok && !(child && term && schedule && gpu && startup);
         if (fix && !term && !Read(LocalOnly)) error ??= "session.remotePolicy";
-        bool canChange = admin && warning == null && (startup || (host && runtime));
+        bool canChange = admin && slot == null && warning == null && (startup || (host && runtime));
         return new(canChange && fix && error == null,
             canChange && (restore || (!startup && error == null)), items, error, warning);
     }
@@ -140,9 +144,8 @@ public static class SessionEnvironment
                 return before with { Error = "session.adminRequired" };
             if (restore ? !before.CanRestore : !before.CanRepair) return before;
             // With child sessions disabled Windows can return ERROR_NOT_FOUND and the empty sentinel.
-            if (!SessionExit.TryChild(out uint id))
-                return before with { Error = "session.checkFailed" };
-            if (id != uint.MaxValue) return before with { Error = "session.busy" };
+            if (SessionExit.SlotProblem() is { } problem)
+                return before with { CanRepair = false, CanRestore = false, Items = [.. before.Items, problem] };
 
             // Only the verified host understands lease ownership and the original per-user backups.
             if (!StartupRestored())

@@ -1,0 +1,119 @@
+{
+  "id": "egg99-100-11",
+  "name": "谷地 11 帝那图姆 · 默认路线2",
+  "mapId": "sprout-valley",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 629.380493,
+      "y": 624.840571,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth",
+      "teleport": {
+        "x": 629.380493,
+        "y": 624.840571
+      },
+      "interaction": "TP · 帝那图姆"
+    },
+    {
+      "x": 623.548302,
+      "y": 601.469051,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 6.065,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 705.517459,
+      "y": 466.441234,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 552.910763,
+      "y": 525.250481,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 460.676579,
+      "y": 660.223091,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -1.63,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 470.369401,
+      "y": 694.431416,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -1.612,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 517.354994,
+      "y": 739.00151,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 617.335831,
+      "y": 735.123697,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 676.983275,
+      "y": 704.600283,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 1.585,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 773.310482,
+      "y": 662.383128,
+      "kind": "stop",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

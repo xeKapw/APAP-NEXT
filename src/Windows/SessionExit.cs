@@ -22,6 +22,53 @@ public static class SessionExit
 
     internal static bool ChildSlotEmpty() => TryChild(out uint id) && id == uint.MaxValue;
 
+    // Diagnostic only: even two empty enumerations cannot release a Windows child slot.
+    public static SessionEnvironmentItem? SlotProblem()
+    {
+        ChildSlot? previousSample = null;
+        while (true)
+        {
+            if (!TryChild(out uint id)) return new("slot", false, Reason: "session.checkFailed");
+            if (id == uint.MaxValue) return null;
+            using var self = System.Diagnostics.Process.GetCurrentProcess();
+            int parent = self.SessionId;
+            if (id is 0 or > int.MaxValue || parent <= 0 || id == parent)
+                return new("slot", false, $"SID={id}", Reason: "session.checkFailed");
+            int sessions = WTSEnumerateSessionsW(0, 0, 1, out var rows, out int count)
+                ? Count<SessionInfo>(rows, count, parent, (int)id) : -1;
+            int processes = WTSEnumerateProcessesW(0, 0, 1, out rows, out count)
+                ? Count<ProcessInfo>(rows, count, parent, (int)id) : -1;
+            var sample = new ChildSlot(id, sessions, processes);
+            if (previousSample == null && sample.Missing)
+            {
+                previousSample = sample;
+                Thread.Sleep(500); // Only on the background check, never in the capture loop.
+                continue;
+            }
+            string reason = sample.Reason(previousSample);
+            if (!TryChild(out uint current)) reason = "session.checkFailed";
+            else if (current != id) reason = "session.slotChanging";
+            return new("slot", false, $"SID={id} sessions={sessions} processes={processes}", Reason: reason);
+        }
+    }
+
+    private static int Count<T>(nint rows, int count, int parent, int target) where T : struct
+    {
+        try
+        {
+            bool sawParent = false;
+            int matches = 0, size = Marshal.SizeOf<T>();
+            for (int i = 0; i < count; i++)
+            {
+                int id = Marshal.ReadInt32(rows, i * size);
+                sawParent |= id == parent;
+                if (id == target) matches++;
+            }
+            return sawParent ? matches : -1;
+        }
+        finally { WTSFreeMemory(rows); }
+    }
+
     internal static void Remember(int id)
     {
         if (id <= 0 || owned != null || previous.ContainsKey(id)) return;

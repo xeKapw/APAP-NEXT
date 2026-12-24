@@ -96,10 +96,11 @@ export function Progress({ data, preview = false }: { data: Snapshot; preview?: 
       {data.millProgress.recipe != null && t('recipe.' + data.millProgress.recipe) + ' · '}
       {t('home.millProgress', { n: data.millProgress.completed, all: data.millProgress.total, slots: data.millProgress.occupied })}
     </small>}
-    {data.plugin === 'farm' && <small>{t('farm.count', { n:data.completedActions ?? 0 })}{!data.status.startsWith('nav.returnManual') && ' · ' + t(data.status)}
+    {data.plugin === 'farm' && <small>{t('farm.confirmedCount', { n:data.completedActions ?? 0 })}{!data.status.startsWith('nav.returnManual') && ' · ' + t(data.status)}
       {data.status === 'farm.respawn' && !!data.remainingSeconds && t('farm.remaining', {sec:data.remainingSeconds})}
     </small>}
     {data.plugin === 'farm_shiny' && !data.status.startsWith('nav.returnManual') && <small>{t(data.status)}</small>}
+    {data.plugin === 'egg' && <small>{t('egg.collected', { n: data.completedActions ?? 0 })} · {t(data.status)}</small>}
     {data.plugin === 'hatch' && <div className="stack"><small>{t(data.status)}</small><NestTimes data={data} /></div>}
     {data.goalCount > 0 && <div className="h-stack">
       <progress aria-label={t('task.progress')} className="fill" value={current} max={data.goalCount} />

@@ -5,6 +5,7 @@
     <AssemblyName>APAP-NEXT</AssemblyName>
     <RootNamespace>Apap.Desktop</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>../../web/public/brand/star.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Core/Core.csproj"/>
@@ -16,6 +17,7 @@
     <ProjectReference Include="../Plugins/Rewards/Rewards.csproj"/>
     <ProjectReference Include="../Plugins/Home/Home.csproj"/>
     <ProjectReference Include="../Plugins/DailyChests/DailyChests.csproj"/>
+    <ProjectReference Include="../Plugins/EggThief/EggThief.csproj"/>
     <ProjectReference Include="../Plugins/ShinyFarm/ShinyFarm.csproj"/>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
     <Content Include="../../web/src/engine-zh.json" Link="content/ui/engine-zh.json" CopyToOutputDirectory="PreserveNewest"/>

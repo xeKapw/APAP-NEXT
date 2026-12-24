@@ -1,0 +1,109 @@
+{
+  "id": "egg99-101-07",
+  "name": "城邦 07 缤纷巡游团 · 默认路线2",
+  "mapId": "felis",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 517.546114,
+      "y": 1024.179525,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth",
+      "teleport": {
+        "x": 517.546114,
+        "y": 1024.179525
+      },
+      "interaction": "TP · 缤纷巡游团"
+    },
+    {
+      "x": 534.351068,
+      "y": 996.637906,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 3.203,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 544.433029,
+      "y": 1036.097656,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 452.134964,
+      "y": 1207.961302,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 562.797425,
+      "y": 1232.53959,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -0.757,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 643.491306,
+      "y": 1151.733983,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 688.729646,
+      "y": 1133.41069,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.462,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 685.262847,
+      "y": 1220.272184,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -3.449,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 681.309051,
+      "y": 1282.96237,
+      "kind": "stop",
+      "radius": 3.8,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

@@ -78,7 +78,7 @@ public sealed class Rewards(GameSession game, string category) : IActivity
         {
             _clicks++;
             _claimedAt = run.NowMs;
-            run.Status("reward.check");
+            run.Stage(run.Live with { Status = "reward.check" }, $"page={_page} attempt={_clicks}");
             return StepResult.Continue;
         }
         if (run.NowMs - _openedAt < 8000) return StepResult.Continue;
@@ -92,8 +92,7 @@ public sealed class Rewards(GameSession game, string category) : IActivity
         _result = result;
         _claimedAt = 0;
         run.Journal.RecordCycle(_page, GameDay.Today, result, replaceExisting: result == "reward.received");
-        run.Update(run.Live with { GoalIndex = 1, Status = result });
-        run.Log.Add(result);
+        run.Stage(run.Live with { GoalIndex = 1, Status = result, CompletedActions = result == "reward.received" ? 1 : 0 }, $"page={_page}");
     }
 
     public void Dispose() => game.Dispose();

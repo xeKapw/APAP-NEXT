@@ -1,0 +1,59 @@
+{
+  "id": "egg99-101-14",
+  "name": "城邦 13 丰饶谷地 · 默认路线2",
+  "mapId": "felis",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 433.61782,
+      "y": 649.13712,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth",
+      "teleport": {
+        "x": 433.61782,
+        "y": 649.13712
+      },
+      "interaction": "TP · 丰饶谷地"
+    },
+    {
+      "x": 456.24992,
+      "y": 664.141066,
+      "kind": "pass",
+      "radius": 4.0,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 455.280611,
+      "y": 719.040964,
+      "kind": "pass",
+      "radius": 4.0,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 2.506,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 419.160562,
+      "y": 697.200935,
+      "kind": "stop",
+      "radius": 4.0,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

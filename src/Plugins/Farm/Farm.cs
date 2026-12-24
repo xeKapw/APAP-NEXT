@@ -125,8 +125,8 @@ public sealed class Farm : IActivity
         cancel.ThrowIfCancellationRequested();
         if (!_logged)
         {
-            run.Log.Add("farm.begin", $"{_route.Name} · smart={_job.FarmSettings?.Smart ?? _job.Smart} · soft={_job.Soft} · hard={_job.Hard} · dwell={_job.Dwell} · collect={_job.Collect}");
-            if (_job.DeathRetryCount > 0 && _route.HealingPin(null) == null) run.Log.Add("farm.noHealingPin");
+            run.Stage("farm.begin", $"{_route.Name} · smart={_job.FarmSettings?.Smart ?? _job.Smart} · soft={_job.Soft} · hard={_job.Hard} · dwell={_job.Dwell} · collect={_job.Collect}");
+            if (_job.DeathRetryCount > 0 && _route.HealingPin(null) == null) run.Stage("farm.noHealingPin");
             _logged = true;
         }
         if (_healing != null) return await HealAsync(frame, run, cancel).ConfigureAwait(false);
@@ -149,7 +149,7 @@ public sealed class Farm : IActivity
             {
                 _sweep!.BeginLeg(run.NowMs);
                 local = _sweep.Destination();
-                if (extra) run.Log.Add("farm.sweepCheck", $"({local.X:F1}, {local.Y:F1})");
+                if (extra) run.Stage("farm.sweepCheck", $"({local.X:F1}, {local.Y:F1})");
             }
             run.Update(run.Live with { Target = local?.Position ?? point.Position, WaitUntilMs = 0,
                 Status = returning ? "farm.returnCenter" : extra ? "farm.sweepCheck" :
@@ -197,7 +197,7 @@ public sealed class Farm : IActivity
                 }
                 if (_camp is { } camp && camp.Expired(run.NowMs) && !_game.BossInView)
                 {
-                    run.Log.Add("farm.noRespawn", camp.Subject);
+                    run.Stage("farm.noRespawn", camp.Subject);
                     return FinishCamp(run);
                 }
                 if (_camp is { } visit)
@@ -212,7 +212,7 @@ public sealed class Farm : IActivity
                         visit.Turns = 0;
                         _until = run.NowMs + dwell;
                         run.Update(run.Live with { WaitUntilMs = 0 });
-                        run.Log.Add("farm.respawned", visit.Subject);
+                        run.Stage("farm.respawned", visit.Subject);
                     }
                     if (!visit.Waiting && run.NowMs >= _until) return FinishCamp(run);
                     run.Status(visit.Waiting ? run.NowMs < visit.Due ? "farm.respawn" : "farm.probe" : "farm.waiting");
@@ -280,7 +280,7 @@ public sealed class Farm : IActivity
                 if (arrival == Arrival.Skip)
                 {
                     if (!sweep.Extra) return StepResult.Unavailable;
-                    run.Log.Add("farm.sweepSkipped");
+                    run.Stage("farm.sweepSkipped");
                     sweep.Returning = true;
                 }
                 else if (!_game.InStationBattle && _travel.Measured.HasValue && sweep.Expired(run.NowMs))
@@ -288,12 +288,12 @@ public sealed class Farm : IActivity
                     run.Release();
                     _travel.Reobserve();
                     sweep.Returning = true;
-                    run.Log.Add(sweep.VisitElapsed(run.NowMs) ? "farm.visitElapsed" : "farm.sweepElapsed");
+                    run.Stage(sweep.VisitElapsed(run.NowMs) ? "farm.visitElapsed" : "farm.sweepElapsed");
                 }
                 else if (sweep.NeedsJoin && !_game.InStationBattle && _travel.Measured is { } fix)
                 {
                     sweep.Rejoin(fix);
-                    run.Log.Add("farm.sweepJoin", $"({fix.X:F1}, {fix.Y:F1}) → ({sweep.Target.X:F1}, {sweep.Target.Y:F1})");
+                    run.Stage("farm.sweepJoin", $"({fix.X:F1}, {fix.Y:F1}) → ({sweep.Target.X:F1}, {sweep.Target.Y:F1})");
                 }
                 else if (arrival == Arrival.Confirmed)
                 {
@@ -307,7 +307,7 @@ public sealed class Farm : IActivity
                 }
                 if (sweep.Returning && arrival != Arrival.Skip && sweep.CanFinishAt(_travel.Measured, run.NowMs))
                 {
-                    run.Log.Add("farm.sweepFinish");
+                    run.Stage("farm.sweepFinish");
                     return AdvancePoint(run, Arrival.Confirmed);
                 }
                 if (sweep.Returning) _game.EndStation(returning: true);
@@ -341,8 +341,7 @@ public sealed class Farm : IActivity
                 _yaw = null;
                 _turns = 0;
                 _turned = 0;
-                run.Status("farm.waiting");
-                run.Log.Add("farm.waiting", $"#{index+1} · {dwell/1000}s · {soft}/{hard}m");
+                run.Stage(run.Live with { Status = "farm.waiting" }, $"#{index+1} · {dwell/1000}s · {soft}/{hard}m");
                 _until = run.NowMs + dwell;
                 return StepResult.Continue;
             }
@@ -356,7 +355,7 @@ public sealed class Farm : IActivity
         if (arrival == Arrival.Approaching) return StepResult.Continue;
         if (arrival == Arrival.Unavailable) return StepResult.Unavailable;
         _continuous = arrival == Arrival.Confirmed && !finishCamp;
-        if (!finishCamp && !_borrowed) run.Log.Add(_continuous ? "farm.point" : "patrol.skipped", (_next+1).ToString());
+        if (!finishCamp && !_borrowed) run.Stage(_continuous ? "farm.point" : "patrol.skipped", (_next+1).ToString());
         _hint = arrival == Arrival.Confirmed ? run.Live.Pose : null;
         if (arrival == Arrival.Skip) _missed++;
         if (_camp != null && _next >= _camp.End) _camp = null;
@@ -378,11 +377,10 @@ public sealed class Farm : IActivity
         string offset = run.Live.Pose?.DistanceTo(anchor.Position).ToString("F1") ?? "";
         if (limit == StationLimit.Hard)
         {
-            run.Status("farm.boundary");
-            run.Log.Add("farm.boundary", offset);
+            run.Stage(run.Live with { Status = "farm.boundary" }, offset);
             return StepResult.Review;
         }
-        run.Log.Add("farm.back", offset);
+        run.Stage("farm.back", offset);
         if (Sweeping) _sweep!.Interrupted();
         _game.EndStation(returning: true);
         _scan.Clear();
@@ -458,7 +456,7 @@ public sealed class Farm : IActivity
         _continuous = _target = false;
         _travel.Reobserve();
         run.Update(run.Live with { GoalIndex = _borrowed ? run.Live.GoalIndex : _next, Target = null, Prediction = null, Rejoin = null });
-        run.Log.Add(restart ? "farm.retryStart" : "farm.retryPoint", $"{_revivals + _heals}/3 · #{_next + 1}");
+        run.Stage(restart ? "farm.retryStart" : "farm.retryPoint", $"{_revivals + _heals}/3 · #{_next + 1}");
         return StepResult.Continue;
     }
 
@@ -480,9 +478,9 @@ public sealed class Farm : IActivity
                 var now = DateTimeOffset.Now;
                 var prior = run.Journal.Completions(_camp.Subject, GameDay.Of(now.LocalDateTime));
                 _camp.ResumeWait(run.NowMs, now.ToUnixTimeMilliseconds() - prior.LastMs);
-                run.Log.Add("farm.boundBoss", $"#{index + 1} · {entry.Label} · {site.DistanceTo(anchor.Position):F1} m · {prior.Count}");
+                run.Stage("farm.boundBoss", $"#{index + 1} · {entry.Label} · {site.DistanceTo(anchor.Position):F1} m · {prior.Count}");
             }
-            else run.Log.Add(area.Mode == "boss" ? "farm.noBoss" : "farm.ordinary", $"#{index + 1}");
+            else run.Stage(area.Mode == "boss" ? "farm.noBoss" : "farm.ordinary", $"#{index + 1}");
         }
     }
 
@@ -492,7 +490,7 @@ public sealed class Farm : IActivity
         int today = run.CompleteAction(_borrowed ? run.Live.GoalIndex : _next, camp.Subject, now);
         camp.FreshKill = true;
         camp.Kills++;
-        run.Log.Add("farm.bossKill", $"{camp.Subject} · {camp.Kills}/{camp.Area.BossCampKills} · {today}");
+        run.Stage("farm.bossKill", $"{camp.Subject} · {camp.Kills}/{camp.Area.BossCampKills} · {today}");
         camp.ResumeWait(run.NowMs, 0);
         _game.WatchStation(camp.Anchor, camp.Done(today) ? null : camp.Site, camp.ObserveAfter);
         if (!camp.Reached) return StepResult.Continue;
@@ -512,9 +510,8 @@ public sealed class Farm : IActivity
     {
         run.Release();
         _until = camp.Due + 10000;
-        run.Update(run.Live with { Status = "farm.respawn", WaitUntilMs = camp.Due, Target = camp.Site,
-            Prediction = null, Rejoin = null });
-        run.Log.Add("farm.respawn", $"{camp.Subject} · {Math.Max(0, camp.Due - run.NowMs) / 1000d:F1} s");
+        run.Stage(run.Live with { Status = "farm.respawn", WaitUntilMs = camp.Due, Target = camp.Site,
+            Prediction = null, Rejoin = null }, $"{camp.Subject} · {Math.Max(0, camp.Due - run.NowMs) / 1000d:F1} s");
         return StepResult.Continue;
     }
 
@@ -524,7 +521,7 @@ public sealed class Farm : IActivity
         run.Release();
         int today = Today(run, camp);
         if (camp.Done(today))
-            run.Log.Add(camp.DailyFull(today) ? "farm.dailyFull" : "farm.campDone", $"{camp.Subject} · {today}");
+            run.Stage(camp.DailyFull(today) ? "farm.dailyFull" : "farm.campDone", $"{camp.Subject} · {today}");
         _until = 0;
         _next = camp.End;
         _travel.Reobserve();

@@ -1,0 +1,49 @@
+{
+  "id": "egg99-100-17",
+  "name": "谷地 17 幽湾白陵西段 · 默认路线2",
+  "mapId": "sprout-valley",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 991.072136,
+      "y": 272.920913,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth",
+      "teleport": {
+        "x": 991.072136,
+        "y": 272.920913
+      },
+      "interaction": "TP · 幽湾白陵"
+    },
+    {
+      "x": 980.001321,
+      "y": 346.000533,
+      "kind": "pass",
+      "radius": 7.0,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 4.049,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 749.001034,
+      "y": 380.000575,
+      "kind": "stop",
+      "radius": 8.0,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

@@ -62,7 +62,7 @@ internal static class DepartureCheck
         });
     }
 
-    private static bool Names(string text, string name)
+    internal static bool Names(string text, string name)
     {
         int allowed = name.Length >= 3 ? 1 : 0;
         for (int i = 0; i + name.Length <= text.Length; i++)

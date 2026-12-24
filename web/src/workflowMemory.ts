@@ -36,12 +36,21 @@ export function history(): RecordLine[] {
   return []
 }
 let recorded = ''
+let retired = ''
 export let historyError = false
 export function recordEnd(snapshot: Snapshot) {
-  const { workflow, state, status } = snapshot
-  const revision = workflow && workflow.id + ':' + (workflow.report?.cancelled ?? 0)
-  if (!workflow || !revision || revision === recorded || state === 'running' || state === 'paused') return
+  const { workflow, state, status, stoppedFlow } = snapshot
+  if (stoppedFlow && retired !== stoppedFlow.id) {
+    retired = stoppedFlow.id
+    saveEnd(stoppedFlow, 'stopped', 'task.stopped')
+  }
+  if (!workflow || state === 'running' || state === 'paused') return
+  const revision = workflow.id + ':' + (workflow.report?.recent?.[0]?.attemptId ?? 0)
+  if (revision === recorded) return
   recorded = revision
+  saveEnd(workflow, state, status)
+}
+function saveEnd(workflow: NonNullable<Snapshot['workflow']>, state: Snapshot['state'], status: string) {
   const items = history().filter(item => item.id !== workflow.id)
   try {
     localStorage.setItem(historyKey, JSON.stringify([{ ...workflow, report: workflow.report && { ...workflow.report, recent: undefined }, state, status }, ...items.slice(0, 99)]))

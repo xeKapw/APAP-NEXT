@@ -1,0 +1,101 @@
+{
+  "id": "egg99-101-17",
+  "name": "城邦 16 炎鬃霸主 · 默认路线2",
+  "mapId": "felis",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 989.021551,
+      "y": 1482.887585,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth",
+      "teleport": {
+        "x": 1009.42152,
+        "y": 1457.312745
+      },
+      "interaction": "Boss · 炎鬃霸主",
+      "bossName": "炎鬃霸主",
+      "bossLocale": "zh-CN"
+    },
+    {
+      "x": 960.207779,
+      "y": 1512.718257,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 1.089,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 910.079338,
+      "y": 1443.190265,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 885.164286,
+      "y": 1415.007314,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -2.205,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 854.437159,
+      "y": 1397.677984,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 807.395532,
+      "y": 1416.035808,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 799.193985,
+      "y": 1393.968001,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 808.514517,
+      "y": 1224.265702,
+      "kind": "stop",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

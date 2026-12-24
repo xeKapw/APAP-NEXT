@@ -4,6 +4,13 @@ import { test } from 'node:test'
 import { sortedRoutes, restoreOrder, selectRoutes, reorderRoutes } from '../src/map/routeOrder.ts'
 
 const ids = ['a1', 'b1', 'a2', 'b2', 'a3', 'a4', 'a5']
+test('original patrol group precedes numbered Low20 lines unless reordered', () => {
+  const lines = ['谷地 11 · 默认路线2', '001', '谷地 02 · 默认路线2'].map((name, i) =>
+    ({ id: String(i), name, source: 'builtin' }))
+  assert.deepEqual(sortedRoutes(lines).map(r => r.id), ['1', '2', '0'])
+  assert.deepEqual(sortedRoutes(lines, ['0', '1']).map(r => r.id), ['0', '1', '2'])
+})
+
 const rows = ids.map((id, i) => ({
   id, name: i + ' · ' + (i < 3 ? 'A' : 'B'), mapId: id[0], previewOnly: id === 'a5', source: 'local',
 }))

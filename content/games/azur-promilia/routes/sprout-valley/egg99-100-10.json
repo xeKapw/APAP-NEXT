@@ -1,0 +1,129 @@
+{
+  "id": "egg99-100-10",
+  "name": "谷地 10 唤雷遗迹 · 默认路线2",
+  "mapId": "sprout-valley",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 1161.951147,
+      "y": 490.960308,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth",
+      "teleport": {
+        "x": 1161.951147,
+        "y": 490.960308
+      },
+      "interaction": "TP · 唤雷遗迹"
+    },
+    {
+      "x": 1241.306822,
+      "y": 592.98906,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 5.372,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1234.551747,
+      "y": 638.921216,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1139.827989,
+      "y": 549.131339,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1084.394712,
+      "y": 463.037055,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1012.499364,
+      "y": 443.934492,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 6.826,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1049.45056,
+      "y": 429.46957,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -6.186,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1147.165164,
+      "y": 424.708883,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1225.122796,
+      "y": 423.867634,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -0.703,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1234.679784,
+      "y": 400.599111,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1240.382825,
+      "y": 384.102936,
+      "kind": "stop",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

@@ -51,7 +51,7 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
             int next = _restarts > 0 || _healing != null ? _index : _index + 1;
             while (next < lines.Count && _held.Contains(lines[next].Id))
             {
-                run.Log.Add("farmShiny.avoided", LineDetail(next));
+                run.Stage("farmShiny.avoided", LineDetail(next));
                 next++;
             }
             if (next >= lines.Count)
@@ -62,7 +62,7 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
             // Each line counts its goals from where the lines before it stopped.
             if (_restarts == 0 && _healing == null) _goals += _finished;
             run.Update(new(GoalIndex: _goals, CompletedActions: run.Live.CompletedActions, ActiveLine: lines[next].Id));
-            run.Log.Add("farmShiny.lineStart", $"run={run.Id} map={MapId} offset={_goals} {LineDetail(next)}");
+            run.Stage("farmShiny.lineStart", $"map={MapId} offset={_goals} {LineDetail(next)}");
             var game = session();
             bool last = run.LastInBatch && !lines.Skip(next + 1).Any(l => !_held.Contains(l.Id));
             try { line = _line = new FarmLine(lines[next], game, journal, shots, atlas, station, cooldowns, onCleared, _goals, _healing, last); }
@@ -76,7 +76,7 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
             if (line.HealingRetry is { Restoring: true } || ++_restarts <= 3)
             {
                 _healing = line.HealingRetry;
-                run.Log.Add(_healing == null ? "farm.retryStart" : "farm.retryHeal", $"retry={_restarts} {LineDetail(_index)}");
+                run.Stage(_healing == null ? "farm.retryStart" : "farm.retryHeal", $"retry={_restarts} {LineDetail(_index)}");
                 _finishedFrame = frame?.Sequence;
                 line.Dispose();
                 _line = null;
@@ -87,7 +87,7 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
         }
         if (result is StepResult.Continue or StepResult.Review) return result;
         if (result != StepResult.Done)
-            run.Log.Add("farmShiny.lineFailed", $"run={run.Id} result={result} reached={line.Reached}/{line.Count} {LineDetail(_index)}");
+            run.Stage("farmShiny.lineFailed", $"result={result} reached={line.Reached}/{line.Count} {LineDetail(_index)}");
         _restarts = 0;
         _finishedFrame = frame?.Sequence;
         // A line that gave up counts the goals it dealt with, not the ones it never flew to.

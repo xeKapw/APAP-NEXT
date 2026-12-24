@@ -62,6 +62,34 @@ internal static partial class Program
             "003 stale ground peak alone cannot trigger a detour");
         Check(new TerrainColumn([], 203, 204, null, false, true).BlocksCruise(201),
             "solid rising terrain triggers bypass");
+        var low = new TerrainColumn([new(100, 3, 0)], 10, 10, null, false, true);
+        var high = new TerrainColumn([new(300, 3, 0)], 30, 30, null, false, true);
+        var cliff = new TerrainColumn([], null, 42, null, false, true);
+        Check(FlightClearance.Uphill(16, 100, (t, _) => t < .8 ? low : high) is { Stop: 0, Moving: 20 } &&
+            FlightClearance.Uphill(16, 100, (t, side) => t == .2 && side == 1 ? cliff : t < .8 ? low : high)
+                is { Stop: 25, Moving: 7 }, "side clearance and an early cliff reserve stationary height before forward lift");
+        Check(FlightClearance.Uphill(16, 100, (_, _) => low) == null &&
+            FlightClearance.Uphill(16, 100, (t, _) => t < .8 ? low : high with { Layers = [] }) == null,
+            "no auto climb on level terrain or with an unknown destination");
+        foreach (var obstruction in new[] { cliff with { Wall = true }, cliff with { Obstacle = null },
+            cliff with { FullRange = false }, cliff with { TreeTop = 68 },
+            low with { Layers = [new(100, 3, 0), new(300, 3, 0)] } })
+            Check(FlightClearance.Uphill(16, 100, (t, _) => t == .5 ? obstruction : t < .8 ? low : high) == null,
+                "walls, unknown cells, high canopies and multiple decks veto an inferred climb");
+        var blocked = FlightBlock.Ahead(new(0, 0), new(60, 0), 1);
+        Check(blocked is { Center: { X: 7, Z: 0 }, Radius: 4 } &&
+            FlightBlock.Ahead(new(0, 0), new(60, 0), 2) is { Radius: 6 } &&
+            FlightBlock.Ahead(new(0, 0), new(8, 0), 1) == null,
+            "a new local exclusion must leave room for takeoff and arrival");
+        var detour = FlightClearance.Preview(new(0, 0), new(60, 0), FlightHeight.GroundRise, _ => 0, true, blocked);
+        Check(detour is { Count: > 2 } && detour[^1].Point == new Cell(24, 0) &&
+            detour.All(s => s.Rise == 0 && !blocked!.Value.Covers(s.Point)) &&
+            detour.Any(s => Math.Abs(s.Point.Z) >= 6), "a measured stall can route around uncharted obstacles at takeoff height");
+        Check(FlightClearance.Preview(new(0, 0), new(60, 0), 4, _ => 0, true, blocked) == null &&
+            FlightClearance.Preview(new(0, 0), new(60, 0), 5.7, c => c.X == 5 ? null : 0, true, blocked) == null &&
+            FlightClearance.Preview(new(0, 0), new(60, 0), 5.7, c => c.X == 5 ? 4 : 0, true, blocked) == null &&
+            FlightClearance.Preview(new(0, 0), new(60, 0), 5.7, _ => 0, true) == null,
+            "recovery cannot cross unknown or high terrain or affect the next leg");
         var climb = FlightClearance.Preview(new(0, 0), new(12, 0), 20, c => c.X == 6 ? 17 : 0);
         Check(climb != null && climb.Max(s => s.Rise) == 3 && climb[^1].Rise == 0, "rise over ridge and rejoin");
         var side = FlightClearance.Preview(new(0, 0), new(12, 0), 20, c => c.X == 6 && Math.Abs(c.Z) < 2 ? 90 : 0);

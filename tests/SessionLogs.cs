@@ -1,4 +1,5 @@
 using Apap.Core;
+using System.Text.Json;
 
 namespace Apap.Algorithms;
 
@@ -6,6 +7,7 @@ internal static partial class Program
 {
     private static void SessionLogs()
     {
+        AttemptLogs();
         using var log = new RecentLog
         {
             Classify = key => key == "task.retry" ? ("warning", "hint.task") : default
@@ -76,5 +78,41 @@ internal static partial class Program
             "reject unrelated names");
         Check(LogRetention.Identify("run-", "run-20261219.log", start.AddHours(3))?.Day == start.Date.AddDays(1),
             "legacy retention accounts for Beijing date of last write");
+    }
+
+    private static void AttemptLogs()
+    {
+        var start = DateTimeOffset.UnixEpoch;
+        var job = new Job("mill") { SourcePack = new("daily", "1.0.0") };
+        var slot = new RunSlot(10, 0, 2, 1);
+        var row = new HistoryRow(12, start, job.Plugin, "", "task.running", 0, 3, 0);
+        var live = new ProgressView(GoalIndex: 1, CompletedActions: 4);
+        var submitted = new Dictionary<string, object> { ["actions"] = 4 };
+        ModuleLog Entry(HistoryRow result, bool began = true) => ModuleLog.FromRun(result, job, slot, null,
+            began, start.AddMilliseconds(result.DurationMs), submitted, "home.scheduled", []);
+
+        var early = Entry((row with { GoalCount = 0 }).Finish("task.stopped", new(), 0, ""), false);
+        Check(early.AttemptId == row.Id && early.StartedAt == row.Time && early.SourcePack == job.SourcePack &&
+            early.JobRound == slot.Round && early.Retry == slot.Retry && early.CompletedActions == 0 &&
+            !early.Outputs.ContainsKey("total") && !early.Outputs.ContainsKey("actions"),
+            "cancellation before activity creation keeps attempt identity without inventing a total or evidence");
+        foreach (string status in new[] { "task.stopped", "task.failed", "task.unavailable", "task.partial", "task.done" })
+        {
+            var result = row.Finish(status, live, 1001, "home.timeout");
+            var entry = Entry(result);
+            bool publish = status is "task.done" or "task.partial";
+            string error = status is "task.done" or "task.stopped" ? "" : "home.timeout";
+            Check(entry.Status == result.Status && entry.Error == result.Reason && entry.Error == error &&
+                entry.Outputs.GetValueOrDefault("error") as string == (error == "" ? null : error) &&
+                entry.DurationMs == result.DurationMs && entry.Outputs["duration"] is 2 &&
+                entry.CompletedActions == 4 && result.CompletedActions == 4 && entry.Outputs["count"] is 1 &&
+                entry.Outputs["total"] is 3, $"{status}: confirmed actions and progress are independent");
+            Check((bool)entry.Outputs["completed"] == (status == "task.done") &&
+                entry.Outputs.ContainsKey("actions") == publish && entry.Summary == (publish ? "home.scheduled" : status),
+                $"{status}: only completed and partial results expose submitted evidence");
+        }
+        var old = JsonSerializer.Serialize(early with { CompletedActions = null, SourcePack = null }, JsonFile.Options);
+        Check(JsonSerializer.Deserialize<ModuleLog>(old, JsonFile.Options) is { CompletedActions: null, SourcePack: null },
+            "old module payloads have no action snapshot");
     }
 }

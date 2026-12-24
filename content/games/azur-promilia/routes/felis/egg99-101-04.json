@@ -1,0 +1,99 @@
+{
+  "id": "egg99-101-04",
+  "name": "城邦 04 终战之痕 · 默认路线2",
+  "mapId": "felis",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 1090.993965,
+      "y": 1478.056406,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth",
+      "teleport": {
+        "x": 1090.993965,
+        "y": 1478.056406
+      },
+      "interaction": "TP · 终战之痕"
+    },
+    {
+      "x": 1037.607136,
+      "y": 1343.313867,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -2.635,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1104.380509,
+      "y": 1341.720446,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 2.16,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1197.708408,
+      "y": 1412.942803,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1211.281624,
+      "y": 1469.16197,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1186.921592,
+      "y": 1490.161998,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 1.238,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1093.852502,
+      "y": 1592.10814,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1109.969101,
+      "y": 1646.213952,
+      "kind": "stop",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

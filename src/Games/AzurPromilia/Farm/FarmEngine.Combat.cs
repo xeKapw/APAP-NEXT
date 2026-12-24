@@ -96,7 +96,7 @@ public sealed partial class FarmEngine
             star = _game.ConfirmFarmLock(picture);
         }
         bool target = !exhausted && (star || _search.SawStar) && (_bar != null ||
-            star && _bossBar is { Ratio: > 0 } ||
+            star && (_bossBar is { Ratio: > 0 } || _bossPanel) ||
             Plates().Length > 0);
         bool first = star && !_search.SawStar;
         var action = _search.Observe(now, star, target, exhausted);
@@ -154,9 +154,14 @@ public sealed partial class FarmEngine
                 _fight = Stage.Depart;
                 break;
             case LockAction.Leave:
+                if (_bossEvidence.WaitForClear && !_search.SawStar && _search.Attempts == 3)
+                    return FarmStep.Running;
                 if (_picture is { } end && _clearedRounds > 0 &&
                     _bossEvidence.Confirmed(end.CapturedMs, _search.Attempts, _search.SawStar) && _game.ClearView(end))
+                {
                     BossFinish = (_bossHit, _here);
+                    if (_bossEvidence.Burst) run.Log.Add("farm.bossBurst", $"S point={_index + 1} probes={_search.Attempts}");
+                }
                 if (_lowMobAt is long cleared && !_search.SawStar && _search.Attempts == 3 &&
                     _picture is { } last && BossBar.Read(last) == null)
                     _game.ConfirmMobClear(last, cleared);
@@ -288,9 +293,12 @@ public sealed partial class FarmEngine
         if (_outputPlan != null) (_output ??= new()).Restart();
         _vision.ForgetSliver();
         _bossEvidence.BreakObservation();
+        // The acquisition frame can be the only locked boss frame before a one-hit kill.
+        if (_bossPoint && _bossBar.HasValue && _picture is { } opening)
+            ObserveBoss(opening, _bossBar);
         _fight = Stage.Loop;
         (_fightStartedAt, _loopAt) = (now, 0);
-        (_everSawCombo, _confirmed) = (_startedInCombo, _startedInCombo);
+        _everSawCombo = _confirmed = _startedInCombo || _bossEvidence.Burst;
         _lowMobAt = null;
         _hpFrames = _absentTicks = _leashStreak = 0;
         _absentSince = null;
@@ -339,7 +347,7 @@ public sealed partial class FarmEngine
             run.Log.Add("farmShiny.combatTimeout", $"spot={now - _spotStartedAt}ms target={now - _fightStartedAt}ms");
             return LeaveFight(run, FightExit.TimedOut);
         }
-        if (_picture is not { } live || !_combatTiming.CanAttack(live.CapturedMs, now)) return FarmStep.Running;
+        if (_picture is not { } live) return FarmStep.Running;
         bool recentR = now - _lastRAt <= 4500;
         // A fixed bar never supplies a movement target. In an explicit boss area
         // it can confirm a visible lock even without a floating health bar.
@@ -347,6 +355,7 @@ public sealed partial class FarmEngine
             _picture is { } current && BossBar.Read(current) is { Dots: > 0, Ratio: > 0 };
         if (_bossPoint && _picture is { } observation && (_bossBar != null || !recentR))
             lockedBoss = ObserveBoss(observation, _bossBar) && _bar == null;
+        if (!_combatTiming.CanAttack(live.CapturedMs, now)) return FarmStep.Running;
         // The minimap can return before the target bar and combo counter. Absence during
         // this window is not evidence of a kill, even when positioning already works.
         if (recentR && _bar is null && !lockedBoss)
@@ -392,6 +401,8 @@ public sealed partial class FarmEngine
             switch (state)
             {
                 case TargetState.Rescan:
+                    if (_bossEvidence.Burst || _bossEvidence.Pending && _combo && !_inCombat)
+                        return FarmStep.Running;
                     run.Log.Add("farmShiny.disengaged");
                     run.Status("farmShiny.disengaged");
                     return LeaveFight(run, FightExit.LostTarget);

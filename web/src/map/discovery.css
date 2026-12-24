@@ -58,6 +58,7 @@
 .findings-panel-head .link { font-size: 12px; gap: 4px; }
 .findings-panel-controls { display: grid; gap: 8px; }
 .findings-panel-controls .segments { width: 100%; }
+.findings-panel-controls .segments + .segments > button { padding-inline: 2px; font-size: 12px; flex: 1 1 auto; }
 .finding-category-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -90,8 +91,8 @@
 .finding-list { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
 .finding-item { border: 1px solid var(--stroke); border-radius: 16px; overflow: hidden; scroll-margin: 10px; }
 .finding-item > .review-actions { padding: 0 11px 10px; }
-.finding-item.expanded { border-color: var(--accent); box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 15%, transparent); }
-.finding-item.expanded { background: var(--active); }
+.finding-item.highlighted { border-color: var(--accent); box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 15%, transparent); }
+.finding-item.highlighted { background: var(--active); }
 .finding-row-bar { display: flex; align-items: center; min-width: 0; }
 .finding-row {
   flex: 1;
@@ -104,7 +105,8 @@
   color: var(--ink);
 }
 .finding-row:hover { background: var(--hover); }
-.finding-item.expanded > .finding-row-bar .finding-row { background: var(--active); }
+.finding-row-text .egg-source { color: var(--green-text); font-weight: 600; }
+.finding-item.highlighted > .finding-row-bar .finding-row { background: var(--active); }
 .finding-row > .discovery-icon { width: 22px; height: 22px; }
 .finding-row-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .finding-row-text strong { font-size: 13px; color: var(--ink); }

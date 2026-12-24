@@ -93,6 +93,17 @@ internal static partial class Program
         Check(MixedRoute.Steps(direct, 1) is [.., { Kind: "normal" }, { Kind: "takeoff", Automatic: true }] &&
             MixedRoute.Steps(direct, 2) is [{ Kind: "air" }, { Kind: "dismount", Automatic: true }, _, _],
             "directly launch after combat, dismount before the next camp");
+        var lastAir = direct.Points[2] with { Actions = null, Station = null };
+        var endAir = direct with { Points = [direct.Points[1], lastAir] };
+        Check(MixedRoute.AutomaticTransfer(direct, 2) && MixedRoute.AutomaticTransfer(endAir, 1) &&
+            !MixedRoute.AutomaticTransfer(direct with { SpatialVersion = 1 }, 2) &&
+            !MixedRoute.AutomaticTransfer(endAir with { Points = [direct.Points[1], lastAir, lastAir] }, 1),
+            "automatic clearance is limited to a direct takeoff into a landing or final air destination");
+        Check(!MixedRoute.AutomaticTransfer(mixed, 3) &&
+            !MixedRoute.AutomaticTransfer(transfer with { Purpose = RoutePurpose.Mixed }, 1) &&
+            !MixedRoute.AutomaticTransfer(endAir with { Points = [direct.Points[1],
+                lastAir with { Actions = [new("descend", 1, AltitudeMode.Stop), new("land")] }] }, 1),
+            "manual departure and arrival lifts retain control of the entire transfer");
         var five = Site("rotate", "s");
         five.Points[3] = five.Points[3] with { Actions = [new("dismount")] };
         five = five.Checked(atlas);

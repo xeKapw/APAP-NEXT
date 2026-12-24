@@ -20,6 +20,8 @@ internal static partial class Program
         Check(PlaylistRoutes.Map([batch with { Lines = ["b", "mix", "a"] }], id => source[id]) == "felis",
             "one S batch can reference a mixed station between two original S lines");
         var packed = queue.Select(job => PlaylistRoutes.Bind(job, id => $"routes/{id}.json")).ToArray();
+        Check(PlaylistRoutes.Bind(batch with { SourcePack = new("abc", "1.0") }, id => id).SourcePack == null,
+            "playlist export drops local origin after checking the source version");
         var read = JsonSerializer.Deserialize<Job[]>(JsonSerializer.Serialize(packed, JsonFile.Options), JsonFile.Options)!;
         Check(read[0].Lines is ["routes/b.json", "routes/a.json"] && read[1].RouteId == "routes/c.json",
             "playlist embeds single and multiple references in order");
@@ -30,6 +32,19 @@ internal static partial class Program
             "batch references match the library keys and keep job parameters");
         Check(PlaylistRoutes.Open(batch, "abc").Lines!.SequenceEqual(batch.Lines!) &&
             PlaylistRoutes.Open(read[0], "other").Lines![0] != Key("b"), "external ids stay local, different packs stay distinct");
+        var manifest = new PackManifest("abc", "1.0", "A", "author", "playlist", "game", "1.0", "",
+            new() { ["playlist.json"] = "", ["routes/a.json"] = "", ["routes/c.json"] = "" });
+        bool Mismatch(Job job, string? active)
+        {
+            try { PlaylistRoutes.CheckVersion(job, manifest, active); }
+            catch (DataError e) { return e.Key == "pack.routeUnavailable"; }
+            return false;
+        }
+        Check(Mismatch(opened[1], "2.0") && Mismatch(opened[2], null) && Mismatch(opened[0], "2.0"),
+            "upgraded or inactive releases cannot replace embedded patrol, farm or second batch lines");
+        Check(!Mismatch(opened[1], "1.0") && !Mismatch(opened[3], "2.0") && !Mismatch(batch, null) &&
+            !Mismatch(PlaylistRoutes.Open(read[1], "abc-other"), "2.0"),
+            "rollback, unrelated tasks and lines outside the original playlist remain usable");
         var settings = new FarmOverrides(Smart: false, Axis: ["E", "attack"], Scan: true);
         var legacy = read[0] with { RouteId = "unused-local-id", Party = new(2, 1, 3), FarmSettings = settings };
         var imported = PlaylistRoutes.Open(legacy, "abc");

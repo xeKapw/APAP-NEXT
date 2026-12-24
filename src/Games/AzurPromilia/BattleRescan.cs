@@ -7,6 +7,67 @@ namespace Apap.Games.AzurPromilia;
 
 public sealed partial class GameSession
 {
+    private void FaceAndCheck(Frame frame, Scene scene, RunContext run, CancellationToken cancel)
+    {
+        if (_watchedBoss is not { } boss || _station is not { Station: { } area } anchor) return;
+        var fix = Locator?.LocateMini(frame, scene, boss, false, cancel);
+        if (fix?.Position is not { } position || fix.Ambiguous || !IsCurrent(frame) || run.NowMs >= _reviewUntil) return;
+        if (!area.AtBoss(anchor.Position, position, boss, _sites)) return;
+        cancel.ThrowIfCancellationRequested();
+        if (!FaceBoss(scene, run, position, boss, ref _faceTurns)) return;
+        Act(run, scene, new(InputKind.Click, "middle", 60, frame.Content.Center), 330);
+        _lockCheckAfter = run.NowMs + 330;
+        run.Log.Add("farm.relock");
+    }
+
+    private bool FaceBoss(Scene scene, RunContext run, WorldPoint position, WorldPoint boss, ref int turns)
+    {
+        if (position.DistanceTo(boss) >= 1.5)
+        {
+            if (scene.CameraDeg is not { } camera) return false;
+            double yaw = Geometry.Turn(camera, Geometry.Bearing(position, boss));
+            if (Math.Abs(yaw) > 10)
+            {
+                if (turns >= 3) return false;
+                turns++;
+                Act(run, scene, new(InputKind.Turn, Value: Geometry.TurnPixels(yaw, Calibration.PixelsPerDegree)), 190);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public bool CheckSpawn(Frame frame, Scene scene, RunContext run, WorldPoint site, ref int turns,
+        CancellationToken cancel)
+    {
+        if (!Foreground || !IsCurrent(frame) || scene.Mounted || scene.Transition || scene.MiniMap == null)
+            return false;
+        if (BossBar.Read(frame, bossSite: true) is { Ratio: > 0 }) return true;
+        if (!scene.InCombat && turns < 3 && MeasureFence(frame, scene, site, run, cancel).HasValue &&
+            run.Live.Pose is { } here && Foreground && IsCurrent(frame))
+            FaceBoss(scene, run, here, site, ref turns);
+        return false;
+    }
+
+    public void ProbeBoss(Frame frame, Scene scene, RunContext run, WorldPoint position, ref int turns,
+        bool probe, CancellationToken cancel)
+    {
+        if (_watchedBoss is not { } boss || scene.Mounted || scene.Transition || !IsCurrent(frame)) return;
+        cancel.ThrowIfCancellationRequested();
+        if (!FaceBoss(scene, run, position, boss, ref turns) || !probe) return;
+        if (!BossBar.SkillHudVisible(frame) || BossMarks(frame) is not { Combo: false } marks) return;
+        cancel.ThrowIfCancellationRequested();
+        if (!IsCurrent(frame)) return;
+        if (marks.Locked)
+        {
+            if (!BossInView) return;
+            Act(run, scene, Settings.Bindings.CombatPress("attack", 80), _delay);
+            run.Log.Add("farm.engage");
+            return;
+        }
+        LockTarget(frame, scene, run);
+    }
+
     private void LockTarget(Frame frame, Scene scene, RunContext run)
     {
         Act(run, scene, new(InputKind.Click, "middle", 60, frame.Content.Center), 330);

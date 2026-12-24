@@ -289,11 +289,13 @@ public sealed partial class DailyChestsActivity : IActivity
                     ChestOutcomeStatus.Review => "dailyChests.review",
                     _ => "dailyChests.result"
                 };
-                run.Log.Add(resultKey, $"{_activeCheckpoint!.ChestId} {outcome.Status} {outcome.Reason} {outcome.ElapsedSeconds:F1}s");
+                run.Stage(resultKey, $"{_activeCheckpoint!.ChestId} {outcome.Status} {outcome.Reason} {outcome.ElapsedSeconds:F1}s");
                 if (outcome.Status is ChestOutcomeStatus.Empty or ChestOutcomeStatus.CollectedNormal or ChestOutcomeStatus.CollectedMimic)
                 {
                     _ledger.RecordOutcome(_activeCheckpoint!.ChestId, _cycleDate, outcome, DateTimeOffset.UtcNow);
                     _completedChests++;
+                    if (outcome.Status != ChestOutcomeStatus.Empty)
+                        run.Update(run.Live with { CompletedActions = run.Live.CompletedActions + 1 });
                 }
                 else
                 {
@@ -405,7 +407,7 @@ public sealed partial class DailyChestsActivity : IActivity
                 : $"{segment.SegmentId} wp={_waypointIndex} {point.Kind}";
             _transitZ = ChestHeight.Finite(NextTransitZ(segment));
             ChestHeight.Plan(run, "transit", _transitZ);
-            run.Log.Add("dailyChests.target", $"{detail} planZ={ChestHeight.Text(_transitZ)} refHold={point.AltitudeSeconds:F3}s");
+            run.Stage("dailyChests.target", $"{detail} planZ={ChestHeight.Text(_transitZ)} refHold={point.AltitudeSeconds:F3}s");
         }
 
         var arrival = await _travel.AdvanceAsync(frame, run, cancel).ConfigureAwait(false);
@@ -508,11 +510,11 @@ public sealed partial class DailyChestsActivity : IActivity
         var (skipped, remaining) = BossEscapeGuard.Split(
             RemainingUncompletedChestIds(segment, _waypointIndex), _activeCheckpoint?.ChestId);
         string detail = $"{segment.SegmentId} wp={_waypointIndex} chest={skipped} stage={_mode}";
-        if (_mode == Mode.Traveling) run.Log.Add(BossEscapeGuard.StatusKey, detail);
+        if (_mode == Mode.Traveling) run.Stage(BossEscapeGuard.StatusKey, detail);
         if (skipped != null)
         {
             _skippedChests++;
-            run.Log.Add("dailyChests.result", $"{skipped} {step.Outcome!.Status} {step.Outcome.Reason}");
+            run.Stage("dailyChests.result", $"{skipped} {step.Outcome!.Status} {step.Outcome.Reason}");
         }
         // Never pass a boss incident to the ledger or the normal segment-end/launch branches.
         if (segment.Route.Points[0].Teleport is not { } anchor) return run.Unavailable("nav.unavailable");
@@ -605,7 +607,7 @@ public sealed partial class DailyChestsActivity : IActivity
                     Rejoin = null,
                     WaitUntilMs = 0
                 });
-                run.Log.Add("dailyChests.target", $"{segment.SegmentId} wp=0 WalkTeleport");
+                run.Stage("dailyChests.target", $"{segment.SegmentId} wp=0 WalkTeleport");
             }
             var scene = await _game.ObserveAsync(frame, run, cancel, position: _walkTeleport,
                 inTransit: _walkTeleport.InTransit(run.NowMs)).ConfigureAwait(false);
@@ -621,7 +623,7 @@ public sealed partial class DailyChestsActivity : IActivity
             _walkApproach = new WalkApproachSequence(segment.WalkApproach!, run.NowMs);
             _walkContinuity = _game.Discontinuity;
             run.Status("dailyChests.transit");
-            run.Log.Add("dailyChests.walkChain", $"{segment.SegmentId} start steps={segment.WalkApproach!.Steps.Length} mnt={scene.Mounted} fly={scene.Flying}");
+            run.Stage("dailyChests.walkChain", $"{segment.SegmentId} start steps={segment.WalkApproach!.Steps.Length} mnt={scene.Mounted} fly={scene.Flying}");
             return StepResult.Continue;
         }
 
@@ -685,7 +687,7 @@ public sealed partial class DailyChestsActivity : IActivity
                 return StepResult.Continue;
             case WalkApproachActionKind.Done:
                 run.Release();
-                run.Log.Add("dailyChests.walkChain", $"{segment.SegmentId} handoff elapsed={_walkApproach.ElapsedMs(run.NowMs) / 1000.0:F1}s");
+                run.Stage("dailyChests.walkChain", $"{segment.SegmentId} handoff elapsed={_walkApproach.ElapsedMs(run.NowMs) / 1000.0:F1}s");
                 _walkApproach = null;
                 _waypointIndex = 1;
                 if (!segment.CheckpointsByWaypointIndex.TryGetValue(1, out var cp))

@@ -1,0 +1,49 @@
+{
+  "id": "egg99-101-12",
+  "name": "城邦 11 融冬飞瀑 · 默认路线2",
+  "mapId": "felis",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 878.355914,
+      "y": 331.975787,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 1.77,
+      "altitudeMode": "stop",
+      "teleport": {
+        "x": 878.355914,
+        "y": 331.975787
+      },
+      "interaction": "TP · 融冬飞瀑"
+    },
+    {
+      "x": 916.859435,
+      "y": 361.026783,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -1.153,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 944.639201,
+      "y": 378.832305,
+      "kind": "stop",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

@@ -111,7 +111,7 @@ function Card({ row, index, visible, showing, live, flat, hover }: {
 }
 function routeGroup(row: Summary) {
   const suffix = row.name.split(' · ').at(1)
-  return suffix || t('task.' + row.source)
+  return suffix || t(row.source === 'builtin' ? 'patrol.defaultGroup' : 'task.' + row.source)
 }
 
 function GroupHeader({ name, rows, selected, folded, disabled, onFold }: {

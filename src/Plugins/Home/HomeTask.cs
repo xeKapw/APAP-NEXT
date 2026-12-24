@@ -219,14 +219,14 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             if (!_hatch && _change > 0)
             {
                 _claimAttempts = 0;
-                run.Log.Add("home.collected");
+                run.Stage("home.collected");
             }
             if (!_hatch && _change < 0)
             {
                 _submits++;
                 _probeMinimum = _tailBatch = false;
-                run.Log.Add("recipe." + Recipe);
-                run.Update(run.Live with { CompletedActions = ++_completed, Status = "home.scheduled" });
+                run.Stage("recipe." + Recipe);
+                run.Stage(run.Live with { CompletedActions = ++_completed, Status = "home.scheduled" }, $"actions={_completed}");
                 if (_originalQuality != null)
                 {
                     _qualityClicks = 0;
@@ -253,7 +253,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
                 }
                 return StepResult.Continue;
             }
-            run.Log.Add("mill.refreshed");
+            run.Stage("mill.refreshed");
             if (_probeMinimum && !Has("readySlot") && free == _idle)
             {
                 if (!game.Click(run, scene, "minimum", 480)) return StepResult.Continue;
@@ -378,7 +378,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
                 if (_shortageFrame != scene.FrameId)
                 {
                     _order.Advance();
-                    run.Log.Add("mill.exhausted");
+                    run.Stage("mill.exhausted");
                     Next(Phase.Inspect, run);
                 }
                 return StepResult.Continue;
@@ -441,8 +441,8 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         bool gray = scene.Hits.ContainsKey("dimmed" + recipe);
         if (_order.ConfirmGray(scene.FrameId, gray))
         {
-            run.Log.Add("recipe." + recipe);
-            run.Log.Add("home.dimmed");
+            run.Stage("recipe." + recipe);
+            run.Stage("home.dimmed");
             Next(Phase.Inspect, run);
         }
         return gray;
@@ -450,7 +450,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
 
     private StepResult StopMill(RunContext run, string reason)
     {
-        if (_order.Current is int recipe) run.Log.Add("recipe." + recipe);
+        if (_order.Current is int recipe) run.Stage("recipe." + recipe);
         return Finish(run, reason);
     }
 
@@ -499,7 +499,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             if (!_hatch && _number > 0) schedule.Index = schedule.Index with { Mill = _number, MillScroll = _scrolls - 1, MillChecked = DateTimeOffset.UtcNow };
             foreach (var hit in group) _visited.Add(hit.Key);
             game.Click(run, scene, group.First().Key, 1000);
-            if (_hatch) run.Log.Add("hatch.enter", $"NO.{_number}");
+            if (_hatch) run.Stage("hatch.enter", $"NO.{_number}");
             Next(Phase.Enter, run, _hatch ? 15000 : 9000);
             return StepResult.Continue;
         }

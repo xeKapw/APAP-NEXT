@@ -14,7 +14,7 @@ public sealed record DiscoverySnapshot(IReadOnlyList<Discovery> Rows,
     public static long ScanStartMs(DateTimeOffset time) =>
         new DateTimeOffset(ScanDay(time).AddHours(4), Beijing).ToUnixTimeMilliseconds();
 
-    internal bool Unlocated(Discovery item) => Measurements.GetValueOrDefault(item.Id)?.Proof?.Unlocated == true ||
+    public bool Unlocated(Discovery item) => Measurements.GetValueOrDefault(item.Id)?.Proof?.Unlocated == true ||
         item.Detail.StartsWith("encounter|", StringComparison.Ordinal) &&
         item.Detail.EndsWith("|unknown", StringComparison.Ordinal);
 

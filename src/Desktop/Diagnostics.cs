@@ -3,11 +3,12 @@ using System.Text;
 using System.Text.Json;
 using Apap.Core;
 using Apap.Games.AzurPromilia;
+using Apap.Plugins.EggThief;
 using OpenCvSharp;
 
 namespace Apap.Desktop;
 
-internal sealed class Diagnostics(RecentLog log)
+internal sealed class Diagnostics(RecentLog log, Func<long, DateTimeOffset?, bool, (EggResult? Last, bool? Unsaved)> eggHistory)
 {
     internal static (string? Level, string? Hint) Classify(string key) => key switch
     {
@@ -32,7 +33,7 @@ internal sealed class Diagnostics(RecentLog log)
         "session.stop.disconnect" or "error.network" or "atlas.network" or "session.reconnectFailed" or "ocr.network" => ("warning", "hint.network"),
         "storage.backlog" => ("error", "hint.backlog"),
         "storage.locked" or "storage.access" or "storage.writeFailed" or "storage.io" or "diagnostics.exportFailed"
-            or "discovery.archiveFailed" or "discovery.cleanupFailed" => ("error", "hint.storage"),
+            or "discovery.archiveFailed" or "discovery.cleanupFailed" or "egg.historyError" => ("error", "hint.storage"),
         "discovery.disabled" => ("error", "hint.detector"),
         "app.error" => ("error", "hint.check"),
         "task.exception" or "task.interrupted" => ("error", "hint.task"),
@@ -355,10 +356,39 @@ internal sealed class Diagnostics(RecentLog log)
     internal static HeightObservation? HeightAtView(RunView task, long capture) => task.State == RunState.Running
         ? task.Live.Height?.At(capture, task.ViewedMs, task.PageAfterMs) : null;
 
+    private object? EggSummary(RunView task, RecentLog.Snapshot snapshot, DateTimeOffset? markedAt, bool japanese)
+    {
+        if (task.Plugin != EggActivity.Spec.Id || task.RunId == 0) return null;
+        var (last, unsaved) = eggHistory(task.RunId, markedAt, japanese);
+        var live = task.Live;
+        string run = $"run={task.RunId}";
+        bool Matches(LogLine line) => line.Detail.Split(' ').Contains(run);
+        var events = snapshot.Recent.Where(line => line.Key.StartsWith("egg.", StringComparison.Ordinal) &&
+            line.Key != "egg.historyError" && Matches(line)).ToArray();
+        var error = snapshot.Issues.LastOrDefault(line => line.Key == "egg.historyError" && Matches(line));
+        string? nest = live.ActiveLine ?? last?.Id;
+        int? attempts = last != null && last.Id == nest ? last.Attempts : null;
+        // Only depart counts approaches; the attempt in egg.check counts interactions.
+        if (attempts == null && nest != null)
+        {
+            string prefix = $"{nest} attempt=";
+            var depart = events.LastOrDefault(line => line.Key == "egg.depart" && line.Detail.StartsWith(prefix, StringComparison.Ordinal));
+            if (depart != null && int.TryParse(depart.Detail[prefix.Length..].Split(' ', 2)[0], out int count)) attempts = count;
+        }
+        return new
+        {
+            attemptId = task.RunId, mapId = task.MapId.Length > 0 ? task.MapId : last?.Map ?? live.Spatial?.MapId ?? "unknown",
+            currentNest = live.ActiveLine, lastNest = last?.Id ?? "unknown", attempts,
+            stage = task.ActivityStatus,
+            confirmed = live.CompletedActions, lastResult = last?.Reason, profileUnsavedAtExport = unsaved,
+            historyError = error?.Detail ?? "unknown"
+        };
+    }
+
     public bool Export(string path, int images, RunView task, Settings settings, AtlasInfo atlas,
         DeviceStatus device, string version, object packs, Func<string, string> text, object? dailyChests = null,
         DateTimeOffset? markedAt = null, IncidentSnapshot? markedFrame = null, RecentLog.Snapshot? snapshot = null,
-        string? imageReason = null, MarkResult[]? marks = null)
+        string? imageReason = null, MarkResult[]? marks = null, DateTimeOffset? viewedAt = null)
     {
         snapshot ??= log.MarkSession();
         int budget = Math.Clamp(images, 0, MaxIncidentSnapshots);
@@ -398,16 +428,19 @@ internal sealed class Diagnostics(RecentLog log)
             }
         }
         var lines = snapshot.Recent;
+        var locale = task.GameLocale ?? settings.GameLocale;
+        bool japanese = locale == Apap.Plugins.JapaneseClient.JapaneseClient.Locale;
         var body = new
         {
-            version, japaneseClient = settings.GameLocale == "ja-JP" ? Apap.Plugins.JapaneseClient.JapaneseClient.Version : null,
+            version, japaneseClient = japanese ? Apap.Plugins.JapaneseClient.JapaneseClient.Version : null,
             log.SessionId, log.BackendId, when = DateTimeOffset.Now, atlas, task.StartId, task.RunId, task.State, task.Plugin, task.RouteId,
             task.RouteName, task.GoalCount, Live = task.Live with { Height = HeightAtView(task, device.CaptureId) },
-            settings.GameLocale, settings.OcrEngine, settings.Device.Capture,
+            GameLocale = locale, settings.OcrEngine, settings.Device.Capture,
             settings.Device.Input, settings.MiniPixelsPerMeter, settings.MoveMetersPerSecond,
             settings.TurnPixelsPerDegree, settings.CalibrateFlight, settings.RejoinFlight,
             settings.SwitchParty, settings.SwitchSeconds, task.Round, task.Rounds, task.Workflow, task.MeasuredCount,
             task.Measured, markedAt, imageReason, device, packs, lines, snapshot.Focus, snapshot.Issues, snapshot.Context,
+            egg = EggSummary(task, snapshot, markedAt ?? viewedAt, japanese),
             marks = marks?.Select(m => new { m.Index, m.Detail, m.Error })
         };
         return WritePackage(path, snapshot, zip =>

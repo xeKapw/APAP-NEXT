@@ -16,6 +16,8 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     internal FlightTerrain? Terrain { get; set; }
     internal double? FlightZ { get; set; }
     internal bool AllowClimb { get; set; }
+    internal bool MixedFlight { get; set; }
+    private FlightBlock? _flightBlock;
     private long _scanAt;
     private bool _bypass;
     private bool _nudged;
@@ -71,6 +73,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             _recovery = 0;
             _stuck.Reset();
             _flight = null;
+            _flightBlock = null;
         }
         else SuspendFlight();
         _attemptDistance = 0;
@@ -283,14 +286,15 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             FlightZ is double altitude && _path.Segment + 2 == _path.Path.Length && distance > target.Radius)
         {
             _scanAt = now + 500;
-            var line = Terrain.Bypass(p, goal, altitude);
+            if (_flightBlock is { } block && Terrain.CellAt(p).Distance(block.Center) > 30) _flightBlock = null;
+            var line = Terrain.Bypass(p, goal, altitude, _flightBlock);
             if (line != null && Enumerable.Range(1, line.Length - 1).All(i => planner.Clear(line[i-1], line[i])))
             {
                 _path = new PathCursor(line);
                 _bypass = true;
                 _replanAt = now;
                 run.Update(run.Live with { Rejoin = line, Prediction = null });
-                run.Log.Add("nav.flightBypass", $"point={run.Live.GoalIndex+1} z={altitude:F1} nodes={line.Length}");
+                run.Log.Add("nav.flightBypass", $"point={run.Live.GoalIndex+1} z={altitude:F1} nodes={line.Length} stallRadius={_flightBlock?.Radius}");
             }
         }
         double look = Math.Clamp(_speed * 1.7, 4, 22);
@@ -471,7 +475,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     }
 
     private bool ClearFlightBend(WorldPoint from, WorldPoint to) =>
-        planner.Clear(from, to) && Terrain!.ClearChord(from, to, FlightZ!.Value);
+        planner.Clear(from, to) && Terrain!.ClearChord(from, to, FlightZ!.Value, block: _flightBlock);
 
     // The rungs come from the shared ladder. In the air the point is given up once they are used up;
     // on the ground a target that stays blocked falls back to an anchor.
@@ -484,7 +488,13 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         _stuck.RecoveryCompleted();
         if (Returning) return DriveResult.Blocked;
         _recovery++;
-        run.Log.Add("nav.stallDetected", $"{reason} attempt={_recovery} distance={p.DistanceTo(goal):F1}m flying={flying}");
+        if (flying && MixedFlight && Terrain != null && FlightZ.HasValue && LastClimb == null)
+        {
+            _flightBlock = FlightBlock.Ahead(Terrain.CellAt(p), Terrain.CellAt(aim), _recovery)
+                ?? FlightBlock.Ahead(Terrain.CellAt(p), Terrain.CellAt(goal), _recovery);
+            _scanAt = 0;
+        }
+        run.Log.Add("nav.stallDetected", $"{reason} attempt={_recovery} distance={p.DistanceTo(goal):F1}m flying={flying} z={FlightZ:F1} climb={AllowClimb} stallRadius={_flightBlock?.Radius}");
         _lastAdvance = run.NowMs;
         _recoveryUntil = run.NowMs + 680;
         if (flying)
@@ -493,7 +503,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             run.Release();
             var routine = _recovery >= 3 && AllowClimb
                 ? RecoveryLadder.Flight(1, _escapeLeft)
-                : RecoveryLadder.Side(_escapeLeft);
+                : RecoveryLadder.Side(_escapeLeft, MixedFlight ? _recovery : 1);
             // Keep the shared back-off, strafe and dash sequence. Scale only the final climb.
             if (routine.Moves[^1] is { Kind: RecoveryMoveKind.Climb } climb)
             {

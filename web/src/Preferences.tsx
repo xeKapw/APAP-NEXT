@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AppWindow, Check, FolderOpen, HardDrive, Keyboard, Languages, Map, Monitor, RefreshCw, RotateCcw, Settings2 } from 'lucide-react'
+import { AppWindow, Check, FolderOpen, HardDrive, Keyboard, Languages, Map, Monitor, Palette, RefreshCw, RotateCcw, Settings2 } from 'lucide-react'
 import { receive, request, useActive, useSnapshot } from './bridge'
 import { ThirdParty } from './Diagnostics'
 import { UpdatePanel } from './UpdatePanel'
@@ -9,6 +9,7 @@ import { Blank, Caption, Dialog, Fact, Field, IconButton, notify, Numeric, repor
 import { useWorkspace } from './workspace'
 import { OcrLine } from './Readiness'
 import { SessionRestore } from './Session'
+import AppearancePanel, { type AppearanceProps } from './AppearancePanel'
 import './preferences.css'
 
 const tabs = [
@@ -16,6 +17,7 @@ const tabs = [
   { key: 'keys', title: t('settings.keys'), icon: Keyboard },
   { key: 'map', title: t('settings.map'), icon: Map },
   { key: 'storage', title: t('storage.title'), icon: HardDrive },
+  { key: 'appearance', title: t('settings.appearance'), icon: Palette },
   { key: 'general', title: t('settings.general'), icon: Settings2 },
 ] as const
 type SectionProps = { settings: Settings; update: (fields: Partial<Settings>) => void }
@@ -407,8 +409,7 @@ function General({ settings, update }: SectionProps) {
           <option value="zh-CN">{t('settings.zhCN')}</option>
         </select></Field>
         <Field label={t('settings.game')} help={t(settings.gameLocale === 'ja-JP' ? 'jp.help' : settings.gameLocale === 'zh-TW' ? 'settings.twHelp' : 'settings.gameHelp')}>
-          <select disabled={settings.gameLocale === 'ja-JP'} value={settings.gameLocale} onChange={e => update({ gameLocale: e.target.value,
-            ocrEngine: e.target.value === 'zh-TW' && settings.ocrEngine === 'onnx' ? 'hybrid' : settings.ocrEngine })}>
+          <select disabled={settings.gameLocale === 'ja-JP'} value={settings.gameLocale} onChange={e => update({ gameLocale: e.target.value })}>
             <option value="zh-CN">{t('settings.zhCN')}</option>
             <option value="zh-TW">{t('settings.zhTW')}</option>
             {settings.gameLocale === 'ja-JP' && <option value="ja-JP">{t('jp.language')}</option>}
@@ -419,7 +420,7 @@ function General({ settings, update }: SectionProps) {
         <select disabled={settings.gameLocale === 'ja-JP'} value={settings.ocrEngine} onChange={e => update({ ocrEngine: e.target.value as Settings['ocrEngine'] })}>
           <option value="windows">{t('settings.ocrWindows')}</option>
           <option value="hybrid">{t('settings.ocrHybrid')}</option>
-          {settings.gameLocale !== 'zh-TW' && <option value="onnx">{t('settings.ocrOnnx')}</option>}
+          <option value="onnx">{t('settings.ocrOnnx')}</option>
         </select>
       </Field>
       {settings.gameLocale === home?.settings.gameLocale && settings.ocrEngine === home.settings.ocrEngine && <OcrLine />}
@@ -442,8 +443,13 @@ function General({ settings, update }: SectionProps) {
 }
 
 const storageGroups = ['maps', 'review', 'legacy', 'shots', 'logs', 'exports', 'database', 'cache', 'webview', 'calibration', 'backups', 'other']
-type StorageScope = Commands['previewStorage'][0]['scope']
-const storageScopes: StorageScope[] = ['history', 'images', 'legacy', 'logs', 'exports', 'shots', 'cache']
+const toolGroups = ['eggState', 'eggImages', 'eggJaState', 'eggJaImages', 'tools', 'workshop']
+const toolCategories = ['state', 'evidence', 'cache', 'unknown'] as const
+const storageScopes = ['history', 'images', 'legacy', 'eggImages', 'eggJaImages', 'logs', 'exports', 'shots', 'cache'] as const
+
+function isEggScope(key: string): key is keyof Commands['storageUsage'][1]['eggDetails'] {
+  return key === 'eggImages' || key === 'eggJaImages'
+}
 
 function fileSize(bytes: number) {
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
@@ -455,9 +461,9 @@ function fileSize(bytes: number) {
   return bytes.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) + ' ' + units[unit]
 }
 
-function StorageUsage({ revision }: { revision: number }) {
+function useStorageUsage() {
   const { home } = useWorkspace()
-  const [refresh, setRefresh] = useState(0)
+  const [revision, setRevision] = useState(0)
   const [usage, setUsage] = useState<Commands['storageUsage'][1]>()
   const [loading, setLoading] = useState(true)
   useEffect(() => {
@@ -469,29 +475,75 @@ function StorageUsage({ revision }: { revision: number }) {
       if (current) setUsage(undefined)
     }).finally(() => { if (current) setLoading(false) })
     return () => { current = false }
-  }, [revision, refresh])
-  const rows = storageGroups.map(key => ({ key, ...usage?.groups[key] }))
-  const total = rows.reduce((sum, row) => sum + (row.bytes ?? 0), 0)
+  }, [revision])
+  const tools = (usage?.toolData ?? []).map(data => {
+    const { japanese, pack, tool } = data
+    const plugin = home?.plugins.find(p => p.id === tool)
+    const name = t('storage.toolName', {
+      profile: t(japanese ? 'storage.japaneseProfile' : 'storage.defaultProfile'),
+      pack: pack ? t('storage.workshopPack', { pack }) : t('storage.builtin'),
+      tool: plugin ? t('storage.pluginName', { name: t(plugin.nameKey), id: tool }) : tool,
+    })
+    return { key: JSON.stringify([japanese, pack, tool]), name, target: { japanese, pack, tool }, data }
+  })
+  return { usage, tools, loading, refresh: () => setRevision(n => n + 1) }
+}
+
+function StorageUsage({ usage, tools, loading, refresh, busy }: ReturnType<typeof useStorageUsage> & { busy: boolean }) {
+  const { home } = useWorkspace()
+  const groups = [...storageGroups, ...toolGroups]
+  const total = groups.reduce((sum, key) => sum + (usage?.groups[key]?.bytes ?? 0), 0)
+  function item(key: string) {
+    const group = usage?.groups[key]
+    const detail = isEggScope(key) ? usage?.eggDetails[key] : undefined
+    const rule = !detail ? t('storage.rule.' + (key === 'eggJaState' ? 'eggState' : key))
+      : detail.unavailable ? t('storage.eggUnavailable')
+      : t('storage.eggDetails', { missing: detail.missing, orphan: detail.orphan })
+    return <div key={key}>
+      <i className={key} /><span>{t('storage.group.' + key)}</span>
+      <small>{t('storage.fileCount', { count: (group?.count ?? 0).toLocaleString('zh-CN') })}</small>
+      <strong>{fileSize(group?.bytes ?? 0)}</strong>
+      <small className="storage-rule">{rule}</small>
+    </div>
+  }
   return <section className="panel panel-section stack storage-usage" aria-busy={loading}>
     <Caption side={<div className="h-stack">
       <button className="link" onClick={() => void request('openData').catch(report)} title={home?.dataRoot}>
         <FolderOpen size={15} />{t('diagnostics.openData')}
       </button>
-      <IconButton icon={RefreshCw} label={t('storage.refresh')} disabled={loading} onClick={() => setRefresh(n => n + 1)} />
+      <IconButton icon={RefreshCw} label={t('storage.refresh')} disabled={loading || busy} onClick={refresh} />
     </div>}>{t(usage?.partial ? 'storage.partialUsage' : 'storage.usage')} {usage && <strong>{loading ? t('common.loading') : fileSize(total)}</strong>}</Caption>
     {usage ? <>
       <small>{t('storage.usageHelp')}</small>
       <div className="storage-bar" aria-hidden="true">
-        {rows.map(row => <i key={row.key} className={row.key} style={{ flexGrow: row.bytes ?? 0 }} />)}
+        {groups.map(key => <i key={key} className={key} style={{ flexGrow: usage.groups[key]?.bytes ?? 0 }} />)}
       </div>
-      <div className="storage-items">
-        {rows.map(row => <div key={row.key}>
-          <i className={row.key} /><span>{t('storage.group.' + row.key)}</span>
-          <small>{t('storage.fileCount', { count: (row.count ?? 0).toLocaleString('zh-CN') })}</small>
-          <strong>{fileSize(row.bytes ?? 0)}</strong>
-          <small className="storage-rule">{t('storage.rule.' + row.key)}</small>
+      <div className="storage-items">{storageGroups.map(item)}</div>
+      <Caption>{t('storage.toolData')}</Caption>
+      <div className="storage-items">{toolGroups.map(item)}</div>
+      {tools.length > 0 && <div className="storage-tools">
+        <small>{t('storage.privateTools')}</small>
+        {tools.map(({ key, name, data }) => <div key={key} className="storage-tool">
+          <div className="h-stack">
+            <strong className="fill">{name}</strong>
+            <strong>{fileSize(toolCategories.reduce((sum, category) => sum + data[category], 0))}</strong>
+          </div>
+          <div className="storage-categories">
+            {toolCategories.map(category => <Fact key={category} label={t('storage.tool.' + category)}>
+              {fileSize(data[category])}
+            </Fact>)}
+          </div>
         </div>)}
-      </div>
+      </div>}
+      {usage.toolRuns.length > 0 && <details className="storage-runs">
+        <summary>{t('storage.toolRuns')}</summary>
+        <div className="stat-grid">
+          {usage.toolRuns.map(({ plugin, count, oldest }) => <Fact key={plugin}
+            label={t(home?.plugins.find(p => p.id === plugin)?.nameKey ?? 'task.' + plugin)}>
+            {t('storage.runDetails', { count: count.toLocaleString('zh-CN'), time: new Date(oldest).toLocaleString('zh-CN') })}
+          </Fact>)}
+        </div>
+      </details>}
       <small className="copy">{t(usage.partial ? 'storage.partial' : 'storage.current')} {home?.dataRoot}</small>
     </> : <p role="status">{t(loading ? 'common.loading' : 'storage.scanFailed')}</p>}
   </section>
@@ -500,60 +552,76 @@ function StorageUsage({ revision }: { revision: number }) {
 function Storage({ settings, update }: SectionProps) {
   const active = useActive()
   const { busy, run } = useAction()
-  const [scope, setScope] = useState<StorageScope>('history')
+  const [selection, setSelection] = useState('history')
   const [days, setDays] = useState(7)
   const [preview, setPreview] = useState<Commands['previewStorage'][1]>()
   const [confirmed, setConfirmed] = useState(false)
-  const [revision, setRevision] = useState(0)
   const [result, setResult] = useState('')
+  const storage = useStorageUsage()
+  const cacheTools = storage.tools.filter(row => row.data.cacheFiles > 0)
+  const selected = cacheTools.find(row => row.key === selection)
+  const scope = storageScopes.find(key => key === selection) ?? 'toolCache'
+  const query: Commands['previewStorage'][0] | undefined = scope === 'toolCache'
+    ? selected && { scope, days, ...selected.target } : { scope, days }
   const history = preview?.history
   const hasItems = history ? history.runs + history.batches + history.discoveries > 0 : !!preview?.count
   const close = () => { setPreview(undefined); setConfirmed(false) }
-  const scopeName = t('storage.' + scope)
-  const scopeHelp = t(`storage.${scope}Help`)
+  const scopeName = selected ? t('storage.toolCacheName', { name: selected.name }) : t('storage.' + scope)
+  const eggImages = isEggScope(scope)
+  const unavailable = eggImages && storage.usage?.eggDetails[scope].unavailable
+  const disabled = active || busy || unavailable || !query || ((eggImages || scope === 'toolCache') && storage.loading)
+  const scopeHelp = t(eggImages ? 'storage.eggHelp' : `storage.${scope}Help`)
   const reviewImages = scope === 'images' || scope === 'legacy'
+  const cutoffLabel = eggImages ? 'storage.eggBefore' : history || reviewImages ? 'storage.before' : 'storage.modifiedBefore'
   const age = days === 0 ? t('storage.allClosed') : t('storage.olderThan', { days })
   async function clean() {
-    if (!preview || !confirmed || active) return
+    if (!preview || !confirmed || disabled) return
     try {
       const done = await request('cleanStorage', { id: preview.id })
       setResult(history ? t('storage.done', { runs: history.runs, discoveries: history.discoveries })
         : t('storage.filesDone', { scope: scopeName, count: done.count, size: fileSize(done.bytes), skipped: done.skipped }))
     } finally {
-      setRevision(n => n + 1)
+      storage.refresh()
       close()
     }
   }
   return <>
-    <StorageUsage revision={revision} />
+    <StorageUsage {...storage} busy={busy || !!preview} />
     <section className="panel panel-section stack">
       <Caption>{t('storage.manual')}</Caption>
       <div className="two">
         <Field label={t('storage.scope')}>
-          <select disabled={busy} value={scope} onChange={e => {
-            const next = e.target.value as StorageScope
-            setScope(next)
+          <select disabled={busy} value={selection} onChange={e => {
+            const next = e.target.value
+            close()
+            setSelection(next)
             setDays(next === 'images' ? 1 : 7)
             setResult('')
           }}>
+            {!query && <option disabled value={selection}>{t('storage.chooseScope')}</option>}
             {storageScopes.map(key => <option key={key} value={key}>{t('storage.' + key)}</option>)}
+            {cacheTools.length > 0 && <optgroup label={t('storage.toolCache')}>
+              {cacheTools.map(({ key, name }) => <option key={key} value={key}>{t('storage.toolCacheName', { name })}</option>)}
+            </optgroup>}
           </select>
         </Field>
         <Field label={t('storage.age')}>
-          <select disabled={busy} value={days} onChange={e => { setDays(Number(e.target.value)); setResult('') }}>
+          <select disabled={busy || !query} value={days} onChange={e => { close(); setDays(Number(e.target.value)); setResult('') }}>
             {reviewImages && <option value={0}>{t('storage.allClosed')}</option>}
             {[1, 3, 7, 15, 30].map(n => <option key={n} value={n}>{t('storage.olderThan', { days: n })}</option>)}
           </select>
         </Field>
       </div>
-      <p>{scopeHelp}</p>
-      <small className={scope === 'history' ? 'warning' : undefined}>{t(scope === 'history' ? 'storage.shared' : 'storage.manualFiles')}</small>
+      {query && <p className="storage-help">{selected && <strong>{scopeName}<br /></strong>}{scopeHelp}</p>}
+      <small className={scope === 'history' || unavailable ? 'warning' : undefined}>
+        {t(unavailable ? 'storage.eggUnavailable' : scope === 'history' ? 'storage.shared' : 'storage.manualFiles')}
+      </small>
       <div className="h-stack">
-        <button className="button primary" disabled={active || busy} onClick={() => run(async () => {
+        {query && <button className="button primary" disabled={disabled} onClick={() => run(async () => {
           setResult('')
-          setPreview(await request('previewStorage', { scope, days }))
-        })}>{t(busy ? 'common.loading' : 'storage.preview')}</button>
-        <small role="status">{result}</small>
+          setPreview(await request('previewStorage', query))
+        })}>{t(busy ? 'common.loading' : 'storage.preview')}</button>}
+        <small className="storage-result" role="status">{result}</small>
       </div>
     </section>
     <section className="panel panel-section stack">
@@ -573,12 +641,12 @@ function Storage({ settings, update }: SectionProps) {
     </section>
     {preview && <Dialog className="storage-preview" title={t('storage.preview')} close={close} busy={busy} focusBody footer={<>
       <button className="button" disabled={busy} onClick={close}>{t('common.cancel')}</button>
-      {hasItems && <button className="button danger" disabled={active || busy || !confirmed} onClick={() => run(clean)}>{t('storage.confirm')}</button>}
+      {hasItems && <button className="button danger" disabled={disabled || !confirmed} onClick={() => run(clean)}>{t('storage.confirm')}</button>}
     </>}>
       <strong>{scopeName} · {age}</strong>
       <p>{scopeHelp}</p>
       {history && <small>{t('storage.shared')}</small>}
-      {days > 0 && <p>{t(history || reviewImages ? 'storage.before' : 'storage.modifiedBefore', { time: time(preview.cutoff, true) })}</p>}
+      {days > 0 && <p>{t(cutoffLabel, { time: time(preview.cutoff, true) })}</p>}
       <div className="stat-grid">
         {history ? (['batches', 'runs', 'defaultRuns', 'japaneseRuns', 'samples', 'moduleLogs', 'discoveries', 'reviewed'] as const)
           .map(key => <Fact key={key} label={t('storage.' + key)}>{history[key].toLocaleString('zh-CN')}</Fact>) : <>
@@ -587,9 +655,9 @@ function Storage({ settings, update }: SectionProps) {
         </>}
       </div>
       {hasItems ? <>
-        <p className="warning">{t(`storage.${scope}Warning`)}</p>
+        <p className="warning">{t(eggImages ? 'storage.eggWarning' : `storage.${scope}Warning`)}</p>
         <label className="storage-consent">
-          <input type="checkbox" checked={confirmed} disabled={busy || active} onChange={e => setConfirmed(e.target.checked)} />
+          <input type="checkbox" checked={confirmed} disabled={disabled} onChange={e => setConfirmed(e.target.checked)} />
           {history ? t('storage.consent') : t('storage.fileConsent', { scope: scopeName })}
         </label>
       </> : <p>{t('storage.empty')}</p>}
@@ -597,7 +665,7 @@ function Storage({ settings, update }: SectionProps) {
   </>
 }
 
-export default function Preferences() {
+export default function Preferences({ appearance }: { appearance: AppearanceProps }) {
   const { home, saveSettings, savingSettings, tab, setTab, settingsEdits, setSettingsEdits } = useWorkspace()
   const draft = home && { ...home.settings, ...settingsEdits }
   const { run } = useAction()
@@ -616,12 +684,12 @@ export default function Preferences() {
     })
   }
   const invalid = draft && (!!partyIssue(draft) || scales.some(key => !validNumber(draft[key], limits[key])))
-  const Section = { device: Device, keys: Keys, map: Calibration, storage: Storage, general: General }[tab]
+  const Section = tab === 'appearance' ? null : { device: Device, keys: Keys, map: Calibration, storage: Storage, general: General }[tab]
   return <div className="page preferences">
     <div className="toolbar">
       <Segments label={t('settings.tabs')} items={tabs} value={tab} onChange={setTab} />
     </div>
-    {home && draft ? <>
+    {!Section ? <AppearancePanel {...appearance} /> : home && draft ? <>
       <div className="page-scroll fill stack" key={tab}>
         {active && <div className="warning">{t(tab === 'device' ? 'boxes.running' : 'settings.running')}</div>}
         <Section settings={draft} update={changed => setSettingsEdits(current => ({ ...current, ...changed }))} />

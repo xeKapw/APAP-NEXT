@@ -12,12 +12,23 @@
 .storage-usage i.review, .storage-usage i.legacy, .storage-usage i.shots { background: #259e81; }
 .storage-usage i.logs, .storage-usage i.exports { background: #ae82bb; }
 .storage-usage i.database, .storage-usage i.webview { background: #c48b43; }
+.storage-usage i.eggState, .storage-usage i.eggJaState, .storage-usage i.tools { background: #997047; }
+.storage-usage i.eggImages, .storage-usage i.eggJaImages { background: #cd865f; }
+.storage-usage i.workshop { background: #568994; }
 .storage-usage i.calibration { background: #6275ad; }
 .storage-usage i.backups, .storage-usage i.other { background: #8893a3; }
 .storage-bar i { flex-basis: 0; }
 .storage-bar i + i { box-shadow: inset 1px 0 var(--panel); }
 .storage-usage { container-type: inline-size; }
-@container (max-width: 680px) { .storage-items { grid-template-columns: minmax(0, 1fr); } }
+.storage-tools { display: grid; gap: 10px; }
+.storage-tool { display: grid; gap: 8px; padding: 12px; background: var(--wash); border-radius: 8px; font-size: 13px; }
+.storage-tool, .storage-help, .storage-result, .storage-preview .dialog-body { overflow-wrap: anywhere; }
+.storage-categories { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 24px; }
+@container (max-width: 720px) { .storage-categories { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (max-width: 380px) { .storage-categories { grid-template-columns: minmax(0, 1fr); } }
+.storage-runs summary { cursor: pointer; font-size: 13px; color: var(--green-text); }
+.storage-runs .stat-grid { margin-top: 12px; font-variant-numeric: tabular-nums; }
+@container (max-width: 680px) { .storage-items, .preferences .storage-runs .stat-grid { grid-template-columns: minmax(0, 1fr); } }
 .storage-retention { display: grid; grid-template-columns: max-content 1fr; gap: 10px 18px; border-top: 1px solid var(--stroke); padding-top: 12px; font-size: 13px; line-height: 1.6; }
 .dialog.storage-preview { width: min(630px, 100%); min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 .storage-preview > :is(header,footer) { flex: none; }

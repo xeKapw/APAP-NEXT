@@ -113,7 +113,7 @@ internal sealed class MimicSandboxActivity : IActivity
             var fakeTrigger = snap with { FrameSequence = Math.Max(2, frame.Sequence - 2), CapturedMs = Math.Max(2, snap.CapturedMs - 200), InteractPromptVisible = false, BestMimic = null, EnemyHpBars = [fakeHp], MountHudVisible = true };
             _ = _policy.Step(MakeContext(scene, 0.2), fakeTrigger);
             _combatPrimed = true;
-            run.Log.Add("dailyChests.combat", $"sandbox locked_mimic conf={mimic.Confidence:F2}@({mimic.CenterX:F2},{mimic.CenterY:F2})");
+            run.Stage("dailyChests.combat", $"sandbox locked_mimic conf={mimic.Confidence:F2}@({mimic.CenterX:F2},{mimic.CenterY:F2})");
         }
 
         double elapsed = Math.Max(0.3, (now - _startMs) / 1000.0);
@@ -157,7 +157,7 @@ internal sealed class MimicSandboxActivity : IActivity
                 }
                 break;
             case ChestIntent.Finish:
-                run.Log.Add("dailyChests.combat", $"sandbox finish reason={decision.Outcome?.Reason}");
+                run.Stage("dailyChests.combat", $"sandbox finish reason={decision.Outcome?.Reason}");
                 return StepResult.Done;
         }
         return StepResult.Continue;

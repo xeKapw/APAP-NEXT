@@ -164,6 +164,9 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
             InvalidateVisual();
         }
         if (ReferenceEquals(_sample, next)) return;
+        if (_sample?.Japanese != next.Japanese || _selected?.Wiki is { } point &&
+            _sample?.WikiMarks != next.WikiMarks && next.WikiMarks?.Contains(point.Id) != _selected.Done)
+            _selected = _pressed = null;
         _sample = next;
         InvalidateVisual();
     }
@@ -214,7 +217,8 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
     {
         try
         {
-            if (await Task.Run(() => workspace.CollectPin(pin))) _selected = null;
+            if (_sample is not { } sample) return;
+            if (await Task.Run(() => workspace.CollectPin(pin, sample))) _selected = null;
         }
         catch (Exception error) { workspace.NoteFault(error); }
         finally { InvalidateVisual(); }

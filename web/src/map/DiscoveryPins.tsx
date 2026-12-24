@@ -5,7 +5,7 @@ import type { Map as LeafletMap } from 'leaflet'
 import type { Discovery } from '../model'
 import { displayPoint } from '../kibo'
 import { pointLabel, t, time } from '../text'
-import { pin, useGroup } from './Drawing'
+import { pin, symbol, useGroup } from './Drawing'
 import { bindPoint, type PointEvents } from './pointEvents'
 
 // 标记、图层开关和详情都读取用户本地的图标。无素材时保留形状和可访问名称。
@@ -42,10 +42,11 @@ export function DiscoveryPins({ map, items, selected, events }: {
   useEffect(() => {
     for (const item of items) {
       const kind = markerType(item)
-      const node = discoverySymbol(kind, fromFarmShiny(item))
+      const taken = item.review === 'caught' && (kind === 'egg' || item.kind === 'discovery.suspectEgg')
+      const node = taken ? symbol('taken-egg') : discoverySymbol(kind, fromFarmShiny(item))
       const estimated = kind === 'suspect' || item.counts?.key === 'discovery.estimate'
       if (estimated) node.classList.add('estimated')
-      if (item.review) node.classList.add(item.review)
+      if (!taken && item.review) node.classList.add(item.review)
       const order = kind === 'special' ? 920 : 900
       const point = displayPoint(item)
       const destination = estimated ? ' · ' + t('find.estimate') : point !== item.position ? ' · ' + t('kibo.destination') : ''
@@ -53,7 +54,7 @@ export function DiscoveryPins({ map, items, selected, events }: {
       const marker = pin(group, point, node, '', {
         zIndexOffset: order,
         interactive: true, keyboard: true, bubblingMouseEvents: false, riseOnHover: true,
-      }, kind === 'special' ? 32 : kind === 'egg' ? 26 : 20)
+      }, taken ? 26 : kind === 'special' ? 32 : kind === 'egg' ? 26 : 20)
       toggle.current.set(item.id, focus => {
         marker.setZIndexOffset(focus ? 2400 : order)
         node.classList.toggle('focused', focus)

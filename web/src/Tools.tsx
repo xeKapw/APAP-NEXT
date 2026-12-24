@@ -14,8 +14,8 @@ import './tools.css'
 import RouteConverter from './RouteConverter'
 import OverlayTool from './OverlayTool'
 
-type Tool = Exclude<typeof utilityKinds[number], 'dailyChests'>
-const toolUtilityKinds = utilityKinds.filter((k): k is Tool => k !== 'dailyChests')
+type Tool = Exclude<typeof utilityKinds[number], 'dailyChests' | 'egg'>
+const toolUtilityKinds = utilityKinds.filter((k): k is Tool => k !== 'dailyChests' && k !== 'egg')
 
 const toolKinds = ['convert', 'overlay', 'smelt', 'mill', ...toolUtilityKinds.filter(k => k !== 'smelt' && k !== 'mill')] as const
 type ToolKind = typeof toolKinds[number]

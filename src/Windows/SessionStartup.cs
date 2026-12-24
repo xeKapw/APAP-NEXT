@@ -7,6 +7,58 @@ namespace Apap.Windows;
 
 public enum StartupStage { Check, Guard, Credentials, Startup, Rdp, Logon, Desktop, Detach, RestoreViewer, Reconnect, VerifyViewer, Worker, Handshake, Game }
 
+internal readonly record struct ChildSlot(uint Id, int Sessions, int Processes)
+{
+    internal bool Missing => Sessions == 0 && Processes == 0;
+    internal string Reason(ChildSlot? previous) => (Sessions, Processes) switch
+    {
+        (< 0, _) or (_, < 0) => "session.checkFailed",
+        (> 0, _) => "session.busy",
+        (_, > 0) => "session.processPending",
+        _ when previous == this => "session.staleSlot",
+        _ => "session.slotChanging"
+    };
+}
+
+internal enum WindowFit { Wait, Adjust, Ready, Exhausted }
+
+internal sealed class ChildWindowFit
+{
+    // WS_POPUP without WS_CAPTION or WS_THICKFRAME. Keep visibility and other unrelated flags.
+    internal static uint Borderless(uint style) => (style & ~0x00C40000u) | 0x80000000u;
+
+    private int _stable, _attempts;
+    private int _splashGrace = 5;
+
+    internal bool CanMeasure(int width, int height)
+    {
+        if (width <= 0 || height <= 0) return false;
+        // Give a small startup splash time to disappear, but also fit a game saved at low resolution.
+        if (_splashGrace > 0 && (width < 800 || height < 450))
+        {
+            _splashGrace--;
+            return false;
+        }
+        _splashGrace = 0;
+        return true;
+    }
+
+    internal WindowFit Observe(bool aligned)
+    {
+        if (aligned)
+        {
+            if (_stable == 5) return WindowFit.Wait;
+            if (++_stable < 5) return WindowFit.Wait;
+            _attempts = 0;
+            return WindowFit.Ready;
+        }
+        _stable = 0;
+        if (++_attempts <= 10) return WindowFit.Adjust;
+        _attempts = 0;
+        return WindowFit.Exhausted;
+    }
+}
+
 internal sealed class ConsoleHandoff(int original)
 {
     int consecutive;

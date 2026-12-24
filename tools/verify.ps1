@@ -18,6 +18,9 @@ $profiles = @{
 $flightRoutes = @(
     1..10 | ForEach-Object { 'content/games/azur-promilia/routes/felis/{0:D3}.json' -f $_ }
     1..9 | ForEach-Object { 'content/games/azur-promilia/routes/sprout-valley/{0:D3}.json' -f $_ }
+    1..17 | ForEach-Object { 'content/games/azur-promilia/routes/sprout-valley/egg99-100-{0:D2}.json' -f $_ }
+    # The supplied Low20 set skips Felis 10.
+    (1..9 + 11..17) | ForEach-Object { 'content/games/azur-promilia/routes/felis/egg99-101-{0:D2}.json' -f $_ }
 )
 $terrain = foreach ($sid in 100,101) {
     "content/games/azur-promilia/terrain/nav_$sid.apgrid"
@@ -43,6 +46,8 @@ $required = $flightRoutes + $terrain + @($profiles.Keys) + @(
     'content/games/azur-promilia/models/zh-CN/keys.txt',
     'content/games/azur-promilia/icons/common/lockon_star_tpl.png',
     'content/games/azur-promilia/icons/common/player-arrow.png',
+    'content/games/azur-promilia/icons/common/interact-f.png',
+    'content/games/azur-promilia/visual/zh-CN/egg.json', 'content/games/azur-promilia/visual/ja-JP/egg.json',
     'content/games/azur-promilia/icons/common/custom_pin_flag_rgba.png',
     'content/games/azur-promilia/icons/common/month-gem.png',
     'content/games/azur-promilia/icons/common/month-drop.png',
@@ -63,6 +68,8 @@ $required = $flightRoutes + $terrain + @($profiles.Keys) + @(
     'content/games/azur-promilia/daily-chests/sprout-valley.chests.json',
     'content/games/azur-promilia/daily-chests/sprout-valley.baked.json',
     'content/games/azur-promilia/daily-chests/best.onnx',
+    'web/brand/star.ico', 'web/brand/sakura.ico', 'web/brand/classic.ico', 'web/brand/chick.ico',
+    'web/brand/star.webp', 'web/brand/sakura.webp',
     'web/index.html', 'web/third-party.txt', 'web/mark.svg', 'README.md', 'release-tag.txt', 'SHA256SUMS.txt'
 )
 $source = @{}

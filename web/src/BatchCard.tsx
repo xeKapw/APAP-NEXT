@@ -28,13 +28,15 @@ export function BatchCard({ batch, selected, slot, mapId, group, choose }: Props
       <span className="record-facts">
         {maps.map(id => <span key={id}>{mapName(id)}</span>)}
         {batch.legacy && group !== 'other' && <span>{t('history.legacy')}</span>}
+        {group === 'other' && first && <span>{t('history.attemptId', { id: first.id })}</span>}
+        {group === 'other' && !!first?.completedActions && <span>{t('history.confirmedActions', { n: first.completedActions })}</span>}
         {simple && !!first?.goalCount && <span>{t('history.progress')} {t('unit.range', {
           current: Math.min(first.goalIndex, first.goalCount), total: first.goalCount,
         })}</span>}
         {entries.length > 1 && <span>{t('history.completed', { n: done, all: entries.length })}</span>}
         {!!failed && <span className="batch-alert">{t('history.failedCount', { n: failed })}</span>}
         {!!partial && <span className="batch-alert">{t('history.partialCount', { n: partial })}</span>}
-        {group === 'farm' && <span>{t('farm.count', { n: batch.attempts.reduce((n, a) => n + (a.run.completedActions ?? 0), 0) })}</span>}
+        {group === 'farm' && <span>{t('farm.confirmedCount', { n: batch.attempts.reduce((n, a) => n + (a.run.completedActions ?? 0), 0) })}</span>}
       </span>
       {entries.length > 1 && <span className="batch-meter" aria-hidden="true">
         {entries.map(e => <i key={e.job.index} className={e.bad ? 'bad' : e.status === 'task.done' ? 'good' : ''}/>)}

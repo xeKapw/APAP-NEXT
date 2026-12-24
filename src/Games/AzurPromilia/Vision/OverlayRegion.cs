@@ -1,3 +1,5 @@
+using Apap.Core;
+
 namespace Apap.Games.AzurPromilia.Vision;
 
 internal static class OverlayRegion
@@ -20,6 +22,21 @@ internal static class OverlayRegion
         // Older OCR profiles expose both labels without separate card keys.
         return card != null && hits.Contains("mapName.felis") && hits.Contains("mapName.sprout-valley")
             ? "mapName." + target : null;
+    }
+
+    internal static PixelRect? RetryLabel(IEnumerable<TextHit> lines, PixelRect area, string[] names)
+    {
+        PixelRect? found = null;
+        foreach (var line in lines)
+        {
+            if (!area.Contains(line.Bounds.Center) || line.Score < .65) continue;
+            string text = line.Text;
+            if (!names.Any(name => text == name || name.Length >= 4 && text.Length == name.Length &&
+                DepartureCheck.Names(text, name))) continue;
+            if (found != null) return null;
+            found = line.Bounds;
+        }
+        return found;
     }
 
     internal static bool WrongRegion(IEnumerable<string> hits, string target) =>

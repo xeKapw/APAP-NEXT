@@ -1,0 +1,89 @@
+{
+  "id": "egg99-101-03",
+  "name": "城邦 03 弗利斯城 · 默认路线2",
+  "mapId": "felis",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 748.256702,
+      "y": 871.980488,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 2.394,
+      "altitudeMode": "stop",
+      "teleport": {
+        "x": 748.256702,
+        "y": 871.980488
+      },
+      "interaction": "TP · 弗利斯城"
+    },
+    {
+      "x": 635.6647,
+      "y": 886.448718,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 567.73277,
+      "y": 811.863242,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 747.221236,
+      "y": 697.215444,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 4.899,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 894.902306,
+      "y": 776.539257,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -3.312,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 845.914639,
+      "y": 1082.479008,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -3.384,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 789.214947,
+      "y": 1118.771373,
+      "kind": "stop",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

@@ -7,9 +7,52 @@ public sealed record OverlayPin(WorldPoint Position, string Layer, Discovery? Sc
     public bool Egg => Layer is "discovery.egg" or "refresh_egg" or "fixed_egg";
     public bool Capturable => Scan != null && Layer is ("discovery.egg" or "discovery.special");
 
-    public static string NextMode(string mode) => mode switch
+    // A normal shortcut toggles the latest state. A click or custom mark confirms the displayed state only.
+    public string? ReviewChange(Discovery current, bool toggle) => current.Review switch
     {
-        "special" => "egg", "egg" => "both", "both" => "none", _ => "special"
+        "caught" when toggle || Done => "",
+        null or "" when toggle || !Done => "caught",
+        _ => null
+    };
+
+    public static string[] NormalizeTargets(string[]? targets)
+    {
+        var slots = new string[10];
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < slots.Length; i++)
+        {
+            var value = targets?.ElementAtOrDefault(i)?.Trim() ?? "";
+            if (value.StartsWith("kibo:", StringComparison.Ordinal))
+            {
+                var name = value[5..].Trim();
+                value = name.Length is > 0 and <= 48 ? "kibo:" + name : "";
+            }
+            else if (value is not ("discovery.special" or "discovery.egg" or "chest" or "daily_chest" or
+                "astraxiom" or "wumi" or "viewpoint" or "reading" or "challenge" or "kibo_puzzle" or
+                "repair" or "altar_part" or "other_play" or "kibo" or "refresh_egg" or "fixed_egg")) value = "";
+            slots[i] = used.Add(value) ? value : "";
+        }
+        return slots;
+    }
+
+    public static OverlayPin[] CustomPins(IEnumerable<OverlayPin> scans, WikiMap? map, AtlasInfo atlas,
+        string[] targets, HashSet<string> collected) =>
+        [.. scans.Where(p => targets.Contains(p.Layer) && !p.Done),
+         .. (map?.Targets(atlas, targets, collected) ?? []).Select(p => new OverlayPin(p.Position(atlas), p.Layer, Wiki: p))];
+
+    public static OverlayPin? CustomMark(OverlayPin? nearest, OverlayPin? previous, long elapsed,
+        WorldPoint atPress, WorldPoint current)
+    {
+        if (elapsed < 0) return null;
+        var pin = previous != null && elapsed <= 3000 && atPress.DistanceTo(previous.Position) <= 75
+            ? previous with { Done = true } : nearest;
+        return pin != null && atPress.DistanceTo(pin.Position) <= 75 && current.DistanceTo(pin.Position) <= 75 ? pin : null;
+    }
+
+    public static string NextMode(string mode, bool hasCustom = false) => mode switch
+    {
+        "special" => "egg", "egg" => "both", "both" when hasCustom => "custom",
+        "both" or "custom" => "none", _ => "special"
     };
 
     public static OverlayPin? Nearest(IEnumerable<OverlayPin> pins, WorldPoint player, string? mode = null,
@@ -18,10 +61,16 @@ public sealed record OverlayPin(WorldPoint Position, string Layer, Discovery? Sc
         OverlayPin? nearest = null;
         foreach (var pin in pins)
         {
-            if (!pin.Capturable || mode != null && pin.Done) continue;
-            if (mode != null && !(mode switch
-                { "special" => pin.Layer == "discovery.special", "egg" => pin.Egg,
-                    "both" => pin.Egg || pin.Layer == "discovery.special", _ => false })) continue;
+            if (mode != null && pin.Done) continue;
+            bool matches = mode switch
+            {
+                "custom" => true, // CustomPins already selected scan and Wiki candidates.
+                null or "both" => pin.Capturable,
+                "special" => pin.Capturable && pin.Layer == "discovery.special",
+                "egg" => pin.Capturable && pin.Egg,
+                _ => false
+            };
+            if (!matches) continue;
             double meters = player.DistanceTo(pin.Position);
             if (meters > maxMeters || !double.IsFinite(meters) || nearest != null && meters == maxMeters) continue;
             nearest = pin;

@@ -43,6 +43,13 @@ public sealed class MapLocator : IDisposable
     public CameraBearing? ReadCamera(Frame frame, Scene scene, WorldPoint point, double score) =>
         CameraQuality.Allows(CameraScore(point)) ? Camera(frame, scene, point, score) : null;
 
+    public MiniFix? LocatePrecise(Frame frame, Scene scene, WorldPoint nearby, CancellationToken token)
+    {
+        if (scene.Page != "ap.world" || scene.Overlay != null || scene.MiniMap is not { } region ||
+            LocateMini(frame, scene, nearby, false, token) is not { Position: { } seed } fix) return null;
+        return fix with { Position = mini.Refine(frame, region, seed, token) };
+    }
+
     public MiniFix? LocateMini(Frame frame, Scene scene, WorldPoint? nearby,
         bool wide = false, CancellationToken token = default)
     {

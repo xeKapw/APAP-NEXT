@@ -12,6 +12,25 @@ internal sealed partial class Workbench
     internal static string ProfileFile(string root, bool japanese, string file) =>
         japanese ? Path.Combine(root, JapaneseClient.Locale, file) : Path.Combine(root, file);
 
+    private IEnumerable<(string Tool, int Version)> ProfileStateVersions(string pack)
+    {
+        // Mixed-case legacy IDs have no private namespace. Only host IDs select directories.
+        if (pack != pack.ToLowerInvariant()) yield break;
+        foreach (bool japanese in new[] { false, true })
+        {
+            string directory = ProfileFile(_root, japanese, Path.Combine("tools", "workshop", pack));
+            try { _ = File.GetAttributes(directory); }
+            catch (Exception e) when (e is DirectoryNotFoundException or FileNotFoundException) { continue; }
+            CheckToolDirectory(directory);
+            foreach (string child in Directory.EnumerateDirectories(directory))
+            {
+                string tool = Path.GetFileName(child);
+                if (Stable(tool) && PackFiles.ReadStateVersion(ToolDirectory(_root, japanese, tool, pack)) is int version)
+                    yield return (tool, version);
+            }
+        }
+    }
+
     private static Settings ReadProfile(string path, bool japanese)
     {
         var profile = ReadSettings(JsonFile.Read<Settings>(path));
@@ -58,7 +77,7 @@ internal sealed partial class Workbench
         // Both clients share the journal. A stale Japanese profile must never shorten retention.
         if (enabled) next = next with { PatrolRetentionDays = _settings.PatrolRetentionDays };
         if (_overlayOptions.Enabled) GameDevice.CheckShortcuts([_overlayOptions.CaptureKey, _overlayOptions.CycleTargetKey], next.Device.StopKey);
-        var library = new GameLibrary(_root, _content, Build, next.GameLocale, _log, ValidateJob);
+        var library = OpenLibrary(next.GameLocale);
         if (enabled && (!library.OcrModelAvailable() || ReadJapaneseNames().Count == 0)) throw new DataError("jp.resources");
         T? Read<T>(string name) where T : class => File.Exists(PathFor(name)) ? JsonFile.Read<T>(PathFor(name)) : null;
         var turn = new TurnCalibration(next.TurnProfile(), Read<TurnEstimate>("turn-calibration.json"));
@@ -84,7 +103,7 @@ internal sealed partial class Workbench
             _settings = next;
             _savedIndex = _homeSchedule.Index = index;
             _chestLedger = new();
-            _loadedChestLedgerCycle = null;
+            _savedChests.Clear();
             _chestDisplay = null;
             _lastChestTarget = "";
             _library = library;
@@ -96,6 +115,8 @@ internal sealed partial class Workbench
         lock (_control)
         {
             _intent++;
+            _sample = null;
+            LoadWikiMarks();
             _hatchAlarm.Cancel();
             _cleared.Clear();
             _chosenExe = null;

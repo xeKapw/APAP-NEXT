@@ -26,7 +26,7 @@ internal static partial class Program
         foreach (string engine in new[] { "windows", "hybrid", "onnx" })
         {
             var tw = new OcrReadiness("zh-TW", engine, false, true, false);
-            Check(tw.Blocked && !(tw with { Windows = true, Model = false }).Blocked, "traditional requires native reader: " + engine);
+            Check(tw.Blocked == (engine != "onnx") && !(tw with { Windows = true, Model = false }).Blocked, "traditional model and Windows fallback: " + engine);
             Check((tw with { Locale = "zh-CN" }).Blocked == (engine != "onnx"), "Windows primary reader: " + engine);
         }
         Check(TextMatch.Accepts(ChineseText.Simplify("世界 地圖"), ["世界地图"], exact: true) &&
@@ -35,6 +35,7 @@ internal static partial class Program
         ChestPerceptionAndFlightChecks();
         MotionChecks();
         TerrainChecks();
+        EggChecks();
         OverlayPins();
         OverlayStillnessChecks();
         SessionEditions();

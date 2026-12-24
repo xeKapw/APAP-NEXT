@@ -7,9 +7,33 @@ internal static partial class Program
 {
     private static void StartupDiagnostics()
     {
+        var native = new System.ComponentModel.Win32Exception(1400, "private window title");
+        string detail = Apap.Core.RecentLog.ExceptionDetail(new AggregateException(native));
+        Check(detail.Contains("win32=1400") && !detail.Contains("private window title"),
+            "shutdown diagnostics preserve the native code without exposing the window title");
         var timeout = JsonSerializer.SerializeToElement(new { data = new { code = "timeout" } });
         const string generic = "session.hostCommand";
         var handoff = new ConsoleHandoff(4);
+        var fit = new ChildWindowFit();
+        Check(ChildWindowFit.Borderless(0x10CF0000u) == 0x900B0000u &&
+            ChildWindowFit.Borderless(0x90000000u) == 0x90000000u,
+            "borderless removes the caption and resize frame once, preserving visibility");
+        Check(Enumerable.Range(0, 5).All(_ => !fit.CanMeasure(640, 360)) && fit.CanMeasure(640, 360) &&
+            !fit.CanMeasure(0, 0), "small startup windows receive a finite grace period, minimized windows remain untouched");
+        Check(Enumerable.Range(0, 4).All(_ => fit.Observe(true) == WindowFit.Wait) &&
+            fit.Observe(true) == WindowFit.Ready && fit.Observe(true) == WindowFit.Wait, "report a stable fit only once");
+        Check(fit.Observe(false) == WindowFit.Adjust && fit.Observe(true) == WindowFit.Wait &&
+            fit.Observe(false) == WindowFit.Adjust, "a later resize restarts correction and resets stability");
+        Check(Enumerable.Range(0, 8).All(_ => fit.Observe(false) == WindowFit.Adjust) &&
+            fit.Observe(false) == WindowFit.Exhausted && fit.Observe(false) == WindowFit.Adjust,
+            "ten unsuccessful corrections signal backoff without permanently disabling fitting");
+        var missing = new ChildSlot(2, 0, 0);
+        Check(missing.Reason(missing) == "session.staleSlot" && missing.Reason(null) == "session.slotChanging" &&
+            missing.Reason(new(3, 0, 0)) == "session.slotChanging", "only repeated absence of the same ID suggests a stale slot");
+        Check(new ChildSlot(2, 1, 0).Reason(missing) == "session.busy" &&
+            new ChildSlot(2, 0, 1).Reason(missing) == "session.processPending", "a desktop or pending process still blocks startup");
+        Check(new ChildSlot(2, -1, 0).Reason(missing) == "session.checkFailed" &&
+            new ChildSlot(2, 0, -1).Reason(missing) == "session.checkFailed", "incomplete enumeration is not absence");
         var logon = new ChildLogon(4, 123);
         Check(logon.Blocked(4, 2, uint.MaxValue, 4, 123, true) == null &&
             logon.Blocked(4, 2, 4, 4, 123, true) == LogoffResult.Occupied &&

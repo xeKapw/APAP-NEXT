@@ -1,0 +1,59 @@
+{
+  "id": "egg99-100-08",
+  "name": "谷地 08 沐风小径 · 默认路线2",
+  "mapId": "sprout-valley",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 1142.171322,
+      "y": 1340.705169,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth",
+      "teleport": {
+        "x": 1142.171322,
+        "y": 1340.705169
+      },
+      "interaction": "TP · 沐风小径"
+    },
+    {
+      "x": 1156.173278,
+      "y": 1354.957659,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1088.151922,
+      "y": 1327.606917,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -0.167,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1054.595988,
+      "y": 1443.563756,
+      "kind": "stop",
+      "radius": 3.8,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

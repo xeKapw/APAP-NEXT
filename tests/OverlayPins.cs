@@ -28,6 +28,18 @@ internal static partial class Program
             OverlayRegion.Card(["worldTitle", "danger", "felisCard"], "felis") == null &&
             OverlayRegion.Card(["worldTitle", "mapName.felis"], "felis") == null,
             "a regional title, unrelated card or danger prompt cannot trigger selection");
+        PixelRect label = new(30, 10, 200, 60), box = new(76, 21, 73, 27);
+        string[] names = ["abcd"];
+        var pieces = InteractionRows.Lines([new("ab", new(76, 21, 32, 27)), new("cd", new(112, 21, 37, 27))], label);
+        Check(OverlayRegion.RetryLabel(pieces, label, names) == box &&
+            OverlayRegion.RetryLabel([new("abxd", box)], label, names) == box,
+            "a split or one-character OCR error retains the actual bounds");
+        Check(OverlayRegion.RetryLabel([new("axyd", box)], label, names) == null &&
+            OverlayRegion.RetryLabel([new("abc", box)], label, names) == null &&
+            OverlayRegion.RetryLabel([new("abcd", box), new("abxd", box)], label, names) == null &&
+            OverlayRegion.RetryLabel([new("abcd", box with { Y = 300 })], label, names) == null &&
+            OverlayRegion.RetryLabel([new("abxd", box, .3)], label, names) == null,
+            "never guess from short, ambiguous, outside or weak region text");
         Check(OverlayRegion.WrongRegion(["mapSwitch", "mapName.felis"], "sprout-valley") &&
             !OverlayRegion.WrongRegion(["mapSwitch", "mapName.felis", "mapName.sprout-valley"], "felis") &&
             !OverlayRegion.WrongRegion(["mapSwitch"], "felis"), "only an unambiguous wrong region forces the selector");
@@ -92,12 +104,44 @@ internal static partial class Program
         Check(wiki.Select(atlas, ["kibo"], null, [], true).Single() == node, "all species on active atlas");
         Check(!wiki.Select(atlas, ["kibo"], null, ["test"], true).Any(), "hide completed wiki point");
         Check(wiki.Select(atlas, ["kibo", "chest"], [], ["2"], false).Single().Id == "2", "empty slots keep non-species layers");
+        Check(wiki.Targets(atlas, ["kibo:abc", "chest", "discovery.egg"], []).Select(p => p.Id).SequenceEqual(["test", "2"]),
+            "custom targets mix species and resources on this atlas without display filters");
+        Check(!wiki.Targets(atlas, ["kibo:AB", "chest"], ["2"]).Any(), "custom targets exclude partial names and collected points");
+        Check(wiki.Targets(atlas, ["kibo:other", "kibo"], []).Single() == node, "whole layer includes every species once");
         var mixed = wiki with { Points = [node, node with { Id = "group", Name = "小浮蝶、幻蝶", Pets = ["1", "2"] }, node with { Id = "single", Name = "浮蝶" }] };
         var slots = WikiMap.Slots([" ABC ", "", "abc", "浮蝶"]);
         Check(slots.Length == 8 && slots[2] == "" && slots[3] == "浮蝶", "dedup keeps slot numbers");
         Check(mixed.Select(atlas, ["kibo"], slots, [], true).Select(p => p.Id).SequenceEqual(["test", "single"]), "union without partial matches");
         Check(mixed.Select(atlas, ["kibo"], ["幻蝶", "小浮蝶"], [], true).Single().Id == "group", "shared spawn once");
         Check(mixed.Select(atlas, ["kibo"], ["幻蝶"], [], true).Single().Pets is ["2"], "only selected portrait on shared spawn");
+        var sites = mixed with { Points = [.. mixed.Points, node with { Id = "daily", Layer = "daily_chest" },
+            node with { Id = "other", Map = "sprout-valley", Layer = "chest" }] };
+        long resetMs = reset.ToUnixTimeMilliseconds();
+        var marks = new Dictionary<string, long>
+        {
+            ["test"] = resetMs - 900_001, ["group"] = resetMs - 2, ["daily"] = resetMs - 2, ["other"] = 0, ["unknown"] = 0
+        };
+        var before = sites.ActiveMarks(marks, resetMs - 2);
+        Check(before.Active.SetEquals(marks.Keys) && before.NextMs == resetMs - 1, "first kibo expires one millisecond before reset");
+        var last = sites.ActiveMarks(marks, resetMs - 1);
+        Check(last.Active.SetEquals(["group", "daily", "other", "unknown"]) && last.NextMs == resetMs,
+            "each kibo expires at exactly fifteen minutes; daily chest lasts until Beijing 04:00");
+        var after = sites.ActiveMarks(marks, resetMs);
+        Check(after.Active.SetEquals(["group", "other", "unknown"]) && after.NextMs == resetMs + 899_998,
+            "daily reset leaves the newer kibo on its own timer");
+        var permanent = sites.ActiveMarks(marks, resetMs + 899_998);
+        Check(permanent.Active.SetEquals(["other", "unknown"]) && permanent.NextMs == long.MaxValue && marks.Count == 5,
+            "keep ordinary and unknown marks without mutating the input or scheduling a refresh");
+        Check(sites.ActiveMarks(new() { ["daily"] = resetMs }, resetMs).NextMs == reset.AddDays(1).ToUnixTimeMilliseconds(),
+            "a chest marked at reset belongs to the new day");
+        Check(sites.Marked(last.Active, "", null).Select(p => p.Id).SequenceEqual(["group", "daily", "other"]) &&
+            sites.Marked(last.Active, "felis", null).Length == 2, "all marked Wiki points or just the selected map");
+        Check(sites.Marked(last.Active, "", []).Length == 0 && sites.Marked(last.Active, "", ["discovery.egg", "kibo:浮蝶"]).Length == 0,
+            "empty targets, scans, partial names and unmarked sites select nothing");
+        var marked = sites.Marked(last.Active, "felis", ["kibo:幻蝶", "daily_chest", "chest", "discovery.special"]);
+        Check(marked is [{ Id: "group", Pets: ["2"] }, { Id: "daily" }] &&
+            sites.Marked(last.Active, "", ["kibo:幻蝶", "kibo"]).Single().Pets is ["1", "2"],
+            "marked targets share species, portrait and whole-layer rules");
         Check(mixed.SpeciesNames().Length == 4 && WikiMap.Suggestions(["小浮蝶", "浮云", "浮", "浮蝶"], "浮", ["浮云"]).SequenceEqual(["浮", "浮蝶", "小浮蝶"]), "exact prefix substring and exclude taken");
         var rows = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>("""
             [{"id":"a","category":"capturable_kibo","displayName":"A","map":{"lng":5,"lat":1}},
@@ -142,7 +186,25 @@ internal static partial class Program
             "disabled tracking and missing targets produce no target");
         Check(OverlayPin.NextMode("special") == "egg" && OverlayPin.NextMode("egg") == "both" &&
             OverlayPin.NextMode("both") == "none" && OverlayPin.NextMode("none") == "special", "four tracking modes cycle in order");
+        Check(OverlayPin.NextMode("both", true) == "custom" && OverlayPin.NextMode("custom", true) == "none" &&
+            OverlayPin.NextMode("none", true) == "special", "configured targets insert custom tracking after both");
+        Check(OverlayPin.NormalizeTargets(null).SequenceEqual(Enumerable.Repeat("", 10)), "missing targets give ten empty slots");
+        var custom = OverlayPin.NormalizeTargets([" discovery.special ", "chest", "chest", "kibo: ABC ", "kibo:abc",
+            "kibo:  ", "unknown", "discovery.egg", "kibo:浮蝶", "fixed_egg", "challenge"]);
+        Check(custom.SequenceEqual(["discovery.special", "chest", "", "kibo:ABC", "", "", "", "discovery.egg", "kibo:浮蝶", "fixed_egg"]),
+            "custom targets preserve slot numbers, clear duplicates and invalid entries, and truncate at ten");
+        var chest = new OverlayPin(new(190, 100), "chest", Wiki: node with { Layer = "chest" });
+        Check(OverlayPin.Nearest([special, ordinary, egg], here, "custom") == ordinary &&
+            OverlayPin.Nearest([chest, caught, egg], here, "custom") == egg, "custom tracking ranks scans and wiki points by distance");
+        Check(OverlayPin.Nearest([caught, ordinary with { Done = true }, chest], here, "custom") == chest &&
+            OverlayPin.Nearest([caught, chest], here, "custom", 75) == null, "custom tracking skips completed points and respects range");
         var distant = special with { Position = new(300, 100) };
+        var selected = OverlayPin.CustomPins([special, caught, egg], wiki, atlas, ["discovery.egg", "chest"], []);
+        Check(selected.Length == 2 && selected[0] == egg && selected[1].Wiki?.Id == "2", "combine selected unfinished scan and Wiki pins");
+        Check(OverlayPin.CustomMark(ordinary, egg, 3000, here, here) == (egg with { Done = true }), "undo at three seconds and 75 meters");
+        Check(OverlayPin.CustomMark(ordinary, egg, 3001, here, here) == ordinary, "expired undo marks next point");
+        Check(OverlayPin.CustomMark(ordinary, egg, 100, here, distant.Position) == null &&
+            OverlayPin.CustomMark(egg, null, 0, distant.Position, here) == null, "check distance at key press and processing");
         KiboSite teleport = new("tp", "tp", "", "", 1100, 400, 0, true, null, []);
         Check(distant.PreferTeleport(here, [teleport], .25), "teleport comparison converts atlas pixels to meters");
         Check(!distant.PreferTeleport(here, [teleport], .5), "teleport comparison uses the current map scale");
