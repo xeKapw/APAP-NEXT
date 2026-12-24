@@ -1,0 +1,89 @@
+{
+  "id": "egg99-100-07",
+  "name": "谷地 07 残迹深涧 · 默认路线2",
+  "mapId": "sprout-valley",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 1019.931771,
+      "y": 1597.022413,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth",
+      "teleport": {
+        "x": 1019.931771,
+        "y": 1597.022413
+      },
+      "interaction": "TP · 残迹深涧"
+    },
+    {
+      "x": 988.583657,
+      "y": 1587.379029,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1017.57144,
+      "y": 1566.158849,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1042.761417,
+      "y": 1565.266575,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1115.576074,
+      "y": 1577.431141,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 5.252,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1091.560389,
+      "y": 1654.662072,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -0.656,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 983.367166,
+      "y": 1742.793529,
+      "kind": "stop",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

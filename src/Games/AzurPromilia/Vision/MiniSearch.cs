@@ -4,7 +4,7 @@ using OpenCvSharp;
 namespace Apap.Games.AzurPromilia.Vision;
 
 /// <summary>Search a filtered north-up terrain pyramid. Terrain carries position, HUD pixels do not.</summary>
-internal sealed class MiniSearch : IDisposable
+internal sealed partial class MiniSearch : IDisposable
 {
     public const double DefaultScale = .5845;
     private const int Diameter = 184;

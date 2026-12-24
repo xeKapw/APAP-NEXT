@@ -71,7 +71,7 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
             }
             else if (run.NowMs < _identifyAt) return StepResult.Continue;
             else if (scene.Page == "ap.buildings") return run.Unavailable("smelt.unconfirmed", $"NO.{number}");
-            run.Log.Add("smelt.identify", $"NO.{number} / {scene.Page} / {furnace} / {foundry}");
+            run.Stage("smelt.identify", $"NO.{number} / {scene.Page} / {furnace} / {foundry}");
             game.Key(run, scene, "menu", 1000);
             _probe++;
             if (!Probing)
@@ -79,7 +79,7 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
                 if (SmeltPlan.Conflicts(_confirmed).Length > 0) return run.Unavailable("smelt.ambiguous");
                 if (_confirmed.Count == 0) return run.Unavailable("smelt.unconfirmed");
                 schedule.Index = buildings.ConfirmSmelters(schedule.Index, [.. _confirmed], DateTimeOffset.UtcNow);
-                run.Log.Add("smelt.verified", string.Join(", ", _confirmed.Select(u => $"{u.Kind} NO.{u.Number}")));
+                run.Stage("smelt.verified", string.Join(", ", _confirmed.Select(u => $"{u.Kind} NO.{u.Number}")));
                 _units = SmeltPlan.Units(_confirmed);
             }
             BeginUnit(run);
@@ -114,7 +114,7 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
             }
             _probes = SmeltPlan.Conflicts(buildings.Smelters);
             if (!Probing) _units = SmeltPlan.Units(buildings.Smelters);
-            run.Log.Add(Probing ? "smelt.identify" : "smelt.found", string.Join(", ", buildings.Smelters.Select(u => $"{u.Kind} NO.{u.Number}")));
+            run.Stage(Probing ? "smelt.identify" : "smelt.found", string.Join(", ", buildings.Smelters.Select(u => $"{u.Kind} NO.{u.Number}")));
             BeginUnit(run);
             return StepResult.Continue;
         }
@@ -128,7 +128,7 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
         string key = Probing || schedule.Index.SmeltCandidates != null ? "cell." + number : $"{kind}.{number}";
         if (game.Click(run, scene, key, 1000))
         {
-            run.Log.Add("smelt.enter", $"NO.{number}");
+            run.Stage("smelt.enter", $"NO.{number}");
             _identifyAt = run.NowMs + 3000;
             Next(Probing ? Phase.Identify : Phase.Inspect, run);
             return StepResult.Continue;
@@ -183,13 +183,13 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
         if (_phase == Phase.Claim)
         {
             if (free <= _free) return;
-            run.Log.Add("smelt.collected");
+            run.Stage("smelt.collected");
             Next(Phase.Inspect, run);
         }
         if (_phase == Phase.Verify)
         {
             if (free != _free - 1) return;
-            run.Update(run.Live with { CompletedActions = ++_actions, Status = "smelt.scheduled" });
+            run.Stage(run.Live with { CompletedActions = ++_actions, Status = "smelt.scheduled" }, $"actions={_actions}");
             _item++;
             Next(Phase.Inspect, run);
         }
@@ -214,7 +214,7 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
                         Next(Phase.Select, run);
                         return;
                     }
-                    run.Log.Add("smelt.absent", $"{_item + 1}");
+                    run.Stage("smelt.absent", $"{_item + 1}");
                 }
                 _item++;
             }
@@ -226,7 +226,7 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
         if (!Has("metal" + order.Recipe) && !Has("selectedRecipe" + order.Recipe)) return;
         if (Has("shortage") || Has("dimmed" + order.Recipe))
         {
-            run.Log.Add("smelt.shortage", $"{_item + 1}");
+            run.Stage("smelt.shortage", $"{_item + 1}");
             _item++;
             Next(Phase.Inspect, run);
             return;

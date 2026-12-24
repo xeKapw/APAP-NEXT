@@ -6,7 +6,8 @@ namespace Apap.Core;
 
 public sealed record PackManifest(string Id, string Version, string Title, string Author, string Type,
     string Game, string MinHost, string MapId, Dictionary<string, string> Files,
-    string Locale = "common", string Description = "", string? MaxHost = null);
+    string Locale = "common", string Description = "", string? MaxHost = null,
+    Dictionary<string, int>? StateVersions = null);
 
 public static class PackFiles
 {
@@ -46,6 +47,9 @@ public static class PackFiles
             !Supports(spec.Type) || string.IsNullOrWhiteSpace(spec.Title) ||
             string.IsNullOrWhiteSpace(spec.Author) || spec.Files is not { Count: > 0 and < MaxFiles })
             throw new DataError("pack.manifest");
+        if (spec.StateVersions is { } versions && (spec.Id != spec.Id.ToLowerInvariant() || versions.Count == 0 ||
+            versions.Any(pair => !ValidName(pair.Key) || pair.Key != pair.Key.ToLowerInvariant() || pair.Value <= 0)))
+            throw new DataError("pack.stateDeclaration");
         if (spec.Game != game || !Version.TryParse(spec.MinHost, out var min) || Full(min) > Full(host) ||
             (spec.MaxHost != null && (!Version.TryParse(spec.MaxHost, out var max) || Full(host) > Full(max))) ||
             spec.Locale != "common" && spec.Locale != locale &&
@@ -73,6 +77,28 @@ public static class PackFiles
         if (spec.Type == "playlist" && !spec.Files.ContainsKey("playlist.json")) throw new DataError("pack.manifest");
         if (spec.Type == "map" && (!spec.Files.ContainsKey("atlas.json") || !spec.Files.ContainsKey("atlas.png")))
             throw new DataError("pack.manifest");
+    }
+
+    // A shared subscription must work with every existing profile, including on rollback to an older manifest.
+    public static void ValidateState(PackManifest spec, IEnumerable<string> tools, IEnumerable<(string Tool, int Version)> stored)
+    {
+        if (spec.StateVersions?.Keys.Except(tools, StringComparer.Ordinal).Any() == true)
+            throw new DataError("pack.stateDeclaration");
+        foreach (var (tool, version) in stored)
+            if (version <= 0 || spec.StateVersions?.GetValueOrDefault(tool) != version)
+                throw new DataError("pack.stateIncompatible");
+    }
+
+    public static int? ReadStateVersion(string toolDirectory)
+    {
+        string state = Path.Combine(toolDirectory, "state");
+        try { NoLink(state); }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return null; }
+        if (!Directory.EnumerateFileSystemEntries(state).Any()) return null;
+        string marker = Path.Combine(state, "version.json");
+        NoLink(marker);
+        using var stream = File.OpenRead(marker);
+        return JsonSerializer.Deserialize<int>(stream);
     }
 
     private static void NoLink(string path)

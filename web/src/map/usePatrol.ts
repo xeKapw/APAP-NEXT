@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { clearSelection, reorderRoutes, restoreOrder, selectRoutes, sortedRoutes } from './routeOrder'
 import { routesFor } from '../routes'
-import { desktop, request, useActive, useRetentionRevision, useRunId } from '../bridge'
+import { desktop, request, useActive, useDiscoveryRevision, useRetentionRevision, useRunId } from '../bridge'
 import type { Discovery, Home, Job, PageResult, Summary } from '../model'
 import { report } from '../ui'
 import { message } from '../text'
@@ -24,6 +24,7 @@ export type Result = 'pending' | 'success' | 'failure'
 export function useToday(visible: boolean, markRevision: number, allDates: boolean, japanese: boolean) {
   const active = useActive()
   const retentionRevision = useRetentionRevision()
+  const discoveryRevision = useDiscoveryRevision()
   const runId = useRunId()
   const [records, setRecords] = useState<{ japanese: boolean; day: number; results: Map<string, Result>; marks: Discovery[]; archive?: Discovery[] }>({
     japanese, day: scanStart(), results: new Map(), marks: [],
@@ -69,7 +70,7 @@ export function useToday(visible: boolean, markRevision: number, allDates: boole
     }
     void update()
     return () => { live = false; clearTimeout(timer) }
-  }, [active, visible, runId, markRevision, retentionRevision, version, allDates, japanese])
+  }, [active, visible, runId, markRevision, retentionRevision, discoveryRevision, version, allDates, japanese])
   const current = records.japanese === japanese
   return { ...records, results: current ? records.results : new Map<string, Result>(),
     ready: current && ready, error, refresh: () => refresh(n => n + 1) }

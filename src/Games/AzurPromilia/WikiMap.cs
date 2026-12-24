@@ -46,13 +46,53 @@ public sealed record WikiMap(string Version, DateTimeOffset Updated, WikiPoint[]
         _ => layer.Replace('_', '-')
     };
 
-    public IEnumerable<WikiPoint> Select(AtlasInfo atlas, string[] layers, string[]? slots, HashSet<string> collected, bool hide)
+    public (HashSet<string> Active, long NextMs) ActiveMarks(Dictionary<string, long> marks, long nowMs)
+    {
+        var active = marks.Keys.ToHashSet();
+        long nextMs = long.MaxValue;
+        if (active.Count == 0) return (active, nextMs);
+        foreach (var point in Points)
+        {
+            if (point.Layer is not ("kibo" or "daily_chest") || !marks.TryGetValue(point.Id, out long markedMs)) continue;
+            long expiresMs = point.Layer == "kibo" ? markedMs + 900_000
+                : DiscoverySnapshot.ScanStartMs(DateTimeOffset.FromUnixTimeMilliseconds(markedMs)) + 86_400_000;
+            if (expiresMs <= nowMs) active.Remove(point.Id);
+            else nextMs = Math.Min(nextMs, expiresMs);
+        }
+        return (active, nextMs);
+    }
+
+    public WikiPoint[] Marked(HashSet<string> active, string mapId, string[]? targets)
+    {
+        var marked = Points.Where(p => (mapId.Length == 0 || p.Map == mapId) && active.Contains(p.Id));
+        return (targets == null ? marked : FilterTargets(marked, targets)).ToArray();
+    }
+
+    private IEnumerable<WikiPoint> OnAtlas(AtlasInfo atlas, HashSet<string> collected, bool hide) =>
+        Points.Where(p => p.Map == atlas.Id && (!hide || !collected.Contains(p.Id)) && atlas.Contains(p.Position(atlas)));
+
+    public IEnumerable<WikiPoint> Targets(AtlasInfo atlas, string[] targets, HashSet<string> collected) =>
+        FilterTargets(OnAtlas(atlas, collected, true), targets);
+
+    private static IEnumerable<WikiPoint> FilterTargets(IEnumerable<WikiPoint> points, string[] targets)
+    {
+        var layers = targets.Where(t => t.Length > 0 && !t.Contains(':') && !t.StartsWith("discovery.", StringComparison.Ordinal)).ToList();
+        var species = targets.Where(t => t.StartsWith("kibo:", StringComparison.Ordinal)).Select(t => t[5..]).ToArray();
+        bool all = layers.Contains("kibo");
+        if (!all && species.Length > 0) layers.Add("kibo");
+        return layers.Count == 0 ? [] : Filter(points, [.. layers], all ? null : species);
+    }
+
+    public IEnumerable<WikiPoint> Select(AtlasInfo atlas, string[] layers, string[]? slots, HashSet<string> collected, bool hide) =>
+        Filter(OnAtlas(atlas, collected, hide), layers, slots);
+
+    private static IEnumerable<WikiPoint> Filter(IEnumerable<WikiPoint> points, string[] layers, string[]? slots)
     {
         var active = layers.ToHashSet();
         var selected = slots?.Where(n => !string.IsNullOrWhiteSpace(n)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var point in Points)
+        foreach (var point in points)
         {
-            if (point.Map != atlas.Id || !active.Contains(point.Layer) || hide && collected.Contains(point.Id) || !atlas.Contains(point.Position(atlas))) continue;
+            if (!active.Contains(point.Layer)) continue;
             if (point.Layer != "kibo" || selected == null) { yield return point; continue; }
             var names = Names(point);
             if (!selected.Overlaps(names)) continue;

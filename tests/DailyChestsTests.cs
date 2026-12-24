@@ -271,7 +271,11 @@ internal static partial class Program
         // Round-trip JSON export/import and corrupt JSON rejection.
         string json = ledger.ExportJson(cycleCurr);
         var restored = new DailyChestLedger();
-        restored.ImportJson(json);
+        bool wrongCycle = false;
+        try { restored.ImportJson(json, cyclePrev); }
+        catch (DataError) { wrongCycle = true; }
+        Check(wrongCycle && restored.CompletedChestIds(cycleCurr).Count == 0, "reject another day's ledger before merging");
+        restored.ImportJson(json, cycleCurr);
         Check(restored.IsCompletedForCycle("chest-100-100701", cycleCurr), "ledger snapshot round-trips");
         var empty = new ChestOutcome(ChestOutcomeStatus.Empty, RecoveryHint.InPlaceMounted, "empty");
         restored.RecordOutcome("other", cycleCurr, empty, atReset);

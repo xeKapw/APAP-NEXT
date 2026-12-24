@@ -18,9 +18,11 @@
 .task-card > .plugin-options, .hud-panels { flex: 1; }
 .hud-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 284px), 1fr)); gap: 12px; }
 .hud-card > header .switch-field { display: flex; flex: none; font-size: 13px; gap: 8px; }
-.hud-card > .button { height: 37px; gap: 6px; }
-.hud-card .hud-head { position: static; padding-block: 0; color: var(--sub); }
-.hud-card .hud-row { padding: 0; grid-template-columns: 1fr 60px 60px; }
+.hud-management { display: flex; flex-wrap: wrap; gap: 8px; }
+.hud-management .button { min-height: 38px; height: auto; padding: 8px 12px; gap: 6px; flex: 1 0 auto; max-width: 100%; white-space: normal; }
+.hud-management small { color: var(--sub); font-variant-numeric: tabular-nums; }
+.hud-panels .hud-head { position: static; padding-block: 0; color: var(--sub); }
+.hud-panels .hud-row { padding: 0; grid-template-columns: 1fr 60px 60px; }
 .hud-card .hud-options small { line-height: 1.5; }
 .tool-icon {
   display: grid; place-items: center; width: 42px; height: 42px; flex: none; border-radius: var(--control);
@@ -29,15 +31,23 @@
 .tool-card h2 { font-size: 16px; }
 .tool-card .hud-options { display: grid; grid-template-columns: minmax(0, 1fr); font-size: 13px; }
 .hud-options select { min-width: 100px; font-variant-numeric: tabular-nums; }
-.hud-options .hud-target select { width: auto; min-width: 0; max-width: 100%; }
+.hud-options .hud-target select { width: auto; min-width: 0; max-width: 100%; flex: none; }
 .tool-card .hud-shortcuts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
 .hud-shortcuts > .field { align-items: stretch; }
 .hud-shortcuts > small { grid-column: 1 / -1; }
 .hud-resources .shade { position: fixed; z-index: 10; }
 .hud-resources .dialog { width: min(560px, 100%); display: flex; flex-direction: column; max-height: 88vh; }
-.hud-resources .dialog-body { overflow: auto; min-height: 0; gap: 12px; }
+.hud-resources .dialog-body { overflow: auto; min-height: 0; gap: 12px; overflow-wrap: anywhere; }
+.hud-resources .dialog-body > *, .hud-resources .dialog > :is(header, footer) { flex-shrink: 0; }
+.hud-resources .dialog > footer { flex-wrap: wrap; }
+.hud-marks .dialog-body > label { flex-wrap: wrap; font-size: 13px; }
+.hud-marks select { width: min(264px, 100%); margin-left: auto; }
+.hud-marks strong { background: var(--muted); padding: 10px 12px; border-radius: var(--control); font-size: 14px; line-height: 1.5; }
 .hud-resources small { display: block; color: var(--sub); line-height: 1.6; font-size: 12px; }
 .hud-resources fieldset { padding: 0; border: 0; min-width: 0; margin: 0; }
+.hud-mark-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 6px 12px; }
+.hud-mark-counts label:has(:checked) { background: var(--active); color: var(--green-text); }
+.hud-mark-counts label { padding: 6px 8px; background: var(--wash); border-radius: var(--control); font-size: 13px; font-variant-numeric: tabular-nums; }
 .hud-row { display: grid; grid-template-columns: 1fr 72px 72px; align-items: center; padding: 6px 12px; font-size: 13px; }
 .hud-row > :not(:first-child) { justify-self: center; }
 .hud-head { position: sticky; top: 0; background: var(--muted); z-index: 1; }
@@ -47,11 +57,20 @@
 .hud-group.creature b::before { background: #ca3e73; }
 .hud-slots { margin-block: 12px; padding: 12px; border: 1px solid var(--edge); border-radius: var(--r); }
 .hud-slots small { margin-block: 6px; }
-.hud-slots input[type=search] { min-width: 0; margin-top: 8px; }
+.hud-search { margin-top: 10px; }
+.hud-slots input[type=search] { min-width: 0; }
 .hud-slot-grid, .hud-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 6px; }
 .hud-choices { max-height: 162px; overflow: auto; margin-top: 8px; }
 .hud-slots .button { padding-inline: 4px; font-size: 13px; }
-.hud-slot-grid span { margin-right: 6px; color: var(--dim); }
+.hud-custom { margin: 0; padding: 0; border: 0; }
+.hud-custom > small { margin: 0 0 12px; }
+.hud-custom .button { white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 34px; line-height: 1.4; padding-block: 6px; }
+.hud-custom .hud-slot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hud-target-types { max-height: none; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--edge); }
+.hud-slot-grid b { font-weight: 500; min-width: 0; }
+.hud-slot-grid span { color: var(--dim); font-variant-numeric: tabular-nums; }
+.hud-custom .hud-slot-grid .button { justify-content: flex-start; text-align: left; padding-inline: 8px; }
+.hud-custom .hud-slot-grid span { flex: none; width: 24px; line-height: 22px; text-align: center; background: var(--muted); border-radius: 5px; font-size: 12px; }
 .hud-slot-grid [aria-pressed=true], .hud-choices .button:hover { background: var(--active); border-color: var(--accent); color: var(--green-text); }
 .hud-credit { user-select: text; white-space: pre-line; overflow-wrap: anywhere; }
 .hud-lines { flex-wrap: wrap; }
@@ -92,9 +111,12 @@
   .tool-actions { grid-template-columns: 1fr; gap: 6px; }
   .tool-card .smelt-order select { flex-basis: calc(100% - 20px); }
   .tool-card .smelt-order input[type=number] { width: 100%; }
-  .hud-card .hud-row { grid-template-columns: 1fr 44px 44px; font-size: 12px; }
+  .hud-panels .hud-row { grid-template-columns: 1fr 44px 44px; font-size: 12px; }
   .hud-options > .h-stack { flex-wrap: wrap; }
   .hud-options select { margin-left: auto; }
+}
+@container (max-width: 920px) {
+  .hud-panels { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: no-preference) {
   .tool-card { animation: arrive .2s ease-out backwards; }

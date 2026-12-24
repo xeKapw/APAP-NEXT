@@ -12,7 +12,11 @@ internal sealed partial class Shell
     internal void BeginSessionExit()
     {
         if (_closing.IsCancellationRequested) return;
-        IsEnabled = false;
+        try { IsEnabled = false; }
+        catch (System.ComponentModel.Win32Exception error) when (_workspace != null)
+        {
+            _workspace.RecordSession($"exit.disable {Apap.Core.RecentLog.ExceptionDetail(error)}", true);
+        }
         _workspace?.BeginShutdown();
         try { _closing.Cancel(); }
         catch (AggregateException error) { System.Diagnostics.Trace.TraceError("Cancel shell: {0}", error); }
@@ -160,9 +164,15 @@ internal sealed partial class Shell
             case "sessionView":
                 int width = body.GetProperty("width").GetInt32(), height = body.GetProperty("height").GetInt32();
                 if (width <= 0 || height <= 0) await HideView();
-                else await _controller.ViewAsync(this, new WindowInteropHelper(this).Handle,
-                    body.GetProperty("x").GetInt32(), body.GetProperty("y").GetInt32(), width, height,
-                    body.GetProperty("interactive").GetBoolean());
+                else
+                {
+                    // The native viewer is a sibling of the browser, in client pixels.
+                    var origin = _web!.PointToScreen(default) - PointToScreen(default);
+                    await _controller.ViewAsync(this, new WindowInteropHelper(this).Handle,
+                        body.GetProperty("x").GetInt32() + (int)Math.Round(origin.X),
+                        body.GetProperty("y").GetInt32() + (int)Math.Round(origin.Y), width, height,
+                        body.GetProperty("interactive").GetBoolean());
+                }
                 return true;
             default: throw new DataError("error.command");
         }

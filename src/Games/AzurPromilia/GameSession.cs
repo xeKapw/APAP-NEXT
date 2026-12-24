@@ -61,6 +61,8 @@ public sealed partial class GameSession : IDisposable
     public string TargetMap { get; }
     internal Func<string, RegionDecision?>? NavigationPolicy { get; }
     public ReadText ReadHudText => _vision.ReadHudText;
+    internal IReadOnlyList<TextHit> RecheckText(Frame frame, PixelRect area, CancellationToken token) =>
+        _vision.RecheckText(frame, area, token);
     private readonly KiboSite[] _teleports;
     private readonly double _metersPerPixel;
 
@@ -112,7 +114,7 @@ public sealed partial class GameSession : IDisposable
     public string? BlockedReason { get; private set; }
     // The observation owns the frame; asynchronous consumers must retain it.
     public Action<RunContext, Frame>? OnBlockedFrame { get; init; }
-    internal bool Foreground => _device().Foreground;
+    public bool Foreground => _device().Foreground;
     /// <summary>The owner clears battles itself: positions stay valid and controls are kept while fighting.</summary>
     internal bool Fights => _fight;
     public bool IsCurrent(Frame frame) => _device().CaptureId == frame.CaptureId;
@@ -197,6 +199,9 @@ public sealed partial class GameSession : IDisposable
     public void Key(RunContext run, Scene scene, string binding, int settleMs = 320) =>
         Act(run, scene, new(InputKind.Tap, Settings.Bindings[binding], 60), settleMs);
 
+    public void TurnToward(RunContext run, Scene scene, double yaw, int settleMs) =>
+        Act(run, scene, new(InputKind.Turn, Value: Geometry.TurnPixels(yaw, Calibration.PixelsPerDegree)), settleMs);
+
     public void QueueSearchTurn(Base.ActionScript script)
     {
         int step = (int)Math.Round(Math.Clamp(60 * Calibration.PixelsPerDegree, 360, 1400));
@@ -265,6 +270,14 @@ public sealed partial class GameSession : IDisposable
                 run.Log.Add("session.restartFailed", ex.GetType().Name);
             }
         }
+    }
+
+    // Passive observation for a caller that owns the active dialog. Never issue recovery input.
+    public async ValueTask<Scene?> ReadWorldAsync(Frame frame, CancellationToken token)
+    {
+        if (!IsCurrent(frame)) return null;
+        var scene = await _vision.ObserveAsync(frame, null, "ap.world", token).ConfigureAwait(false);
+        return IsCurrent(frame) && scene is { Page: "ap.world", Overlay: null, MiniMap: not null } ? scene : null;
     }
 
     public bool MillReady(Frame frame) => IsCurrent(frame) && _vision.MillReady(frame);

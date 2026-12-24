@@ -12,6 +12,27 @@ public sealed partial class RunJournal
         [property: System.Text.Json.Serialization.JsonIgnore] long Changes,
         [property: System.Text.Json.Serialization.JsonIgnore] long Revision);
 
+    public sealed record ToolRunStats(string Plugin, long Count, long Oldest);
+
+    public async Task<ToolRunStats[]> ToolRunsAsync(string excludedPlugin, CancellationToken cancel)
+    {
+        await FlushAsync(cancel).ConfigureAwait(false);
+        cancel.ThrowIfCancellationRequested();
+        using var db = Open();
+        using var query = Query(db, """
+            SELECT plugin, count(*), min(started) FROM runs
+            WHERE plugin<>$0 GROUP BY plugin ORDER BY plugin
+            """, excludedPlugin);
+        using var rows = query.ExecuteReader();
+        List<ToolRunStats> stats = [];
+        while (rows.Read())
+        {
+            cancel.ThrowIfCancellationRequested();
+            stats.Add(new(rows.GetString(0), rows.GetInt64(1), rows.GetInt64(2)));
+        }
+        return stats.ToArray();
+    }
+
     public void ExpireHistory(string plugin, IReadOnlyList<string> kinds, int days, DateTimeOffset now)
     {
         if (days <= 0) return;

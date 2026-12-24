@@ -114,6 +114,12 @@ static async Task<int> Inspect(string[] args)
         try
         {
             using var frame = Photograph(path);
+            if (args.Contains("--read-crop") && sensor != null)
+            {
+                var words = await sensor.ReadHudText(frame, frame.Content, locale, CancellationToken.None);
+                Emit(new { file, lines = InteractionRows.Lines(words, frame.Content) });
+                continue;
+            }
             if (boxesOnly)
             {
                 using var reader = new CombatOverlayReader(root, locale, models, GameDevice.ReadTextAsync);
@@ -162,7 +168,15 @@ static async Task<int> Inspect(string[] args)
                 }
             }
             double elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-            if (args.Contains("--inspect-anchor"))
+            if (args.Contains("--precise") && atlas != null && scene != null)
+            {
+                long fitStart = Stopwatch.GetTimestamp();
+                var refined = mini?.Position is { } seed
+                    ? atlas.LocatePrecise(frame, scene, seed, CancellationToken.None) : null;
+                Emit(new { file, scene.Page, seed = mini?.Position, precise = refined?.Position,
+                    score = mini?.Score, fitMs = Stopwatch.GetElapsedTime(fitStart).TotalMilliseconds });
+            }
+            else if (args.Contains("--inspect-anchor"))
             {
                 var center = frame.Content.Center;
                 Emit(new { file, scene?.Page, scene?.Overlay, button = scene?.Hits.ContainsKey("teleport"),

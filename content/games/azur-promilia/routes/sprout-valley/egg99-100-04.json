@@ -1,0 +1,109 @@
+{
+  "id": "egg99-100-04",
+  "name": "谷地 04 缘岩山地 · 默认路线2",
+  "mapId": "sprout-valley",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 1482.445152,
+      "y": 1112.852789,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 3.534,
+      "altitudeMode": "stop",
+      "teleport": {
+        "x": 1482.445152,
+        "y": 1112.852789
+      },
+      "interaction": "TP · 缘岩山地"
+    },
+    {
+      "x": 1519.105537,
+      "y": 1093.295583,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1521.440989,
+      "y": 1173.323842,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 11.342,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1665.93296,
+      "y": 1037.824069,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -1.453,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1604.468223,
+      "y": 1155.531736,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -1.969,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1533.918514,
+      "y": 1203.958081,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1437.438474,
+      "y": 1161.189916,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -8.083,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1437.65875,
+      "y": 1146.876925,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1439.399139,
+      "y": 1085.909633,
+      "kind": "stop",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

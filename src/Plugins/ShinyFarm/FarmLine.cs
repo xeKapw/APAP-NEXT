@@ -98,8 +98,7 @@ internal sealed class FarmLine : IActivity
             _checked = true;
             if (_held)
             {
-                run.Log.Add("farmShiny.avoided");
-                run.Status("farmShiny.avoided");
+                run.Stage(run.Live with { Status = "farmShiny.avoided" }, _route.Name);
                 return StepResult.Done;
             }
         }
@@ -148,17 +147,16 @@ internal sealed class FarmLine : IActivity
                 }
                 FindSaved = true;
                 _saveFind = null;
-                run.Log.Add("farmShiny.lineHeld", _route.Name);
+                run.Stage(run.Live with { Status = "farmShiny.lineHeld" }, _route.Name);
                 if (_mixed != null && _route.FarmOptions?.PauseOnFind == true)
                 {
                     run.Status("farmShiny.findReview");
                     return StepResult.Review;
                 }
-                run.Status("farmShiny.lineHeld");
                 return StepResult.Done;
             case FarmStep.Done:
-                if (_mixed == null) run.Log.Add("farmShiny.summary", $"{_engine!.SpotsCleared}/{_engine.SpotsSkipped}");
-                else run.Log.Add("farmShiny.mixedDone", $"{Reached}/{Count}");
+                if (_mixed == null) run.Stage("farmShiny.summary", $"{_engine!.SpotsCleared}/{_engine.SpotsSkipped}");
+                else run.Stage("farmShiny.mixedDone", $"{Reached}/{Count}");
                 return StepResult.Done;
             default:
                 run.Release();

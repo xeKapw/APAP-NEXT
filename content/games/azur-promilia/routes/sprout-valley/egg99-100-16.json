@@ -1,0 +1,61 @@
+{
+  "id": "egg99-100-16",
+  "name": "谷地 16 怯影之翼 · 默认路线2",
+  "mapId": "sprout-valley",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 332.517563,
+      "y": 860.207293,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 2.37,
+      "altitudeMode": "stop",
+      "teleport": {
+        "x": 338.99459520000005,
+        "y": 810.0084104000001
+      },
+      "interaction": "Boss · 怯影之翼",
+      "bossName": "怯影之翼",
+      "bossLocale": "zh-CN"
+    },
+    {
+      "x": 309.452575,
+      "y": 837.620941,
+      "kind": "pass",
+      "radius": 3.0,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -0.73,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 334.093169,
+      "y": 849.251738,
+      "kind": "pass",
+      "radius": 3.8,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 383.159026,
+      "y": 832.22831,
+      "kind": "stop",
+      "radius": 7.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

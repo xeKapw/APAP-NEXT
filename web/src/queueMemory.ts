@@ -43,6 +43,12 @@ function parseJob(value: unknown): Job | undefined {
   if (plugin === 'rewards' && !routeId && (category === 'daily' || category === 'mail')) {
     return { plugin, routeId: '', rounds, resume, category }
   }
+  if (plugin === 'egg' && !loop && !routeId && !resume && rounds === 1 && (category === 'sprout-valley' || category === 'felis')) {
+    const { targets, rescan } = value as Job
+    if (targets != null && (!Array.isArray(targets) || !targets.length || targets.length > 128 ||
+        targets.some(id => typeof id !== 'string' || !id || id.length > 100))) return
+    return { plugin, routeId: '', rounds, resume, category, targets, rescan: rescan === true }
+  }
   if (plugin === 'daily-chests' && !loop && typeof routeId === 'string' && typeof category === 'string') {
     return { plugin, routeId: routeId.trim(), rounds, resume, category: category.trim() }
   }

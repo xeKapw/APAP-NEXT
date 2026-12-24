@@ -55,6 +55,7 @@ public sealed class Exploration(Settings settings, GameAssets assets, ReadText r
         {
             Reset(run.NowMs);
             _capture = frame.CaptureId;
+            run.Stage("task.explore", $"locate={mode.Locate} scan={mode.Scan} rotate={mode.Rotate}");
         }
         if (_sequence == frame.Sequence) return StepResult.Continue;
         _sequence = frame.Sequence;

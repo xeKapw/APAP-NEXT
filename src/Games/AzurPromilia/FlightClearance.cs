@@ -70,6 +70,23 @@ public sealed partial class NavMeshPack
     }
 }
 
+// Only a measured stall on the current leg creates this exclusion. Keep its
+// near edge ahead of the stopped mount so a horizontal way out remains possible.
+internal readonly record struct FlightBlock(Cell Center, int Radius)
+{
+    internal static FlightBlock? Ahead(Cell start, Cell aim, int attempt)
+    {
+        double length = start.Distance(aim);
+        int radius = attempt > 1 ? 6 : 4;
+        if (length < 2 * radius + 5) return null;
+        double t = (radius + 3) / length;
+        return new(new(start.X + (int)Math.Round((aim.X - start.X) * t),
+            start.Z + (int)Math.Round((aim.Z - start.Z) * t)), radius);
+    }
+
+    internal bool Covers(Cell cell) => cell.Distance(Center) <= Radius;
+}
+
 // A walkable surface tells us nothing about the clearance underneath it.
 internal static class FlightClearance
 {
@@ -78,8 +95,41 @@ internal static class FlightClearance
 
     internal readonly record struct Step(Cell Point, int Rise);
 
+    // A plain transfer to higher ground has no authored vertical budget. Scan
+    // once before leaving. Use the baked collision top across steep, unwalkable
+    // slopes. An air wall or ambiguous floor cannot be solved by climbing.
+    internal static (double Stop, double Moving)? Uphill(double start, double distance,
+        Func<double, int, TerrainColumn> sample)
+    {
+        if (!double.IsFinite(start + distance) || distance is < 8 or > 1280 ||
+            sample(1, 0).Layers is not [{ } end] || end.Height < start + 3) return null;
+        int count = (int)Math.Ceiling(distance * 2);
+        double rise = 0, stop = 0;
+        for (int i = 0; i <= count; i++)
+        for (int side = -1; side <= 1; side++)
+        {
+            double t = (double)i / count;
+            var column = sample(t, side);
+            if (column.Layers.Length > 1) return null;
+            if (column is { Ground: null, FullRange: true, Obstacle: float solid })
+                column = column with { Ground = solid };
+            if (column.FlightTop is not double height || !double.IsFinite(height) || height > end.Height + 35) return null;
+            double required = height + 6 - start;
+            rise = Math.Max(rise, required);
+            // Leave six metres for starting W and reserve about half the
+            // horizontal run for steering and acceleration during a moving lift.
+            stop = Math.Max(stop, required - Math.Max(0, distance * t - 6) * .5);
+        }
+        return rise - stop < 2 ? (rise, 0) : (stop, rise - stop);
+    }
+
+    // A flat mixed takeoff clears 5.7 m. Only relax the margin on a measured
+    // blockage, keeping the same neighbour checks and rejecting unknown cells.
+    internal static double Margin(FlightBlock? block) => block.HasValue ? 4.5 : 6;
+
     // Each edge moves one scene metre, so thin walls cannot be skipped.
-    internal static List<Step>? Preview(Cell start, Cell end, double altitude, Func<Cell, double?> surface, bool levelOnly = false)
+    internal static List<Step>? Preview(Cell start, Cell end, double altitude, Func<Cell, double?> surface,
+        bool levelOnly = false, FlightBlock? block = null)
     {
         double distance = start.Distance(end);
         if (!double.IsFinite(altitude) || distance < 4) return null;
@@ -91,14 +141,14 @@ internal static class FlightClearance
         double Floor(Cell p)
         {
             if (!cache.TryGetValue(p, out double z))
-                cache[p] = z = surface(p) ?? double.PositiveInfinity;
+                cache[p] = z = block?.Covers(p) == true ? double.PositiveInfinity : surface(p) ?? double.PositiveInfinity;
             return z;
         }
         bool Safe(Step s)
         {
             for (int x = -1; x <= 1; x++)
                 for (int z = -1; z <= 1; z++)
-                    if (!(Floor(s.Point + new Cell(x, z)) + 6 <= altitude + s.Rise)) return false;
+                    if (!(Floor(s.Point + new Cell(x, z)) + Margin(block) <= altitude + s.Rise)) return false;
             return true;
         }
         Step origin = new(start, 0);

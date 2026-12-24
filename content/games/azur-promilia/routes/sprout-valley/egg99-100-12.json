@@ -1,0 +1,79 @@
+{
+  "id": "egg99-100-12",
+  "name": "谷地 12 幽湾白陵 · 默认路线2",
+  "mapId": "sprout-valley",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 991.072136,
+      "y": 272.920913,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth",
+      "teleport": {
+        "x": 991.072136,
+        "y": 272.920913
+      },
+      "interaction": "TP · 幽湾白陵"
+    },
+    {
+      "x": 1007.199954,
+      "y": 242.987404,
+      "kind": "pass",
+      "radius": 4.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 2.73,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1020.031017,
+      "y": 234.443753,
+      "kind": "pass",
+      "radius": 4.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1035.336163,
+      "y": 232.604518,
+      "kind": "pass",
+      "radius": 4.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1128.342928,
+      "y": 265.714483,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1194.184601,
+      "y": 274.270707,
+      "kind": "stop",
+      "radius": 8.0,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

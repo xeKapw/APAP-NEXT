@@ -1,0 +1,61 @@
+{
+  "id": "egg99-100-13",
+  "name": "谷地 13 巨刺凶鸟 · 默认路线2",
+  "mapId": "sprout-valley",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 1308.088734,
+      "y": 853.969167,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth",
+      "teleport": {
+        "x": 1246.210167,
+        "y": 837.412012
+      },
+      "interaction": "Boss · 巨刺凶鸟",
+      "bossName": "巨刺凶鸟",
+      "bossLocale": "zh-CN"
+    },
+    {
+      "x": 1344.602147,
+      "y": 836.05763,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1321.016882,
+      "y": 801.141205,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -1.33,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1278.525755,
+      "y": 741.113664,
+      "kind": "stop",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

@@ -80,7 +80,7 @@ internal sealed partial class Shell
                 new CoreWebView2EnvironmentOptions("--disk-cache-size=67108864"));
             if (_closing.IsCancellationRequested) return;
             var browser = _web = new WebView2 { AllowExternalDrop = false };
-            Content = browser;
+            _frame.Body.Content = browser;
             await browser.EnsureCoreWebView2Async(environment);
             if (browser != _web || _closing.IsCancellationRequested) return;
             var core = browser.CoreWebView2;
@@ -360,7 +360,9 @@ internal sealed partial class Shell
             }
             if (message.TryGetProperty("dialogTheme", out var theme))
             {
-                WorkbenchDialog.ApplyTheme(theme);
+                _frame.ApplyTheme(theme);
+                if (message.TryGetProperty("appIcon", out var icon) && icon.ValueKind == JsonValueKind.String)
+                    ApplyBranding(icon.GetString());
                 return;
             }
             id = message.GetProperty("id").GetString();
@@ -394,7 +396,12 @@ internal sealed partial class Shell
                 ? null : await Dispatcher.InvokeAsync(() => _closing.IsCancellationRequested ? null : Dialog(command, body), DispatcherPriority.Normal);
             var cancel = _closing.Token;
             cancel.ThrowIfCancellationRequested();
-            if (session)
+            if (command == "desktopShortcut")
+            {
+                await UpdateShortcutAsync(create: true);
+                reply = JsonSerializer.Serialize(new { id, ok = true, data = true }, JsonFile.Options);
+            }
+            else if (session)
             {
                 object? data = await SessionCommand(command, body, epoch);
                 reply = JsonSerializer.Serialize(new { id, ok = true, data }, JsonFile.Options);

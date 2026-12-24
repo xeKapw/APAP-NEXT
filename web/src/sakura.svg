@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 260">
+  <defs>
+    <linearGradient id="dawn" x2=".15" y2="1">
+      <stop stop-color="#c28ac0"/><stop offset=".35" stop-color="#ffacbe"/><stop offset=".73" stop-color="#ffdcbe"/><stop offset="1" stop-color="#fff3db"/>
+    </linearGradient>
+    <linearGradient id="lake" x2=".1" y2="1">
+      <stop stop-color="#ffe6c1"/><stop offset=".4" stop-color="#f7b6ba"/><stop offset="1" stop-color="#cc8bb4"/>
+    </linearGradient>
+    <path id="petal" d="M0 0Q-10-6-4-12L0-10 4-12Q10-6 0 0"/>
+    <g id="bloom">
+      <use href="#petal"/><use href="#petal" transform="rotate(72)"/><use href="#petal" transform="rotate(144)"/>
+      <use href="#petal" transform="rotate(216)"/><use href="#petal" transform="rotate(288)"/><circle r="2" fill="#ffcb68"/>
+    </g>
+    <g id="cluster">
+      <use href="#bloom" fill="#f287a2" x="-15" y="4"/><use href="#bloom" fill="#fff1e7" x="10" y="-10"/>
+      <use href="#bloom" fill="#ffb9c4" x="8" y="10"/><use href="#bloom" fill="#ffd9df" x="-4" y="-5"/>
+    </g>
+  </defs>
+  <path fill="url(#dawn)" d="M0 0h560v171H0z"/>
+  <g fill="#fffad9"><circle cx="392" cy="91" r="62" opacity=".25"/><circle cx="392" cy="91" r="47" opacity=".4"/><circle cx="392" cy="91" r="36"/></g>
+  <path fill="#fffbec" opacity=".8" d="M199 78l63-6q21-21 48-2l57 8zm127 32 31-4q13-8 30-1l43 5zm87-20 41-5q12-9 29 0l28 5z"/>
+  <path fill="#efacb2" d="M0 87l142 30 38-18 50 32 69-38 61 46 22-9 21 2 61-24 31 8 65-18v72H0z"/>
+  <path fill="#ffefdd" d="M245 123l54-30 44 33-34-14-8 2-6-9zM424 124l40-16 28 8-26-2-10 6-4-2z"/>
+  <path fill="#d68ca5" d="M0 60l88 51 157 5 54 28 65 13 50-10 84-33 62-33v91H0z"/>
+  <path fill="url(#lake)" d="M0 164h560v96H0z"/>
+  <path fill="#fff3da" d="M333 166h112l-56 4 32 2-67 3 47 3-19 1 17 3-46 3 12-5-25-1 27-7zm15 26 56-5-4 3 28 1zm-1 11 28-4 28 4zm28 11h56l-37 3z"/>
+  <path fill="#ad6d93" d="M0 104l173-4 55 37 48 5 72 25-89 8H0zM560 106l-39 14-30 17-40 11-42 21 151 11z"/>
+  <path fill="#814f77" d="M0 114l200 36 88 40 24 6-33 7 73 12-154 45H0zM560 115l-65 42-26 27-34 9 125 12z"/>
+  <path fill="#603f67" d="M560 154q-31 59-126 72l-49 34h175zM560 10Q537 37 474 37L437 25l31 15-32 12 50-11 27 1-22 20 33-21 36-13z"/>
+  <use href="#cluster" x="446" y="25"/><use href="#cluster" x="474" y="22"/>
+  <use href="#cluster" x="492" y="55"/><use href="#cluster" transform="translate(541 26) scale(2)"/>
+  <use href="#cluster" x="550" y="67"/><use href="#cluster" transform="translate(537 206) scale(1.5)"/>
+  <use href="#cluster" x="490" y="232"/><use href="#cluster" x="524" y="251"/><use href="#cluster" x="552" y="234"/>
+  <g fill="#fff4ef">
+    <use href="#petal" transform="translate(441 80) rotate(55) scale(.61)"/><use href="#petal" transform="translate(373 141) rotate(-63) scale(.51)"/>
+    <use href="#petal" transform="translate(472 158) rotate(72) scale(.78)"/><use href="#petal" transform="translate(410 216) rotate(-72) scale(.86)"/>
+    <use href="#petal" transform="translate(316 54) rotate(35) scale(.63)"/><use href="#petal" transform="translate(523 119) rotate(-50) scale(.91)"/>
+  </g>
+</svg>

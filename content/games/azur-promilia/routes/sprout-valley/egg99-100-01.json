@@ -1,0 +1,99 @@
+{
+  "id": "egg99-100-01",
+  "name": "谷地 01 狼嚎平原 · 默认路线2",
+  "mapId": "sprout-valley",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 811.679807,
+      "y": 1608.82211,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 2.076,
+      "altitudeMode": "stop",
+      "teleport": {
+        "x": 811.679807,
+        "y": 1608.82211
+      },
+      "interaction": "TP · 狼嚎平原"
+    },
+    {
+      "x": 773.822262,
+      "y": 1617.036354,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 799.966948,
+      "y": 1549.955887,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 838.745255,
+      "y": 1542.410223,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 845.968241,
+      "y": 1738.431829,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 2.377,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 896.166698,
+      "y": 1814.355691,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 6.386,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 916.334021,
+      "y": 1878.892636,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 924.478776,
+      "y": 1923.700614,
+      "kind": "stop",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

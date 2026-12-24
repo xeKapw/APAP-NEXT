@@ -107,7 +107,8 @@ internal sealed partial class Workbench
             (display.RunId == 0 || display.RunId == state.RunId) ? display : null;
         var route = chest?.Segment?.Id ?? state.Live.ActiveLine ?? state.RouteId;
         if (route != state.RouteId) state = state with { RouteId = route };
-        var map = chest?.Map ?? _runMaps.GetValueOrDefault(route, state.Live.Spatial?.MapId ?? _library.Atlas.Id);
+        var map = chest?.Map ?? _runMaps.GetValueOrDefault(route,
+            state.Live.Spatial?.MapId ?? (state.MapId.Length > 0 ? state.MapId : _library.Atlas.Id));
         return new(state, map, chest);
     }
 

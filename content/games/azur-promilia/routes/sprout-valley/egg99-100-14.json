@@ -1,0 +1,61 @@
+{
+  "id": "egg99-100-14",
+  "name": "谷地 14 铁鬃霸主 · 默认路线2",
+  "mapId": "sprout-valley",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 877.307731,
+      "y": 1372.799892,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 1.06,
+      "altitudeMode": "stop",
+      "teleport": {
+        "x": 884.8876612000001,
+        "y": 1332.5481736000002
+      },
+      "interaction": "Boss · 铁鬃霸主",
+      "bossName": "铁鬃霸主",
+      "bossLocale": "zh-CN"
+    },
+    {
+      "x": 905.489601,
+      "y": 1418.003025,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 924.918947,
+      "y": 1405.308002,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 933.110409,
+      "y": 1329.354111,
+      "kind": "stop",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

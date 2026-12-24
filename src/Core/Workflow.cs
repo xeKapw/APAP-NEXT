@@ -166,6 +166,8 @@ public sealed record Workflow(string Plan, string Name, string Clock, FlowGroup[
 public sealed partial class Engine
 {
     private FlowProgress? _flow;
+    // The next start may replace the live view before the cancelled worker finishes recording.
+    private FlowProgress? _stoppedFlow;
 
     private async Task ExecuteWorkflow(Workflow workflow, Job[] jobs, Func<Job, IActivity> create, Action? shutdown,
         FlowProgress progress, CancellationToken token)
@@ -210,6 +212,7 @@ public sealed partial class Engine
             {
                 progress = progress with { Report = report };
                 if (_flow?.Id == progress.Id) _flow = progress with { Finished = _flow.Finished };
+                if (_stoppedFlow?.Id == progress.Id) _stoppedFlow = _stoppedFlow with { Report = report with { Recent = null } };
             }
         }
 

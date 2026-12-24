@@ -9,7 +9,7 @@ public sealed record Settings(
     double MoveMetersPerSecond = 6.5, bool ShowPreview = true,
     bool SwitchParty = true, double SwitchSeconds = 3, string PartyKeys = "1,2,3",
     bool AutoElevate = true, int RouteRetries = 2, int ReviewMeters = 40,
-    string OcrEngine = "windows", bool ExcludeFirstCore = false, string GamePriority = "original",
+    string OcrEngine = "onnx", bool ExcludeFirstCore = false, string GamePriority = "original",
     int PatrolRetentionDays = 7,
     bool CalibrateFlight = false, bool RejoinFlight = false, string LauncherExe = "", bool TravelSprint = false, bool HealBetweenBosses = false)
 {
@@ -49,8 +49,7 @@ public sealed record Settings(
             SwitchSeconds = PatrolRotation.NormalizeSeconds(SwitchSeconds),
             RouteRetries = Math.Clamp(RouteRetries, 0, 5), ReviewMeters = Math.Clamp(ReviewMeters, 10, 1000),
             PatrolRetentionDays = PatrolRetentionDays is 1 or 3 or 7 or 15 ? PatrolRetentionDays : 0,
-            OcrEngine = GameLocale == "ja-JP" ? "onnx" : GameLocale == "zh-TW" && OcrEngine == "onnx" ? "hybrid" :
-                OcrEngine is "windows" or "hybrid" or "onnx" ? OcrEngine : "windows",
+            OcrEngine = GameLocale != "ja-JP" && OcrEngine is ("windows" or "hybrid") ? OcrEngine : "onnx",
             GamePriority = ProcessTuning.Priority(GamePriority) != 0 ? GamePriority : "original"
         };
     }

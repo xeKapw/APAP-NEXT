@@ -162,7 +162,7 @@ export function PointCard({ map, card, items, close, locate }: {
       <div className="finding-kind">
         {found ? <DiscoveryIcon kind={markerType(item)}/> : <i className={siteClass(item)}/>}
         <strong className="fill">{title}</strong>
-        {mark?.review && <span className="tag">{t('find.' + mark.review)}</span>}
+        {mark?.review && <span className="tag">{t(mark.eggThief ? 'find.eggThief' : 'find.' + mark.review)}</span>}
         {expanded && <IconButton icon={X} label={t('common.close')} onClick={close}/>}
       </div>
       {found ? <DiscoveryPreview item={mark!} expanded={expanded}/> : <SiteDetail site={item} expanded={expanded} locate={locate}/>}

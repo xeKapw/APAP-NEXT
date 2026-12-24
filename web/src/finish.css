@@ -2,8 +2,7 @@
   --r:18px; --control:12px; --pill:999px; --hero:var(--wash);
   --landscape:url('./classic.svg');
 }
-.shell .palette-choice,.shell .session-switch { height:var(--field); border-radius:var(--pill); font-size:12px; flex:none }
-.shell .palette-choice { width:auto; max-width:100px }
+.shell .session-switch { height:var(--field); border-radius:var(--pill); font-size:12px; flex:none }
 .screen-home .topbar { flex-wrap:wrap }
 .session-window { height:100%; display:flex; flex-direction:column; padding:12px var(--section); gap:12px }
 .session-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px }
@@ -161,4 +160,3 @@
   .button:enabled:active,.metric:active { transform:scale(.98) }
   .overview-row:enabled:hover { transform:translateX(3px) }
 }
-[data-palette="chick"] .brand-logo img, [data-palette="chick"] img[src$="mark.svg"] { content:url('./chick-mark.svg') }

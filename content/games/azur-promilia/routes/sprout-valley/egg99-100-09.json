@@ -1,0 +1,109 @@
+{
+  "id": "egg99-100-09",
+  "name": "谷地 09 风障山坞 · 默认路线2",
+  "mapId": "sprout-valley",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 1395.802039,
+      "y": 979.362221,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 5.327,
+      "altitudeMode": "stop",
+      "teleport": {
+        "x": 1395.802039,
+        "y": 979.362221
+      },
+      "interaction": "TP · 风障山坞"
+    },
+    {
+      "x": 1375.533582,
+      "y": 1017.957026,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1354.001786,
+      "y": 1023.001374,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1433.028343,
+      "y": 869.30314,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1504.726522,
+      "y": 768.490178,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -6.591,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1544.93342,
+      "y": 785.004893,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 1.779,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1540.8429,
+      "y": 928.542669,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1539.417818,
+      "y": 940.8085,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -1.68,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1531.898278,
+      "y": 955.495229,
+      "kind": "stop",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

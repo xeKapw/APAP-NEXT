@@ -44,7 +44,7 @@ internal static class WindowTarget
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct Rect
+    internal struct Rect
     {
         public int Left, Top, Right, Bottom;
     }
@@ -195,7 +195,7 @@ internal static class WindowTarget
     [DllImport("user32")] private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
     [DllImport("kernel32")] private static extern uint GetCurrentThreadId();
     [DllImport("user32")] private static extern bool GetClientRect(nint window, out Rect rect);
-    [DllImport("user32")] private static extern bool GetWindowRect(nint window, out Rect rect);
+    [DllImport("user32")] internal static extern bool GetWindowRect(nint window, out Rect rect);
     [DllImport("user32")] private static extern bool ClientToScreen(nint window, ref Point point);
     [DllImport("user32")] private static extern uint GetWindowThreadProcessId(nint window, out uint processId);
     [DllImport("user32")] private static extern uint GetDpiForWindow(nint window);

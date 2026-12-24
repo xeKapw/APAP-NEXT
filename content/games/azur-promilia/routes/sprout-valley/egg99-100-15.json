@@ -1,0 +1,71 @@
+{
+  "id": "egg99-100-15",
+  "name": "谷地 15 森彩灵蝶 · 默认路线2",
+  "mapId": "sprout-valley",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 737.472978,
+      "y": 907.861282,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 0.678,
+      "altitudeMode": "stop",
+      "teleport": {
+        "x": 737.4875612000001,
+        "y": 838.6681168
+      },
+      "interaction": "Boss · 森彩灵蝶",
+      "bossName": "森彩灵蝶",
+      "bossLocale": "zh-CN"
+    },
+    {
+      "x": 697.025109,
+      "y": 920.201488,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 688.262036,
+      "y": 820.065835,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 4.382,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 764.054367,
+      "y": 788.911026,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -0.109,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 815.970462,
+      "y": 812.280074,
+      "kind": "stop",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

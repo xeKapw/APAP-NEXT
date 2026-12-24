@@ -81,7 +81,7 @@ public sealed partial class DailyChestsActivity
     {
         ChestHeight.Clear(run, "handoff_begin");
         if (_handoff is ChestHandoffController controller) controller.ObserveHandoff(run);
-        else run.Log.Add("dailyChests.handoff", checkpoint.ChestId);
+        else run.Stage("dailyChests.handoff", checkpoint.ChestId);
     }
 }
 
@@ -122,7 +122,7 @@ public sealed partial class ChestHandoffController
         double offset = _spec.ViewpointAltitudeAboveChestMeters;
         bool walk = _segment.WalkApproach != null;
         ObservePlan(run, walk ? "walkChain" : "handoff", TargetZ);
-        run.Log.Add("dailyChests.handoff",
+        run.Stage("dailyChests.handoff",
             $"{_spec.ChestId} chestZ={Chest.Z:F3} offset={offset:+0.000;-0.000;0.000} requestedZ={Chest.Z + offset:F3} targetZ={TargetZ:F3} plannedArrivalZ={ChestHeight.Text(_z)} returnZ={ChestHeight.Text(_returnZ)}{(walk ? " walkChain" : "")}");
     }
 

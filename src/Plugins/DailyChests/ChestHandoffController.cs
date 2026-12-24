@@ -109,7 +109,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
         if (_bossGuard.Observe(frame.CaptureId, frame.Sequence, boss, BossBar))
         {
             run.Release();
-            run.Log.Add(BossEscapeGuard.StatusKey, $"{_spec.ChestId} wp={_spec.WaypointIndex} stage={_stage}");
+            run.Stage(BossEscapeGuard.StatusKey, $"{_spec.ChestId} wp={_spec.WaypointIndex} stage={_stage}");
             _stage = HandoffStage.Complete;
             return BossEscapeGuard.Escape((now - _start) / 1000.0);
         }

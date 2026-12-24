@@ -61,7 +61,7 @@ public sealed partial class HomeTask
     private StepResult Rescan(RunContext run, bool inside)
     {
         _surveyTargets = false;
-        run.Log.Add("home.rescan");
+        run.Stage("home.rescan");
         if (_hatch) schedule.Index = schedule.Index with { Scanned = default, Nests = [] };
         else schedule.Index = schedule.Index with { Mill = 0 };
         _targets = null;
@@ -127,7 +127,7 @@ public sealed partial class HomeTask
             _eggs = HomeSchedule.MeasurementOrder(_times.Length, active, waiting);
             _slot = clock > 0 ? 1 : 0;
             _retryUntil = run.NowMs + 3500;
-            run.Log.Add("hatch.readings", $"NO.{_number} / {clock}s / {active.Length} + {waiting.Length} / {_times.Length}");
+            run.Stage("hatch.readings", $"NO.{_number} / {clock}s / {active.Length} + {waiting.Length} / {_times.Length}");
         }
         while (_slot < _times.Length)
         {
@@ -158,7 +158,7 @@ public sealed partial class HomeTask
     {
         var plan = HomeSchedule.Plan(_number, _times, _scrolls - 1, _measured, lead: job.AutoVisit ? 0 : 30);
         schedule.Index = schedule.Index with { Nests = Plans.Where(p => p.Number != _number).Append(plan).OrderBy(p => p.Number).ToArray() };
-        run.Log.Add(plan.Ends == null ? "hatch.unknown" : "hatch.planned",
+        run.Stage(plan.Ends == null ? "hatch.unknown" : "hatch.planned",
             $"NO.{_number} / [{string.Join(", ", _times)}] s / {plan.Visit.ToLocalTime():MM-dd HH:mm}");
         return Finish(run, _idle > 0 ? "home.partial" : null);
     }

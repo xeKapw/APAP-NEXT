@@ -1,0 +1,59 @@
+{
+  "id": "egg99-101-13",
+  "name": "城邦 12 瀑布湖 · 默认路线2",
+  "mapId": "felis",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 855.743508,
+      "y": 1685.026725,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth",
+      "teleport": {
+        "x": 855.743508,
+        "y": 1685.026725
+      },
+      "interaction": "TP · 瀑布湖"
+    },
+    {
+      "x": 907.226031,
+      "y": 1679.134284,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 1.424,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 870.706977,
+      "y": 1605.661237,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 5.983,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 867.965489,
+      "y": 1571.868107,
+      "kind": "stop",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

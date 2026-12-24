@@ -9,11 +9,14 @@ internal static class StorageFiles
 {
     internal sealed record Item(string Path, long Bytes, DateTime CreatedUtc, DateTime WrittenUtc, string Hash);
 
+    // Only published, host-named cache entries. Never recurse or infer ownership from an extension.
+    internal static bool ToolCacheFile(string name) => Regex.IsMatch(name, @"\Aapap-[0-9a-f]{32}\.cache\z");
+
     internal static HashSet<Item> Preview(string root, string scope, DateTimeOffset cutoff, string currentSession,
-        CancellationToken cancel)
+        CancellationToken cancel, HashSet<string>? evidence = null)
     {
         var files = new HashSet<Item>();
-        Visit(root, scope, cutoff, currentSession, cancel, item => files.Add(item));
+        Visit(root, scope, cutoff, currentSession, cancel, item => files.Add(item), evidence: evidence);
         return files;
     }
 
@@ -29,12 +32,12 @@ internal static class StorageFiles
             File.Delete(item.Path);
             count++;
             bytes += item.Bytes;
-        }, expected.ToDictionary(x => x.Path, StringComparer.Ordinal));
+        }, expected.ToDictionary(x => x.Path, StringComparer.Ordinal), expected.Select(x => x.Path).ToHashSet(StringComparer.OrdinalIgnoreCase));
         return (count, bytes);
     }
 
     private static void Visit(string root, string scope, DateTimeOffset cutoff, string currentSession,
-        CancellationToken cancel, Action<Item> visit, Dictionary<string, Item>? expected = null)
+        CancellationToken cancel, Action<Item> visit, Dictionary<string, Item>? expected = null, HashSet<string>? evidence = null)
     {
         cancel.ThrowIfCancellationRequested();
         if (!LogRetention.ValidSession(currentSession)) return;
@@ -43,6 +46,9 @@ internal static class StorageFiles
             "logs" => ["records/logs", "diagnostics"],
             "exports" => ["records/exports"],
             "shots" => ["screenshots"],
+            "eggImages" => ["eggs"],
+            "eggJaImages" => ["ja-JP/eggs"],
+            "toolCache" => ["cache"],
             "cache" => AtlasDownload.TileFolders.ToArray(),
             _ => []
         };
@@ -53,7 +59,9 @@ internal static class StorageFiles
                 var directory = new DirectoryInfo(Path.Combine(root, folder));
                 if (!Regular(directory)) continue;
                 var entries = scope == "cache" ? AtlasDownload.CompletedTiles(root, directory, cutoff.UtcDateTime, cancel)
-                    : directory.EnumerateFiles().Where(f => Allowed(folder, f.Name, f.LastWriteTimeUtc, currentSession));
+                    : directory.EnumerateFiles().Where(f => scope is "eggImages" or "eggJaImages"
+                        ? evidence?.Contains(f.FullName) == true : scope == "toolCache" ? ToolCacheFile(f.Name)
+                        : Allowed(folder, f.Name, f.LastWriteTimeUtc, currentSession));
                 foreach (var file in entries)
                 {
                     cancel.ThrowIfCancellationRequested();
@@ -82,7 +90,7 @@ internal static class StorageFiles
         }
     }
 
-    private static bool Regular(FileSystemInfo entry)
+    internal static bool Regular(FileSystemInfo entry)
     {
         entry.Refresh();
         if (!entry.Exists || (entry.Attributes & (FileAttributes.ReparsePoint | FileAttributes.System |

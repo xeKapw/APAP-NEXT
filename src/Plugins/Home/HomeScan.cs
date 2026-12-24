@@ -21,7 +21,7 @@ public sealed partial class HomeBuildings
             .OrderBy(h => h.Key).Select(h => h.Key + "@" + h.Value.Center.Y / 12));
         if (ObserveRows(rows))
         {
-            run.Log.Add("home.inventory", string.Join(", ", _positions.OrderBy(p => p.Key.Number)
+            run.Stage("home.inventory", string.Join(", ", _positions.OrderBy(p => p.Key.Number)
                 .Select(p => $"{p.Key.Kind} NO.{p.Key.Number}@{p.Value}")));
             return true;
         }

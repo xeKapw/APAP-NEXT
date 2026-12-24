@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Apap.Core;
 using Apap.Games.AzurPromilia.Vision;
 
@@ -60,5 +61,32 @@ internal static partial class Program
         Reject(spec with { Files = new() { ["routes/task.json"] = "no digest" } });
         Reject(spec with { Files = new() { ["routes/one.json"] = hash, ["routes/ONE.json"] = hash } });
         Reject(spec with { Files = new() { ["visual/common/file.png"] = hash } });
+
+        var legacy = spec with { Id = "Old.Pack", Type = "playlist", Files = new() { ["playlist.json"] = hash } };
+        PackFiles.Validate(legacy, "test", host, "zh-CN");
+        PackFiles.ValidateState(legacy, ["egg"], []);
+        Check(!JsonSerializer.SerializeToElement(legacy, JsonFile.Options).TryGetProperty("stateVersions", out _),
+            "re-importing an old manifest must not add a state field to its digest");
+        var stateful = spec with { StateVersions = new() { ["egg"] = 2, ["patrol"] = 1 } };
+        PackFiles.Validate(stateful, "test", host, "zh-CN");
+        Check(JsonSerializer.SerializeToElement(stateful, JsonFile.Options).GetProperty("stateVersions").GetProperty("egg").GetInt32() == 2,
+            "manifest preserves per-tool state formats on export");
+        Reject(stateful with { Id = legacy.Id });
+        Reject(stateful with { StateVersions = new() { ["Egg"] = 2 } });
+        Reject(stateful with { StateVersions = new() { ["../egg"] = 2 } });
+        Reject(stateful with { StateVersions = new() { ["egg"] = 0 } });
+        string[] tools = ["egg", "patrol"];
+        PackFiles.ValidateState(stateful, tools, []);
+        PackFiles.ValidateState(stateful, tools, [("egg", 2), ("patrol", 1), ("egg", 2)]);
+        void RejectState(PackManifest target, (string, int)[] stored, string key = "pack.stateIncompatible")
+        {
+            try { PackFiles.ValidateState(target, tools, stored); }
+            catch (DataError error) when (error.Key == key) { _passed++; return; }
+            throw new InvalidOperationException(key);
+        }
+        RejectState(spec with { StateVersions = new() { ["unknown"] = 1 } }, [], "pack.stateDeclaration");
+        RejectState(spec, [("egg", 1)]);
+        RejectState(stateful, [("egg", 2), ("egg", 1)]);
+        RejectState(stateful, [("egg", 3)]);
     }
 }

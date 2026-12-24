@@ -1,0 +1,99 @@
+{
+  "id": "egg99-100-05",
+  "name": "谷地 05 迹影崖谷 · 默认路线2",
+  "mapId": "sprout-valley",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 969.87981,
+      "y": 549.499901,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth",
+      "teleport": {
+        "x": 969.87981,
+        "y": 549.499901
+      },
+      "interaction": "TP · 迹影崖谷"
+    },
+    {
+      "x": 1029.441345,
+      "y": 549.612083,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 7.171,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1053.900035,
+      "y": 626.519711,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 4.217,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1060.152134,
+      "y": 671.708427,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 951.993741,
+      "y": 660.40281,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 906.767343,
+      "y": 629.846436,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -6.815,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 884.436688,
+      "y": 539.738811,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -5.318,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 946.834684,
+      "y": 449.516775,
+      "kind": "stop",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

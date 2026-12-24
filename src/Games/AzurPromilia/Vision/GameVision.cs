@@ -23,7 +23,7 @@ public sealed partial class GameVision : IDisposable
     }
 
     public GameVision(string visualRoot, string locale, ReadText readText, string? modelRoot = null,
-        PageGraph? graph = null, string ocrEngine = "windows")
+        PageGraph? graph = null, string ocrEngine = "onnx")
     {
         rules = ScreenRules.Load(visualRoot, locale);
         string arrowFile = Path.Combine(visualRoot, "..", "icons", "common", "player-arrow.png");
@@ -34,24 +34,29 @@ public sealed partial class GameVision : IDisposable
         this.readText = readText;
         this.modelRoot = modelRoot;
         this.graph = graph;
-        // The shared model has Traditional glyphs, but its accuracy on this client is unverified.
-        this.ocrEngine = ocrEngine switch
-        {
-            "onnx" when locale == "zh-TW" => "hybrid",
-            "onnx" or "hybrid" => ocrEngine,
-            _ => "windows"
-        };
+        this.ocrEngine = ocrEngine is "windows" or "hybrid" ? ocrEngine : "onnx";
     }
 
-    private LineReader? Model()
+    private LineReader? Model() => ocrEngine == "windows" ? null : LocalReader();
+
+    private LineReader? LocalReader()
     {
-        if (ocrEngine == "windows") return null;
         if (!modelLoaded)
         {
             modelLoaded = true;
             model = LineReader.Open(modelRoot, rules);
         }
         return model;
+    }
+
+    // A targeted second read may use the bundled model when system OCR missed a short label.
+    // Keep the normal page reader and client-wide OCR selection unchanged.
+    internal IReadOnlyList<TextHit> RecheckText(Frame frame, PixelRect area, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (ocrEngine == "onnx" || LocalReader() is not { } reader) return [];
+        using var image = frame.View();
+        return reader.Read(image, area, token) ?? [];
     }
 
     internal ValueTask<IReadOnlyList<TextHit>> ReadHudText(Frame frame, PixelRect area, string locale, CancellationToken token)
@@ -72,7 +77,7 @@ public sealed partial class GameVision : IDisposable
         token.ThrowIfCancellationRequested();
         bool local = millLocal && previousPage == "ap.mill" && targetPage == "ap.mill" && !probeRevive;
         if (!local) millLabels.Clear();
-        using var analysis = new ScreenAnalysis(frame, rules, readText, Model, ocrEngine, graph, local ? millLabels : null, arrows);
+        using var analysis = new ScreenAnalysis(frame, rules, readText, LocalReader, ocrEngine, graph, local ? millLabels : null, arrows);
         return await analysis.RecognizeAsync(previousPage, targetPage, token, detail, probeRevive, pendingCard).ConfigureAwait(false);
     }
 

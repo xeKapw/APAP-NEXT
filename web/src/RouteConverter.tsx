@@ -2,9 +2,9 @@ import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronRight, FileSymlink, FileUp } from 'lucide-react'
 import { desktop, request } from './bridge'
-import type { ConvertedLine, Route } from './model'
+import type { ConversionSummary, ConvertedLine, Route } from './model'
 import { mapName, message, t } from './text'
-import { Dialog, useAction } from './ui'
+import { Dialog, report, useAction } from './ui'
 import { useWorkspace } from './workspace'
 
 type Line = ConvertedLine & { file: string; checked: boolean; saved?: Route; failure?: string; choice?: number }
@@ -23,16 +23,15 @@ export default function RouteConverter({ locked }: { locked: boolean }) {
   const [kind, filter] = useState('')
   const [mapId, filterMap] = useState('')
   const [query, search] = useState('')
-  const [done, finish] = useState(false)
+  const [summary, setSummary] = useState<ConversionSummary>()
   const [mixed, setMixed] = useState(true)
   const atlases = home?.atlases ?? []
   const visible = lines.filter(l => (!kind || (l.farm ? 'farm' : 'patrol') === kind) && (!mapId || l.mapId === mapId)
     && [l.file, l.name, l.folder, l.saved?.name].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
-  const available = visible.filter(l => !!l.route && !l.saved)
+  const pending = visible.filter(l => !l.saved)
+  const available = pending.filter(l => !!l.route)
   const ready = available.filter(l => !issue(l))
   const checked = lines.filter(l => l.checked)
-  const failed = lines.filter(l => l.failure || l.error).length
-  const saved = lines.filter(l => l.saved).length
   const title = t('task.convert')
 
   function resetFilters() { search(''); filter(''); filterMap('') }
@@ -40,13 +39,20 @@ export default function RouteConverter({ locked }: { locked: boolean }) {
     const rows = new Set(items)
     update(prev => prev.map(l => rows.has(l) ? { ...l, checked: value } : l))
   }
+  function finish(started: number, result: ConversionSummary, readFailed = 0) {
+    setSummary(result)
+    void request('conversionResult', { ...result, readFailed, durationMs: Math.round(performance.now() - started) }).catch(report)
+  }
   function preview(files: File[]) {
     if (!files.length) return
     void run(async () => {
+      const started = performance.now()
       const next: Line[] = []
+      let readFailed = 0
       for (const file of files) {
         try {
-          const result = await request('convertRoutes', { source: await file.text(), mapId: fallback, mixed })
+          const source = await file.text().catch(() => { readFailed++; throw new Error('storage.io') })
+          const result = await request('convertRoutes', { source, mapId: fallback, mixed })
           for (const line of result) {
             const common = { ...line, file: file.name, checked: false }
             if (line.approach) {
@@ -64,29 +70,35 @@ export default function RouteConverter({ locked }: { locked: boolean }) {
             notes: [], checked: false, failure: message(err) })
         }
       }
+      const failed = next.filter(l => !l.route).length
+      finish(started, { action: 'preview', succeeded: next.length - failed, failed, skipped: 0 }, readFailed)
       if (next.length === 1 && next[0].route) next[0].checked = true
       resetFilters()
-      finish(false)
       update(next)
     })
   }
-  function save(items: Line[]) {
+  function save(items: Line[], skipped = 0) {
     const selected = new Set(items)
     void run(async () => {
+      const started = performance.now()
+      const counts: ConversionSummary = { action: 'save', succeeded: 0, failed: 0, skipped }
       const result: Line[] = []
       for (const line of lines) {
-        if (!selected.has(line) || !line.route || line.saved) { result.push(line); continue }
+        if (!selected.has(line)) { result.push(line); continue }
+        if (!line.route || line.saved) { counts.skipped++; result.push(line); continue }
         try {
           const start = line.choice === undefined ? undefined : line.choices?.[line.choice]?.start
           const route = start ? { ...line.route, points: [start, ...line.route.points.slice(1)] } : line.route
           const copy = await request('saveRoute', { route, asCopy: true })
+          counts.succeeded++
           result.push({ ...line, saved: copy, checked: false, failure: undefined })
         } catch (err) {
+          counts.failed++
           result.push({ ...line, failure: message(err) })
         }
       }
+      finish(started, counts)
       update(result)
-      finish(true)
       await refreshRoutes()
     })
   }
@@ -120,8 +132,8 @@ export default function RouteConverter({ locked }: { locked: boolean }) {
     {picker}
     {!!lines.length && createPortal(<div className="conversion">
       <Dialog title={t('convert.preview')} busy={busy} close={() => update([])} footer={<>
-        <span className="fill" role="status">{t(done ? 'convert.saved' : 'convert.summary', {
-          total: lines.length, count: done ? saved : checked.length, failed,
+        <span className="fill" role="status">{summary?.action === 'save' ? t('convert.saved', summary) : t('convert.summary', {
+          total: lines.length, count: checked.length, failed: summary?.failed ?? 0,
         })}</span>
         <button className="button" disabled={busy} onClick={() => update([])}>{t('common.close')}</button>
         <button className="button primary" disabled={busy || locked || !checked.length} onClick={() => save(checked)}>
@@ -144,7 +156,7 @@ export default function RouteConverter({ locked }: { locked: boolean }) {
           <label className="check"><input type="checkbox" disabled={busy || !available.length}
             checked={!!available.length && available.every(l => l.checked)}
             onChange={e => check(available, e.target.checked)} />{t('convert.select', { n: available.length })}</label>
-          <button className="link" disabled={busy || locked || !ready.length} onClick={() => save(ready)}>{t('convert.batch', { n: ready.length })}</button>
+          <button className="link" disabled={busy || locked || !ready.length} onClick={() => save(ready, pending.length - ready.length)}>{t('convert.batch', { n: ready.length })}</button>
           <button className="link" disabled={busy || !checked.length} onClick={() => check(checked, false)}>{t('convert.clear')}</button>
         </div>
         <div className="convert-list">

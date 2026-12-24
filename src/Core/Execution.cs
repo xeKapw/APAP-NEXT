@@ -1,33 +1,5 @@
 namespace Apap.Core;
 
-public sealed record ProductionOrder(int Recipe, int Quantity);
-public sealed record PartySlots(int? Pull = null, int? Entry = null, int? Main = null);
-
-public sealed record FarmOverrides(bool? Smart = null, string[]? Axis = null, int Delay = 140,
-    System.Text.Json.Nodes.JsonObject? Rotation = null, bool? ShinyAxis = null,
-    bool? Scan = null, double RefreshSeconds = 15, int? DeathRetryCount = null,
-    bool? PatrolLanding = null, bool? RequireWorld = null, bool? PauseOnFind = null, double? MinimapScore = null, string? BossVisit = null, int? StationSeconds = null);
-
-public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, bool Resume = false, string Category = "",
-    int Recipe = 0, int Quantity = 1, int[]? Recipes = null, bool PreferHighQuality = false, bool Loop = false, int IntervalSec = 0,
-    bool Rescan = false, int FightSeconds = 90, string[]? Axis = null, int Delay = 300,
-    int Cooldown = 5, int Dwell = 0,
-    bool Smart = false, int Soft = 0, int Hard = 0, bool Collect = true, int DeathRetryCount = 0,
-    ProductionOrder[]? Orders = null, bool AutoVisit = false, string[]? Lines = null, bool MillUntilEmpty = false,
-    PartySlots? Party = null, FarmOverrides? FarmSettings = null)
-{
-    [System.Text.Json.Serialization.JsonIgnore]
-    public JobPlan? Plan { get; init; }
-
-    public bool AllLinesHeld(IReadOnlySet<string> held) => Lines is { Length: > 0 } && Lines.All(held.Contains);
-
-    public bool SkipCompleted(IReadOnlyDictionary<string, bool>? results) =>
-        Resume && Plan?.ResumeByRoute == true && results?.GetValueOrDefault(RouteId) == true;
-}
-public sealed record PluginSpec(string Id, string NameKey, string Version, string[] Fields, params OutputField[] Extra)
-{
-    public OutputField[] Outputs => [.. OutputField.Common, .. Extra];
-}
 public enum RunState { Idle, Running, Paused, Stopped, Done, Failed }
 public enum StepResult { Continue, Done, Partial, Unavailable, Review }
 
@@ -70,7 +42,13 @@ public sealed record RunView(
     long RunId, RunState State, string Plugin, string RouteId, string RouteName, int GoalCount,
     int Round, int Rounds, Job[] Queue, ProgressView Live, TrackPoint[] Measured, long MeasuredCount, FlowProgress? Workflow,
     long StartId, long PageAfterMs)
-{ public long ViewedMs { get; } = Environment.TickCount64; }
+{
+    public long ViewedMs { get; } = Environment.TickCount64;
+    public string MapId { get; init; } = "";
+    public string ActivityStatus { get; init; } = Live.Status;
+    public string? GameLocale { get; init; }
+    public FlowProgress? StoppedFlow { get; init; }
+}
 
 public sealed class RunContext
 {
@@ -83,6 +61,7 @@ public sealed class RunContext
     private long _lease;
     private ProgressView _current = new("task.starting");
     private long _lastStatusAt;
+    private readonly string _runTag;
     internal volatile bool WasPaused;
     internal bool ResumePending;
     internal bool RestartAfterTakeover;
@@ -92,6 +71,7 @@ public sealed class RunContext
     internal RunContext(long id, RunJournal journal, RecentLog log, Action<long, InputAction> dispatch)
     {
         Id = id;
+        _runTag = $"run={id}";
         Journal = journal;
         Log = log;
         _dispatch = dispatch;
@@ -109,7 +89,7 @@ public sealed class RunContext
     internal string Plugin { get; init; } = "";
     internal string AttemptDetail { get; init; } = "";
     internal string MapId { get; set; } = "";
-    internal string LogContext => $"run={Id} plugin={Plugin} map={MapId} {AttemptDetail}";
+    internal string LogContext => $"{_runTag} plugin={Plugin} map={MapId} {AttemptDetail}";
     internal string Summary { get; private set; } = "";
     internal readonly HashSet<string> Warnings = [];
     public void Describe(string key) => Summary = key;
@@ -170,13 +150,24 @@ public sealed class RunContext
     }
     public void Release() => Send(new(InputKind.ReleaseAll));
 
+    public void Stage(string key, string detail = "") => Log.Add(key, detail.Length == 0 ? _runTag : $"{detail} {_runTag}");
+
+    // Explicit milestones survive the throttle; ordinary observations only log status transitions.
+    public void Stage(ProgressView value, string detail = "")
+    {
+        Stage(value.Status, detail);
+        _lastStatusAt = NowMs;
+        Publish(value);
+    }
+
     public void Update(ProgressView value)
     {
-        if (value.Status != _current.Status && NowMs - _lastStatusAt >= 250)
-        {
-            Log.Add(value.Status);
-            _lastStatusAt = NowMs;
-        }
+        if (value.Status != _current.Status && NowMs - _lastStatusAt >= 250) Stage(value);
+        else Publish(value);
+    }
+
+    private void Publish(ProgressView value)
+    {
         if (value.Height is { CaptureId: 0 } height && !ReferenceEquals(height, _current.Height))
             value = value with { Height = height with { CaptureId = CaptureId } };
         Volatile.Write(ref _current, value);
@@ -252,6 +243,7 @@ public sealed partial class Engine : IAsyncDisposable
     private readonly RecentLog _log;
     private long _id = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     private Task _worker = Task.CompletedTask;
+    private Task _retiring = Task.CompletedTask;
     private CancellationTokenSource? _lifetime;
     private CancellationTokenSource? _pulse;
     private long _lease;
@@ -261,6 +253,7 @@ public sealed partial class Engine : IAsyncDisposable
     private string _pauseStatus = "task.paused";
     private RunContext? _run;
     private Job[] _jobs = [];
+    private string? _gameLocale;
     private Job[] _upcoming = [];
     private int _index;
     private string _label = "";
@@ -281,9 +274,9 @@ public sealed partial class Engine : IAsyncDisposable
 
     public bool Active { get { lock (_gate) return _state is RunState.Running or RunState.Paused; } }
     // Stop revokes input immediately, but the worker may still be recording its last outcome.
-    public Task WhenStopped()
+    public Task WhenStopped(bool retiringOnly = false)
     {
-        lock (_gate) return _worker;
+        lock (_gate) return retiringOnly && Active ? _retiring : _worker;
     }
 
     public bool UsesRoute(string id)
@@ -311,6 +304,7 @@ public sealed partial class Engine : IAsyncDisposable
             var job = CurrentJob;
             var live = job == null && _flow != null ? new ProgressView(_flow.Phase == "" ? "task.starting" : _flow.Phase) :
                 _run?.Live ?? new();
+            var activityStatus = live.Status;
             if (_state != RunState.Running)
             {
                 string key = _state switch
@@ -329,12 +323,15 @@ public sealed partial class Engine : IAsyncDisposable
                 job == null ? "" : _label, job == null ? 0 : _count,
                 _round, job?.Rounds ?? 0, includeQueue && Active && _flow == null ? _upcoming : [],
                 live, job == null || !includeTrack ? [] : _run?.Track(out count, _run.Id == knownRun ? knownCount : -1) ?? [],
-                count, _flow, _startId, _pageAfterMs);
+                count, _flow, _startId, _pageAfterMs)
+                { MapId = _run?.MapId ?? "", ActivityStatus = activityStatus, GameLocale = _gameLocale,
+                    StoppedFlow = _stoppedFlow };
         }
     }
 
     // Build and release activities off the UI thread. The next queue cannot overtake a retiring decision.
-    public void Start(Job[] jobs, Func<Job, IActivity> create, Workflow? workflow = null, Action? shutdown = null)
+    public void Start(Job[] jobs, Func<Job, IActivity> create, Workflow? workflow = null, Action? shutdown = null,
+        string? gameLocale = null)
     {
         if (jobs.Length > 256 || jobs.Length == 0 && workflow == null) throw new DataError("error.queue");
         FlowProgress? progress = workflow == null ? null :
@@ -343,9 +340,12 @@ public sealed partial class Engine : IAsyncDisposable
         {
             ObjectDisposedException.ThrowIf(_closed, this);
             StopLocked();
-            var previous = _worker;
+            var previous = _retiring = _worker;
+            _stoppedFlow = _state == RunState.Stopped && _flow != null
+                ? _flow with { Report = _flow.Report is { } report ? report with { Recent = null } : null } : null;
             // Zero rounds loops without an end; validation allows it only where it is meaningful.
             _jobs = jobs.Select(j => j with { Rounds = j.Rounds == 0 ? 0 : Math.Clamp(j.Rounds, 1, 999) }).ToArray();
+            _gameLocale = gameLocale;
             _index = 0;
             _upcoming = [];
             _flow = progress;
@@ -415,7 +415,7 @@ public sealed partial class Engine : IAsyncDisposable
             _state = RunState.Paused;
             if (_run != null) _run.WasPaused = _run.ResumePending = true;
             ReleaseLocked();
-            _log.Add("task.paused", status == "task.paused" ? "" : $"reason={status} {_run?.LogContext}");
+            _log.Add("task.paused", status == "task.paused" ? _run?.LogContext ?? "" : $"reason={status} {_run?.LogContext}");
         }
     }
 
@@ -427,7 +427,7 @@ public sealed partial class Engine : IAsyncDisposable
             _pageAfterMs = Environment.TickCount64;
             _pulse = new();
             _state = RunState.Running;
-            _log.Add("task.resumed");
+            _log.Add("task.resumed", _run?.LogContext ?? "");
         }
     }
 
@@ -492,7 +492,8 @@ public sealed partial class Engine : IAsyncDisposable
             selection = selection.Where(job => !job.SkipCompleted(results)).ToArray();
             if (selection.Length < end - first) _log.Add("task.resumeSkipped", (end - first - selection.Length).ToString());
         }
-        using var scope = selection.Length > 0 ? _journal.BeginBatch(batch, selection) : null;
+        await using var scope = selection.Length > 0
+            ? await _journal.BeginBatchAsync(batch, selection, lifetime).ConfigureAwait(false) : null;
         bool partial = false, completed = selection.Length == 0;
         int slotIndex = 0;
         // Adjacent map jobs of one line batch share rounds and one cooldown clock.
@@ -518,49 +519,53 @@ public sealed partial class Engine : IAsyncDisposable
                     {
                         lifetime.ThrowIfCancellationRequested();
                         while (Paused(lifetime)) await Task.Delay(70, lifetime).ConfigureAwait(false);
-                        var run = new RunContext(Interlocked.Increment(ref _id), _journal, _log, _send)
-                        {
-                            Plugin = job.Plugin,
-                            LastInBatch = round == leader.Rounds && index == pending[^1],
-                            AttemptDetail = $"route={job.RouteId} round={round} retry={retry}"
-                        };
+                        RunContext run;
                         var slot = new RunSlot(batch, firstSlot + index - startIndex, round, retry);
                         lock (_gate)
                         {
                             lifetime.ThrowIfCancellationRequested();
-                            _run = run;
-                            run.WasPaused = _state == RunState.Paused;
+                            _run = run = new RunContext(Interlocked.Increment(ref _id), _journal, _log, _send)
+                            {
+                                Plugin = job.Plugin, MapId = job.Plan?.MapId ?? "", WasPaused = _state == RunState.Paused,
+                                LastInBatch = round == leader.Rounds && index == pending[^1],
+                                AttemptDetail = $"route={job.RouteId} round={round} retry={retry}" +
+                                    (job.SourcePack is { } pack ? $" pack={pack.Id} version={pack.Version}" : "")
+                            };
                             _index = index;
                             _upcoming = flow == null ? slot.Upcoming(selection) : [];
                             _round = round;
                             _label = "";
                             _count = 0;
                         }
-                        var startedAt = DateTimeOffset.UtcNow;
+                        var attempt = new HistoryRow(run.Id, DateTimeOffset.UtcNow, job.Plugin, job.Plan?.Name ?? job.RouteId,
+                            "task.running", 0, 0, 0, job.RouteId, run.MapId);
                         long start = run.NowMs;
                         string result = "task.stopped";
                         bool began = false;
-                        int limit = 0, goalCount = 0;
+                        int limit = 0;
                         try
                         {
+                            _log.Add("task.starting", run.LogContext);
                             var current = job with { Resume = round == 1 && retry == 0 && job.Resume };
                             StepResult? outcome;
                             do
                             {
                                 lifetime.ThrowIfCancellationRequested();
+                                if (current.ReadsJournal) await _journal.FlushAsync(lifetime).ConfigureAwait(false);
                                 using var activity = create(current);
                                 run.MapId = activity.MapId;
                                 if (!began)
                                 {
                                     limit = Math.Clamp(activity.RetryLimit, 0, 5);
+                                    attempt = attempt with { RouteName = activity.Label, GoalCount = activity.Count, MapId = run.MapId };
+                                    began = true;
                                     lock (_gate)
                                     {
                                         lifetime.ThrowIfCancellationRequested();
-                                        _label = activity.Label;
-                                        _count = goalCount = activity.Count;
+                                        _label = attempt.RouteName;
+                                        _count = attempt.GoalCount;
                                     }
-                                    _journal.Begin(run.Id, job.Plugin, activity.Label, activity.Count, job.RouteId, activity.MapId, slot);
-                                    began = true;
+                                    await _journal.WriteAttemptAsync(attempt, slot, cancel: lifetime).ConfigureAwait(false);
                                 }
                                 try
                                 {
@@ -589,35 +594,26 @@ public sealed partial class Engine : IAsyncDisposable
                         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { throw; }
                         catch (Exception ex)
                         {
-                            if (!began) _journal.Begin(run.Id, job.Plugin, job.RouteId, 0, job.RouteId, job.Plan?.MapId ?? "", slot);
+                            lifetime.ThrowIfCancellationRequested();
                             run.Fail(ex is DataError problem ? problem.Key : "task.exception", RecentLog.ExceptionDetail(ex));
                             result = "task.failed";
                         }
                         finally
                         {
                             run.FlushEndpoint();
-                            long elapsed = run.NowMs - start;
+                            if (lifetime.IsCancellationRequested) result = "task.stopped";
+                            attempt = attempt.Finish(result, run.Live, run.NowMs - start, run.FailureReason);
                             bool ok = result == "task.done";
-                            var values = ok || result == "task.partial" ? run.Submitted : new Dictionary<string, object>();
-                            values["completed"] = ok;
-                            values["status"] = result;
-                            values["duration"] = (int)Math.Ceiling(elapsed / 1000d);
-                            values["count"] = run.Live.GoalIndex;
-                            if (began) values["total"] = goalCount;
-                            if (!ok && run.FailureReason.Length > 0) values["error"] = run.FailureReason;
-                            var entry = new ModuleLog(run.Id, flow?.Id, flow?.Step ?? "", flow?.Round ?? 1,
-                                flow?.Repeat ?? 1, job.Plugin, job.Category, job.RouteId, round, retry, startedAt,
-                                DateTimeOffset.UtcNow, elapsed, result, ok ? "" : run.FailureReason, values,
-                                run.Summary.Length == 0 ? result : run.Summary, [.. run.Warnings]);
-                            _journal.RecordModule(entry);
+                            var entry = ModuleLog.FromRun(attempt, job, slot, flow, began, DateTimeOffset.UtcNow,
+                                run.Submitted, run.Summary, [.. run.Warnings]);
+                            var timing = slot.SampleKey(job, ok, run.WasPaused, attempt.GoalIndex, attempt.GoalCount);
+                            await _journal.WriteAttemptAsync(attempt, slot, entry, timing).ConfigureAwait(false);
                             report?.Invoke(entry, retry < limit && result is "task.failed" or "task.unavailable");
-                            _journal.Finish(run.Id, result, run.Live.GoalIndex, elapsed,
-                                result is "task.unavailable" or "task.failed" or "task.partial" ? run.FailureReason : "",
-                                slot.SampleKey(job, ok, run.WasPaused, run.Live.GoalIndex, goalCount));
-                            string context = $"{run.LogContext} goal={run.Live.GoalIndex}/{goalCount}";
-                            _log.Add(result, ok ? context : $"{context} reason={run.FailureReason}",
-                                failure: (result is "task.unavailable" or "task.failed") && run.FailureReason.Length == 0);
+                            string context = $"{run.LogContext} goal={attempt.GoalIndex}/{attempt.GoalCount} actions={attempt.CompletedActions}";
+                            _log.Add(result, attempt.Reason.Length == 0 ? context : $"{context} reason={attempt.Reason}",
+                                failure: (result is "task.unavailable" or "task.failed") && attempt.Reason.Length == 0);
                         }
+                        lifetime.ThrowIfCancellationRequested();
                         if (result is "task.failed" or "task.unavailable")
                         {
                             if (retry >= limit)
@@ -625,11 +621,11 @@ public sealed partial class Engine : IAsyncDisposable
                                 partial = true;
                                 if (count != null) return false;
                                 pending.Remove(index);
-                                if (limit > 0) _log.Add("task.exhausted", _label);
+                                if (limit > 0) run.Stage("task.exhausted", attempt.RouteName);
                                 break;
                             }
                             // Each attempt owns a new input lease, journal row and map session.
-                            _log.Add("task.retry", $"{_label} · {++retry}/{limit}");
+                            run.Stage("task.retry", $"{attempt.RouteName} · {++retry}/{limit}");
                             await Task.Delay(600, lifetime).ConfigureAwait(false);
                             continue;
                         }
@@ -677,7 +673,7 @@ public sealed partial class Engine : IAsyncDisposable
     private async Task RoundInterval(RunContext run, int seconds, CancellationToken lifetime)
     {
         long deadline = (run.FirstEndedMs ?? run.NowMs) + seconds * 1000L;
-        _log.Add("task.interval", seconds.ToString());
+        run.Stage("task.interval", seconds.ToString());
         long left;
         while ((left = deadline - Environment.TickCount64) > 0)
         {

@@ -238,10 +238,14 @@ public sealed partial class FarmEngine : IDisposable
         _flying = scene.Flying;
         _yaw = scene.CameraDeg ?? scene.HeadingDeg;
         bool decisionDue = _mode != Mode.Fight || _fight != Stage.Loop || now - _loopAt >= DecisionMs;
-        if (decisionDue && _mode == Mode.Fight)
+        bool openingSample = _mode == Mode.Fight && _bossPoint && _fight == Stage.Loop &&
+            frame.CapturedMs - _fightStartedAt <= BossOpening.WindowMs;
+        if ((decisionDue || openingSample) && _mode == Mode.Fight)
         {
             _combo = _vision.Combo;
             _bossBar = _bossPoint ? BossBar.Read(frame, bossSite: true) : null;
+            _bossPanel = _bossPoint && _bossBar?.Ratio == null && BossBar.HasPanel(frame);
+            if (_bossPanel) _bossBar ??= new(0, null);
             if (_fight != Stage.Loop && _bossBar.HasValue) _bossEvidence.BreakObservation(_bossBar);
             _bar = _vision.Frame1080 == null ? null : _game.VisibleEnemy(frame, _bossBar);
         }
@@ -293,6 +297,11 @@ public sealed partial class FarmEngine : IDisposable
             ? FarmPath.Lead(_here, _velocity.X, _velocity.Y, run.NowMs - frame.CapturedMs, 30)
             : _here;
         if (Mixed && _located && _mode == Mode.Fight && StationBoundary(run) is { } boundary) return boundary;
+        if (openingSample && !decisionDue && !scene.Transition && !scene.Mounted && now - _lastRAt > 4500)
+        {
+            ObserveBoss(frame, _bossBar);
+            if (_combo) (_everSawCombo, _confirmed) = (true, true);
+        }
         if (_mode == Mode.Fight && _fight == Stage.Loop && _confirmed && !scene.Transition && !scene.Mounted &&
             _output is { WatchingHud: false } &&
             _bossPoint && _outputPlan is { Defense: not RingAction.Off } &&

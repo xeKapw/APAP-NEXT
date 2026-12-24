@@ -157,6 +157,8 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         {
             if (!hits.ContainsKey("sproutCard")) await RecognizeText("sproutLabel", token).ConfigureAwait(false);
             if (!hits.ContainsKey("felisCard")) await RecognizeText("felisLabel", token).ConfigureAwait(false);
+            if (OverlayRegion.Overview(hits.Keys) && hits.ContainsKey("sproutCard") != hits.ContainsKey("felisCard"))
+                await RetryRegionLabel(hits.ContainsKey("sproutCard") ? "felisCard" : "sproutCard", token).ConfigureAwait(false);
             if (hits.TryGetValue("sproutCard", out var first)) hits["mapName.sprout-valley"] = first;
             if (hits.TryGetValue("felisCard", out var second)) hits["mapName.felis"] = second;
         }
@@ -306,6 +308,31 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         return words;
     }
 
+    private async ValueTask RetryRegionLabel(string card, CancellationToken token)
+    {
+        if (!rules.Words.TryGetValue(card, out var rule) || rule.Exact || rule.Negative is { Length: > 0 }) return;
+        var area = Area(rule.Area);
+        if (area.Width < 2 || area.Height < 2) return;
+        // Only the other card and the world header together authorize this retry.
+        // Change the crop to recover a clipped or incorrectly segmented label.
+        int pad = area.Height / 4;
+        var crop = new PixelRect(area.X - pad, area.Y - pad, area.Width + 2 * pad, area.Height + 2 * pad).Intersect(content);
+        PixelRect? Match(IReadOnlyList<TextHit> words)
+        {
+            var lines = InteractionRows.Lines(words, crop).Select(line => line with { Text = MatchText(line.Text) });
+            return OverlayRegion.RetryLabel(lines, area, rule.Positive);
+        }
+        // A nonempty but unrelated line is also a miss. Try each reader at
+        // most once on this crop, in the order selected for this profile.
+        PixelRect? Local() => model?.Invoke()?.Read(pixels, crop, token) is { } words ? Match(words) : null;
+        async ValueTask<PixelRect?> SystemLabel() =>
+            Match(await readText(frame, crop, rules.Locale, token).ConfigureAwait(false));
+        var bounds = ocrEngine == "onnx"
+            ? Local() ?? await SystemLabel().ConfigureAwait(false)
+            : await SystemLabel().ConfigureAwait(false) ?? Local();
+        if (bounds.HasValue) hits[card] = bounds.Value;
+    }
+
     private async ValueTask RecognizeText(string scope, CancellationToken token, string[]? extraAreas = null, bool marker = false)
     {
         var area = Area(scope);
@@ -316,6 +343,8 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             : scope is not ("rideArea" or "interactArea");
         var words = await ReadArea(frame, pixels, area, allowFallback, token).ConfigureAwait(false);
 
+        if (scope is "sproutLabel" or "felisLabel" && words.Count > 1)
+            words = [.. words, .. InteractionRows.Lines(words, area)];
         if (scope is "interactArea" or "mapOptions")
         {
             words = InteractionRows.Lines(words, area);

@@ -140,7 +140,10 @@
 .edit-tools button[aria-pressed=true]:disabled { opacity: 1; background: var(--active); }
 .edit-tools .icon-button[aria-pressed=true]:disabled svg { opacity: 1; }
 .measured-pin, .goal-pin, .history-point { width: 17px; height: 17px; background: #1389e4; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 2px 6px #092a2455; }
-.goal-pin { width: 35px; height: 35px; border: 3px solid #f1982e; background: transparent; }
+.goal-pin {
+  width: 100%; height: 100%; box-sizing: border-box; border: 3px solid #ffe47a;
+  background: transparent; box-shadow: 0 0 0 1px #79530999, 0 0 5px #ffcf5280;
+}
 .history-point { background: #6268da; box-shadow: 0 0 0 10px #6268da42; }
 .map-symbol .cooldown-pin { transform: translateY(-26px); white-space: nowrap; width: max-content; }
 .map-symbol .boss-count { background: #984720; }
@@ -191,6 +194,12 @@
   .discovery-filters button span { display: none; }
   .discovery-filters button { padding-inline: 8px; }
 }
+.map-surface .taken-egg {
+  width: 20px; height: 24px; box-sizing: border-box; border: 2px dashed #13674e;
+  border-radius: 50% 50% 48% 48% / 63% 63% 39% 39%; background: #edfff4ad;
+  box-shadow: 0 0 0 1px #fffe, 0 2px 4px #142d3b55;
+}
+.map-surface .taken-egg.focused { box-shadow: 0 0 0 2px white, 0 0 0 5px #ef7e1c; }
 .map-symbol .discovery-pin {
   display: grid; place-items: center; position: relative; width: 100%; height: 100%;
   border-radius: 50%; border: 2px solid #fb923c; background: #fed7aa; color: #823210;

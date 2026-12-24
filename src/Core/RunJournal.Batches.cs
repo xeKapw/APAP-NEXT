@@ -17,41 +17,49 @@ public sealed record RunBatch(long Id, DateTimeOffset Time, int Closed, bool Leg
 
 public sealed partial class RunJournal
 {
-    private sealed class BatchScope(Action close) : IDisposable
+    private sealed class BatchScope(Func<ValueTask> close) : IAsyncDisposable
     {
-        public void Dispose() => close();
+        public ValueTask DisposeAsync() => close();
     }
 
-    internal IDisposable BeginBatch(long id, Job[] selection)
+    internal async ValueTask<IAsyncDisposable> BeginBatchAsync(long id, Job[] selection, CancellationToken cancel)
     {
         long started = DateTimeOffset.Now.ToUnixTimeMilliseconds();
-        Enqueue(db =>
+        await EnqueueAsync(db =>
         {
             var entries = selection.Select((job, index) => new PlannedJob(index, job.RouteId,
                 job.Plan?.Name ?? job.RouteId, job.Plan?.MapId ?? "", job.Rounds)).ToArray();
             foreach (var group in entries.GroupBy(entry => selection[entry.Index].Plugin))
                 Execute(db, "INSERT INTO batches(id,plugin,started,selection) VALUES ($0,$1,$2,$3)",
                     id, group.Key, started, JsonSerializer.Serialize(group.ToArray()));
-        });
+        }, cancel).ConfigureAwait(false);
         foreach (var (job, index) in selection.Select((job, i) => (job, i)))
         {
             if (job.Plan is not { } plan) continue;
-            Enqueue(db =>
-            {
-                try { Execute(db, "INSERT INTO batch_plans VALUES ($0,$1,$2)", id, index, plan.Snapshot()); }
-                catch (Exception ex) when (ex is JsonException or NotSupportedException or ArgumentException)
-                { _log.Add("storage.writeFailed", ex.GetType().Name); }
-            });
+            await EnqueueAsync(db => Execute(db, "INSERT INTO batch_plans VALUES ($0,$1,$2)",
+                id, index, plan.Snapshot())).ConfigureAwait(false);
         }
-        return new BatchScope(() => Enqueue(db => Execute(db, "UPDATE batches SET closed=1 WHERE id=$0", id)));
+        return new BatchScope(() => EnqueueAsync(db => Execute(db, "UPDATE batches SET closed=1 WHERE id=$0", id)));
     }
 
     // Include all queued writes from the previous attempt before a map fetches its track.
-    public Task FlushAsync(CancellationToken cancel)
+    public async Task FlushAsync(CancellationToken cancel)
     {
-        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!_pending.Writer.TryWrite(_ => ready.TrySetResult())) return Task.CompletedTask;
-        return ready.Task.WaitAsync(TimeSpan.FromSeconds(5), cancel);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        var token = deadline.Token;
+        var ready = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            await EnqueueAsync(_ =>
+            {
+                if (token.IsCancellationRequested) return;
+                ready.SetResult(Interlocked.Exchange(ref _writeFailure, null));
+            }, token).ConfigureAwait(false);
+            if (await ready.Task.WaitAsync(token).ConfigureAwait(false) is { } error)
+                throw new DataError("storage.writeFailed", error);
+        }
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { throw new TimeoutException(); }
     }
 
     public string? PlanSnapshot(long batch, int index)

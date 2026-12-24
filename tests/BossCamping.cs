@@ -105,7 +105,62 @@ internal static partial class Program
             !strip.MatchesFill(651, 167, 62) && !strip.MatchesFill(832, 97, 62) &&
             !strip.MatchesFill(651, 97, 29) && !new BossReading(1, null).MatchesFill(651, 97, 62),
             "only the matching native top fill is fixed, including a short bar with no remaining pips");
+        var opening = new BossOpening();
+        opening.Read(1000, new(1, 1), true, false, false);
+        opening.Missing(1100, false);
+        Check(!opening.Hit, "a lock followed by empty space cannot establish combat");
+        opening.Missing(1200, true);
+        Check(opening.Hit, "a combo can arrive after the only full bar");
+        opening.Read(1250, new(1, null), false, true, false);
+        Check(opening.Hit, "a fading star on the same opening panel does not erase a visible hit");
+        opening.Read(1300, new(1, null), true, false, true);
+        Check(!opening.Hit, "a pip alone never identifies a boss opening");
+        opening.Read(1400, new(2, 1), true, true, true);
+        Check(!opening.Hit, "an extra bar vetoes a burst");
+        opening.Read(1500, new(0, null), false, true, true);
+        Check(!opening.Hit, "a panel without a lock cannot start an opening");
+        opening.Read(1550, new(1, 1), true, false, true);
+        opening.Read(2700, new(1, 1), true, false, false);
+        opening.Read(2800, new(1, 1), true, false, false);
+        Check(!opening.Hit, "a surviving boss cannot extend its first hit by remaining locked");
+        opening = default;
+        opening.Read(3000, new(0, null), true, true, false);
+        opening.Missing(4201, true);
+        Check(!opening.Hit, "an unrelated late combo cannot rescue an old panel");
+        Check(!BossOutcome.MayReview(0, null, true, true, false, 3000, false, true) &&
+            !BossOutcome.MayReview(0, null, true, true, false, 2999, true, true) &&
+            !BossOutcome.MayReview(0, null, true, true, true, 3200, true, true) &&
+            BossOutcome.MayReview(0, null, true, true, false, 3000, true, true),
+            "a locked panel hit requires a fresh post-combat lock check and three clear seconds");
         var evidence = new ShinyBossEvidence();
+        foreach (double? hp in new double?[] { 1, .8, null })
+        {
+            evidence = default;
+            evidence.Read(1000, 0, hp, false, true, panel: hp == null, opening: true);
+            evidence.Missing(1100, false, false, true);
+            Check(evidence.Pending, "an opening combo can follow the locked panel");
+            for (int t = 1200; t <= 5800; t += 100) evidence.Missing(t, false, false, false);
+            Check(evidence.WaitForClear && !evidence.Confirmed(5800, 3, false), "a burst waits for three seconds after the combo hold");
+            evidence.Missing(5900, false, false, false);
+            Check(evidence.Confirmed(5900, 3, false) && !evidence.Confirmed(5900, 2, false) &&
+                !evidence.Confirmed(5900, 3, true), "only the final clean S probe can confirm a burst");
+        }
+        evidence = default;
+        evidence.Read(1000, 1, 1, true, true);
+        evidence.Missing(1100, false, false, false);
+        Check(!evidence.Pending, "full health loss without a hit is not an S kill");
+        evidence.Read(1300, 1, .74, true, true, true);
+        evidence.Missing(1400, false, false, true);
+        Check(!evidence.Pending, "a mid-fight transition cannot borrow the one-hit opening");
+        evidence.Read(1450, 1, 1, true, true, false, opening: true);
+        evidence.Read(1470, 1, null, false, false, true, panel: true, opening: true);
+        Check(evidence.Burst, "lock and combo can straddle one opening panel");
+        evidence.Read(1490, 1, 1, true, true, true);
+        Check(!evidence.Pending, "a surviving bar outside the opening cancels the burst");
+        evidence.Read(1500, 1, 1, true, true, true, opening: true);
+        evidence.BreakObservation();
+        Check(!evidence.Pending, "a HUD interruption invalidates the opening");
+        evidence = default;
         evidence.BreakObservation(new BossReading(2, .67));
         evidence.BreakObservation();
         evidence.Read(10, 1, .66, true, true);

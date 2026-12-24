@@ -36,13 +36,39 @@ public static class BossOutcome
         Terminal(dots, fraction) ? 1600 : 3000;
 
     public static bool MayReview(int dots, double? fraction, bool fought, bool uninterrupted,
-        bool inCombat, long missingMs, bool checkedLock = false)
+        bool inCombat, long missingMs, bool checkedLock = false, bool panelHit = false)
     {
-        if (!fought || !uninterrupted || inCombat || fraction is not (>= 0 and <= 1)) return false;
+        if (!fought || !uninterrupted || inCombat) return false;
+        if (fraction is not (>= 0 and <= 1) && !(fraction == null && panelHit && checkedLock)) return false;
         int required = ClearTime(dots, fraction);
         return missingMs >= required && missingMs < required + 3800 &&
             (Terminal(dots, fraction) || checkedLock && dots is 0 or 1);
     }
+}
+
+// A short-lived lock on the fixed boss UI can precede the first combat frame.
+// A combo on that frame or just after it supplies hit evidence. Neither the
+// attack command nor an isolated pip, star or empty screen can start a review.
+internal struct BossOpening
+{
+    internal const int WindowMs = 1200;
+    private long? _lockedAt;
+    public bool Hit { get; private set; }
+
+    public void Read(long at, BossReading bar, bool locked, bool panel, bool combo)
+    {
+        if (!Recent(at)) this = default;
+        if (bar.Dots is not (0 or 1) || !(bar.Ratio > 0 || panel))
+        {
+            this = default;
+            return;
+        }
+        if (locked && !Hit) _lockedAt = at;
+        Hit |= combo && _lockedAt.HasValue;
+    }
+
+    public readonly bool Recent(long at) => _lockedAt is long seen && at - seen is >= 0 and <= WindowMs;
+    public void Missing(long at, bool combo) => Hit |= combo && Recent(at);
 }
 
 // A short loss of the world HUD can interrupt the kill check without ending
@@ -120,14 +146,15 @@ public struct BossPhase
     }
 }
 
-// S only has the observation window provided by its own residual probes.
-// No extra turns or lock checks are scheduled to rescue an ambiguous result.
+// S reuses the three residual probes for the final lock check. A burst
+// still requires a visible hit, a longer clear interval and a clean exit.
 public struct ShinyBossEvidence
 {
     private long _seen, _sample;
     private bool _unlocked, _fought;
     private int _dots;
-    private double _ratio;
+    private double? _ratio;
+    private BossOpening _opening;
     private BossReviewClock _clock;
     private BossPhase _phase;
     public bool Pending { get; private set; }
@@ -142,7 +169,11 @@ public struct ShinyBossEvidence
         _phase = phase;
     }
 
-    public void Read(long at, int dots, double? ratio, bool fighting, bool locked)
+    public readonly bool Burst => _opening.Hit && !BossOutcome.Terminal(_dots, _ratio);
+    public readonly bool Watching => Pending || _opening.Recent(_sample);
+    public readonly bool WaitForClear => Pending && _clock.ClearMs < BossOutcome.ClearTime(_dots, _ratio);
+
+    public void Read(long at, int dots, double? ratio, bool fighting, bool locked, bool combo = false, bool panel = false, bool opening = false)
     {
         // The generic combat contour disappears below 110 pixels. Keep its
         // evidence only across consecutive locked readings of this same bar.
@@ -151,23 +182,27 @@ public struct ShinyBossEvidence
         _phase.Observe(dots, ratio);
         _clock = default;
         _fought = _unlocked = Pending = false;
-        if (!locked || ratio == null || !(fighting || continued)) return;
-        _fought = true;
-        Pending = !_phase.AwaitingRefill && BossOutcome.Terminal(dots, ratio);
+        if (_sample != _seen) _opening = default;
+        if (opening && !_phase.AwaitingRefill) _opening.Read(at, new(dots, ratio), locked, panel, combo);
+        else _opening = default;
+        _fought = locked && ratio.HasValue && (fighting || continued);
+        Pending = _opening.Hit || !_phase.AwaitingRefill && _fought && BossOutcome.Terminal(dots, ratio);
         _seen = _sample = at;
         _dots = dots;
-        _ratio = ratio.Value;
+        _ratio = ratio;
     }
 
     public void Missing(long at, bool fighting, bool locked, bool combo)
     {
         _fought = false;
-        if (!Pending || at <= _sample) return;
+        if (at <= _sample || !Watching) return;
         if (locked && _unlocked || at - _sample > 1200 || at - _seen >= BossOutcome.ClearTime(_dots, _ratio) + 3800)
         {
             BreakObservation();
             return;
         }
+        _opening.Missing(at, combo);
+        Pending |= _opening.Hit;
         _unlocked |= !locked;
         _clock.Advance(at - _sample, true, fighting, locked, combo);
         _sample = at;
@@ -175,7 +210,8 @@ public struct ShinyBossEvidence
 
     public readonly bool Confirmed(long at, int probes, bool sawStar) =>
         Pending && at == _sample && probes == 3 && !sawStar &&
-        BossOutcome.MayReview(_dots, _ratio, true, true, false, _clock.ClearMs);
+        BossOutcome.MayReview(_dots, _ratio, true, true, false, _clock.ClearMs,
+            checkedLock: _opening.Hit, panelHit: _opening.Hit);
 }
 
 public struct PartyEvidence

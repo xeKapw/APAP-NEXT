@@ -125,7 +125,7 @@ internal sealed partial class Workbench
         var runs = ChestRuns(mapId, cycleDate);
         lock (_progress)
         {
-            if (_loadedChestLedgerCycle != cycleDate) LoadChestLedger(cycleDate);
+            LoadChestLedger(cycleDate);
             var segments = plan.Segments.Select((segment, index) =>
             {
                 var points = segment.Route.Points.Select(p => p.Position).ToArray();
@@ -166,7 +166,7 @@ internal sealed partial class Workbench
         lock (_progress)
         {
             LoadChestLedger(cycle);
-            if (_loadedChestLedgerCycle != cycle && File.Exists(ChestLedgerFile(cycle)))
+            if (!_savedChests.ContainsKey(cycle))
                 throw new DataError("dailyChests.corruptLedger");
         }
         if (target.NavMesh == null && !DailyChestsFactory.HasBakedStaticNav(target.Atlas.Id, _content, _root) && !string.IsNullOrWhiteSpace(job.RouteId)) throw new DataError("atlas.required");

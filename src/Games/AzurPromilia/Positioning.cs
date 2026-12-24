@@ -44,6 +44,7 @@ public sealed class Positioning(GameSession game)
     private bool _searchedAtlas;
     private int _stalledPans;
     private int _zoomAttempts;
+    private long _zoomFrame = -1;
     private int _teleportTries;
     private int _teleportClickTries;
     private int _dismissals;
@@ -99,6 +100,7 @@ public sealed class Positioning(GameSession game)
         _optionClicks = 0;
         _optionScrolls = 0;
         _lastOptions = null;
+        _zoomFrame = -1;
         _checkedOrigin = requireTeleport;
         Teleported = false;
         _openedRegions = _pickedRegion = false;
@@ -225,7 +227,11 @@ public sealed class Positioning(GameSession game)
                     {
                         if (_overviewSince == 0) _overviewSince = run.NowMs;
                         if (_selectorAttempts >= 2 || run.NowMs - _overviewSince >= 4500)
+                        {
+                            run.Log.Add("nav.regionMiss", $"target={game.TargetMap} engine={game.Settings.OcrEngine} clicks={_selectorAttempts} " +
+                                $"valley={scene.Hits.ContainsKey("sproutCard")} city={scene.Hits.ContainsKey("felisCard")} current={game.IsCurrent(frame)}");
                             return LocationState.Unavailable;
+                        }
                         if (OverlayRegion.Card(scene.Hits.Keys, game.TargetMap) is not { } card || !game.IsCurrent(frame))
                             return LocationState.Observing;
                         var region = scene.Hits[card];
@@ -459,6 +465,8 @@ public sealed class Positioning(GameSession game)
         _requestedDetail = false;
         game.Navigation.Reset();
         if (step == RegionStep.Wait) return true;
+        _zoomAttempts = _stalledPans = 0;
+        _zoomFrame = -1;
         string detail = $"target={game.TargetMap} action={step} hits={string.Join(',', scene.Hits.Keys)}";
         run.Log.Add("nav.regionCheck", detail);
         SwitchingRegion = true;
@@ -548,6 +556,19 @@ public sealed class Positioning(GameSession game)
             if (box.Width < 40 || box.Height < 40) return LocationState.Unavailable;
             int pad = Math.Clamp((int)Math.Round(frame.Content.Height / 30d), 12, Math.Min(box.Width, box.Height) / 3);
             var safe = new PixelRect(box.X + pad, box.Y + pad, box.Width - 2 * pad, box.Height - 2 * pad);
+            if (scene.Overlay != null || !game.IsCurrent(frame) || scene.FrameId != frame.Sequence ||
+                _zoomFrame == frame.Sequence) return LocationState.Observing;
+            // A visible icon needs no pan. Once a pan is needed, send three distinct notches
+            // on fresh map frames. A fourth can hide teleport icons. Never reuse a projection.
+            if (_zoomAttempts < 3 && (_zoomAttempts > 0 || !safe.Contains(target)))
+            {
+                _projected = _priorTarget = null;
+                _zoomFrame = frame.Sequence;
+                game.Act(run, scene, new(InputKind.Scroll, From: safe.Center, Value: -120), 0);
+                if (++_zoomAttempts == 3) run.Log.Add("nav.panning", "zoom=3");
+                run.Status("nav.panning");
+                return LocationState.Observing;
+            }
             if (!safe.Contains(target))
             {
                 _projected = null;
@@ -556,15 +577,7 @@ public sealed class Positioning(GameSession game)
                     Math.Abs(prior.Y - target.Y) < 28;
                 _stalledPans = stalled ? _stalledPans + 1 : 0;
                 _priorTarget = target;
-                if (_stalledPans >= 3)
-                {
-                    if (++_zoomAttempts > 2) return LocationState.Unavailable;
-                    game.Act(run, scene, new(InputKind.Scroll, From: safe.Center, Value: -240), 900);
-                    _priorTarget = null;
-                    _stalledPans = 0;
-                    run.Status("nav.panning");
-                    return LocationState.Observing;
-                }
+                if (_stalledPans >= 3) return LocationState.Unavailable;
                 var (start, end) = Geometry.MapPan(safe, target, _stalledPans);
                 // Allow map pan inertia to settle before re-projecting and clicking the teleport icon.
                 game.Act(run, scene, new(InputKind.Drag, DurationMs: 320, From: start, To: end), 900);

@@ -201,7 +201,7 @@ export function drawPlan(group: L.LayerGroup, route: Pick<Route, 'points'|'farmV
   }
 }
 
-function symbol(className: string, label = '') {
+export function symbol(className: string, label = '') {
   const node = document.createElement('i')
   node.className = className
   node.textContent = label
@@ -616,7 +616,7 @@ export function LiveDrawing({ map, layers, follow, adaptive = false }: {
   useEffect(() => () => { marker.remove() }, [map, marker])
   useEffect(() => {
     if (layers.target && tx != null && ty != null) {
-      pin(overlay, { x: tx, y: ty }, symbol('goal-pin'), t('map.goal'), { zIndexOffset: 1200, interactive: false })
+      pin(overlay, { x: tx, y: ty }, symbol('goal-pin'), t('map.goal'), { zIndexOffset: 1200, interactive: false }, 26)
     }
     return () => { overlay.clearLayers() }
   }, [tx, ty, overlay, layers.target])

@@ -152,23 +152,66 @@ internal sealed partial class Workbench
 
     private int _commands;
 
+    // A playlist read only finishes the operation on failure. The editor reports the local save result.
+    private sealed class ToolOperation(string tool, string action)
+    {
+        private readonly long _started = Environment.TickCount64;
+        public string Action = action;
+        public string? PackId;
+        public string? Version;
+
+        public void Finish(RecentLog log, string result, int? count = null, long? durationMs = null, string breakdown = "")
+        {
+            string detail = $"tool={tool} action={Action} durationMs={durationMs ?? Environment.TickCount64 - _started}";
+            if (PackFiles.ValidName(PackId)) detail += $" pack={PackId}";
+            if (PackFiles.ValidName(Version) && System.Version.TryParse(Version, out _)) detail += $" version={Version}";
+            if (count != null) detail += $" count={count}{breakdown}";
+            log.Add(Action == "importPack" && result == "ok" ? "pack.imported" : "tool.operation", $"{detail} result={result}");
+        }
+    }
+
     public async Task<object?> InvokeAsync(string command, JsonElement body, string? file, int intent, CancellationToken cancel)
     {
+        string? tool = command switch
+        {
+            "workshop" when body.ValueKind == JsonValueKind.Object && body.TryGetProperty("refresh", out var refresh)
+                && refresh.ValueKind == JsonValueKind.True => "workshop",
+            "install" or "activate" or "unsubscribe" or "rollback" or "importPack" or "exportPack" or "playlist" => "workshop",
+            "importRoute" or "exportRoute" => "route",
+            "exportWorkflow" or "exportPlaylist" => "workflow",
+            "mapOverlay" or "combatOverlay" or "updateWiki" or "wikiRestore" => "overlay",
+            _ => null
+        };
+        var operation = tool == null ? null : new ToolOperation(tool, command == "workshop" ? "refresh" : command);
         // Downloads, update checks and queued edits can outlive the _changes critical section.
         lock (_control)
         {
             if (_closed) throw new DataError("error.cancelled");
             _commands++;
         }
-        try { return await ExecuteAsync(command, body, file, intent, cancel).ConfigureAwait(false); }
+        try
+        {
+            object? value;
+            try { value = await ExecuteAsync(command, body, file, intent, cancel, operation).ConfigureAwait(false); }
+            catch (Exception error) when (operation != null) { operation.Finish(_log, FaultKey(error, command)); throw; }
+            if (command != "playlist") operation?.Finish(_log, value == null ? "error.cancelled" : "ok",
+                command == "wikiRestore" && value is int count ? count : null);
+            return value;
+        }
         finally { lock (_control) _commands--; }
     }
 
-    private async Task<object?> ExecuteAsync(string command, JsonElement body, string? file, int intent, CancellationToken cancel)
+    private async Task<object?> ExecuteAsync(string command, JsonElement body, string? file, int intent, CancellationToken cancel,
+        ToolOperation? operation)
     {
         if (_child && command is "setAutoCheck" or "setPreviewUpdates" or "setUpdateProxy" or "downloadUpdate"
             or "testUpdateSource" or "cancelUpdate" or "applyUpdate" or "openReleases" or "installOcr" or "downloadRuntime")
             throw new DataError("session.guard.install");
+        if (command is "history" or "flowLogs" or "batches" or "track" or "dailyChestsPlan" or "patrolEstimates")
+        {
+            await _engine.WhenStopped(retiringOnly: true).WaitAsync(TimeSpan.FromSeconds(5), cancel).ConfigureAwait(false);
+            await _journal.FlushAsync(cancel).ConfigureAwait(false);
+        }
         switch (command)
         {
             case "confirmUpdate":
@@ -177,9 +220,35 @@ internal sealed partial class Workbench
             case "setUpdateProxy":
                 _update.SetProxy(Body<UpdateProxy>(body));
                 return _update.Status();
-            case "storageUsage": return StorageUsage(_root, cancel);
+            case "storageUsage": return await StorageUsage(_root, cancel).ConfigureAwait(false);
             case "logHistory":
                 return LogHistory.Read(_root, _log.SessionId, body.GetProperty("session").GetString(), body.GetProperty("before").GetInt64());
+            // Only the converter sees the whole selection, including unreadable files and skipped rows.
+            case "conversionResult":
+            {
+                string action = ReadString(body, "action");
+                if (action is not ("preview" or "save")) throw new DataError("error.json");
+                int succeeded = body.GetProperty("succeeded").GetInt32(), failed = body.GetProperty("failed").GetInt32();
+                int skipped = body.GetProperty("skipped").GetInt32(), readFailed = body.GetProperty("readFailed").GetInt32();
+                string result = succeeded == 0 ? (failed > 0 ? "failed" : "skipped")
+                    : failed > 0 || skipped > 0 ? "partial" : "ok";
+                new ToolOperation("convert", action).Finish(_log, result, succeeded + failed + skipped,
+                    body.GetProperty("durationMs").GetInt64(), $" succeeded={succeeded} failed={failed} skipped={skipped} readFailed={readFailed}");
+                return true;
+            }
+            case "workflowResult":
+            {
+                var result = ReadString(body, "result");
+                if (result is not ("ok" or "memoryOnly" or "wf.badFile" or "wf.tooLarge" or "storage.io" or
+                    "wf.missingRoutes" or "wf.exportSimple" or "pack.routeUnavailable")) result = "failed";
+                string action = body.TryGetProperty("action", out var value) && value.GetString() is "exportPlaylist" or "exportWorkflow"
+                    ? value.GetString()! : "importWorkflow";
+                var receipt = body.TryGetProperty("sourcePack", out var sourcePack)
+                    ? new ToolOperation("workshop", "playlist") { PackId = ReadString(sourcePack, "id"), Version = ReadString(sourcePack, "version") }
+                    : new ToolOperation("workflow", action);
+                receipt.Finish(_log, result, count: body.GetProperty("count").GetInt32(), durationMs: body.GetProperty("durationMs").GetInt64());
+                return true;
+            }
             case "setAutoCheck":
                 _update.SetAutoCheck(body.GetProperty("enabled").GetBoolean());
                 return _update.Status();
@@ -245,14 +314,15 @@ internal sealed partial class Workbench
             case "lineEvents": return _journal.LineEvents(ReadString(body, "scope"),
                 body.TryGetProperty("kind", out var kind) ? kind.GetString() : null);
             case "patrolResults": return _journal.RouteResults(Patrol.Spec.Id);
-            case "patrolEstimates":
-                await _journal.FlushAsync(cancel).ConfigureAwait(false);
-                break;
+            case "patrolEstimates": break;
             case "lastPatrol": return _journal.LastFinished(Patrol.Spec.Id);
+            case "eggPlan": return EggPreview(body);
+            case "eggPhotos": return await EggGallery(body, cancel).ConfigureAwait(false);
+            case "eggEvidence": return EggEvidence(body);
+            case "eggSkip": return SkipEgg(body);
             case "dailyChestsPlan": return DailyChestsPlan(body);
             case "flowLogs": return _journal.FlowLogs(body.GetProperty("id").GetGuid(), body.GetProperty("page").GetInt32());
             case "batches":
-                await _journal.FlushAsync(cancel).ConfigureAwait(false);
                 return _journal.Batches(body.GetProperty("page").GetInt32(), body.GetProperty("size").GetInt32(),
                     ReadString(body, "plugin"));
             case "batchPlan":
@@ -399,11 +469,25 @@ internal sealed partial class Workbench
             string Ver() => ReadString(body, "version");
             double Scale() => body.GetProperty("metersPerPixel").GetDouble();
             var workshop = _library.Workshop;
+            if (command is "install" or "activate" or "unsubscribe" or "rollback" or "exportPack")
+            {
+                string id = Id();
+                operation!.PackId = id;
+                if (command == "install")
+                {
+                    var target = workshop.InstallTarget(id);
+                    operation.Version = target.Version;
+                    if (target.Update) operation.Action = "upgrade";
+                }
+                else operation.Version = command is "activate" or "exportPack" ? Ver() : workshop.ActiveVersion(id);
+            }
             if (_updating) throw new DataError("update.busy");
             if (_installingOcr && command is "settings" or "applyUpdate") throw new DataError("ocr.busy");
             if (_engine.Active && command is "chooseMap" or "selectMap" or "calibrate" or "install" or "activate" or "rollback"
                 or "unsubscribe" or "importPack" or "settings" or "resetTurn") throw new DataError("settings.running");
 
+            if (command is "start" or "explore")
+                await _engine.WhenStopped(retiringOnly: true).WaitAsync(TimeSpan.FromSeconds(5), cancel).ConfigureAwait(false);
             switch (command)
             {
                 case "applyUpdate":
@@ -495,6 +579,11 @@ internal sealed partial class Workbench
                 case "combatOverlay":
                     SaveOverlay(_overlayOptions, combat: Body<CombatDisplay>(body));
                     return Snapshot(false);
+                case "wikiRestorePreview":
+                    return PreviewWikiRestore(body.GetProperty("current").GetBoolean(), ReadString(body, "mode"),
+                        Body<string[]>(body.GetProperty("layers")));
+                case "wikiRestore":
+                    return RestoreWiki(ReadString(body, "token"));
                 case "mapOverlay":
                     SaveOverlay(Body<OverlayOptions>(body), body.TryGetProperty("reset", out var reset) && reset.GetBoolean());
                     return Snapshot(false);
@@ -532,6 +621,7 @@ internal sealed partial class Workbench
                     if (file != null)
                     {
                         var packs = workshop.ActiveVersions();
+                        var viewedAt = DateTimeOffset.UtcNow;
                         var runView = _engine.View();
                         var devStatus = _device.Status;
                         int images = body.GetProperty("images").GetInt32();
@@ -547,7 +637,7 @@ internal sealed partial class Workbench
                         var atlas = ResolveDiagnosticAtlas(context.MapId);
                         var shots = await Task.WhenAll(marks).ConfigureAwait(false);
                         bool complete = _diagnostics.Export(file, images, context.State,
-                            _settings, atlas, devStatus, VersionText, packs, _text, chests, snapshot: snapshot, marks: shots);
+                            _settings, atlas, devStatus, VersionText, packs, _text, chests, snapshot: snapshot, marks: shots, viewedAt: viewedAt);
                         return new { path = file, complete };
                     }
                     return null;
@@ -569,12 +659,26 @@ internal sealed partial class Workbench
                     break;
                 case "activate": workshop.Activate(Id(), Ver()); break;
                 case "unsubscribe": workshop.Unsubscribe(Id()); break;
-                case "rollback": workshop.Rollback(Id()); break;
-                case "playlist": return _library.Playlist(Id());
+                case "rollback":
+                    workshop.Rollback(Id());
+                    operation!.Version = workshop.ActiveVersion(Id());
+                    break;
+                case "playlist":
+                    // Attribute the copied jobs to the active manifest, never to fields in playlist.json.
+                    string playlistId = Id();
+                    operation!.PackId = playlistId;
+                    var pack = new PackVersion(playlistId, workshop.ActiveVersion(playlistId) ?? throw new DataError("pack.missing"));
+                    operation.Version = pack.Version;
+                    var playlist = _library.Playlist(pack.Id);
+                    if (playlist.Length == 0) throw new DataError("error.queue");
+                    return playlist.Select(job => job with { SourcePack = pack }).ToArray();
                 case "importPack":
                     if (file == null) return null;
-                    workshop.Import(file);
-                    _log.Add("pack.imported");
+                    workshop.Import(file, identified: imported =>
+                    {
+                        operation!.PackId = imported.Id;
+                        operation.Version = imported.Version;
+                    });
                     break;
                 case "exportPack":
                     if (file != null) workshop.Export(Id(), Ver(), file);

@@ -1,0 +1,111 @@
+{
+  "id": "egg99-101-16",
+  "name": "城邦 15 阿玛尔蒂亚 · 默认路线2",
+  "mapId": "felis",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 1633.281562,
+      "y": 390.21819,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 3.68,
+      "altitudeMode": "stop",
+      "teleport": {
+        "x": 1675.1316408000002,
+        "y": 364.98828240000006
+      },
+      "interaction": "Boss · 阿玛尔蒂亚",
+      "bossName": "阿玛尔蒂亚",
+      "bossLocale": "zh-CN"
+    },
+    {
+      "x": 1644.816439,
+      "y": 415.375328,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1809.348276,
+      "y": 340.861834,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1738.362951,
+      "y": 283.938017,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1643.439543,
+      "y": 271.762615,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -1.802,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1534.181667,
+      "y": 257.185233,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1477.528656,
+      "y": 304.196277,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1456.761905,
+      "y": 404.352364,
+      "kind": "pass",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1532.945249,
+      "y": 489.709172,
+      "kind": "stop",
+      "radius": 2.3,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

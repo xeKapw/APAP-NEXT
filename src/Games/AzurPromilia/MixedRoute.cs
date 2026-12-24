@@ -21,6 +21,19 @@ public sealed record FarmAction(string Kind, double? Seconds = null, AltitudeMod
 
 public static class MixedRoute
 {
+    // Only a fresh takeoff into a landing or final destination can borrow height.
+    // An intermediate pass, authored lift or XYZ profile owns its own clearance.
+    internal static bool AutomaticTransfer(Route route, int index) =>
+        route.Purpose == RoutePurpose.Mixed && index > 0 && route.SpatialVersion == null &&
+        route.Points[index] is { Travel: Travel.Air, Vertical: null, AltitudeSeconds: 0 } &&
+        Steps(route, index - 1) is [.., { Kind: "takeoff" }] &&
+        Steps(route, index) switch
+        {
+            [{ Kind: "air" }, { Kind: "land" or "dismount" }, ..] => true,
+            [{ Kind: "air" }] => !route.Loop && index == route.Points.Length - 1,
+            _ => false
+        };
+
     internal static bool SingleLandingScan(Route route, int index, bool fight) =>
         !fight || route.Points[index].Teleport.HasValue || route.FarmOptions?.PatrolLanding == true;
 

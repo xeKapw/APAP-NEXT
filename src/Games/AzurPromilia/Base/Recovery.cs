@@ -25,9 +25,10 @@ public static class RecoveryLadder
     /// <summary>Turning in place without moving: a short forward pulse restores the view.</summary>
     public static RecoveryRoutine TurnStall() => new(true, [new(RecoveryMoveKind.Forward, TurnStallS)]);
 
-    /// <summary>First back off and climb with a dash; from the third time also sidestep before the climb.</summary>
-    public static RecoveryRoutine Side(bool left) =>
-        new(false, [new(RecoveryMoveKind.Back, .45), new(RecoveryMoveKind.Strafe, FlightSideS, Left: left)],
+    /// <summary>Back off and strafe. Repeated mixed-flight stalls need room to clear the same obstacle.</summary>
+    public static RecoveryRoutine Side(bool left, int attempt = 1) =>
+        new(false, [new(RecoveryMoveKind.Back, .45),
+            new(RecoveryMoveKind.Strafe, FlightSideS * Math.Clamp(attempt, 1, 2), Left: left)],
             FlightLeadS, FlightTailS);
 
     public static RecoveryRoutine Flight(int attempt, bool preferLeft)

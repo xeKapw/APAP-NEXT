@@ -11,7 +11,7 @@ public sealed partial class FarmEngine
     private bool _walkingEntry;
     private PatrolRotation? _arrivalRotation;
     private long _scannedAt = -1;
-    private bool _bossPoint, _bossEngaged;
+    private bool _bossPoint, _bossEngaged, _bossPanel;
     private BossReading? _bossBar;
     private ShinyBossEvidence _bossEvidence;
     private WorldPoint _bossHit;
@@ -67,13 +67,15 @@ public sealed partial class FarmEngine
             // A thin final strip can lose the generic combat contour. Keep the
             // native lock across the preceding bar so that continuation works.
             bool locked = _game.ConfirmFarmLock(frame);
-            _bossEngaged |= reading.Ratio > 0 && (_inCombat || locked);
-            _bossEvidence.Read(frame.CapturedMs, reading.Dots, reading.Ratio, _inCombat, locked);
-            if (_bossEvidence.Pending) _bossHit = _here;
-            return locked && reading.Ratio > 0;
+            _bossEngaged |= (reading.Ratio > 0 || _bossPanel) && (_inCombat || locked);
+            bool opening = _fight != Stage.Loop || frame.CapturedMs - _fightStartedAt <= BossOpening.WindowMs;
+            _bossEvidence.Read(frame.CapturedMs, reading.Dots, reading.Ratio, _inCombat, locked, _combo,
+                _bossPanel, opening);
+            if (locked && _bossEvidence.Watching) _bossHit = _here;
+            return locked && (reading.Ratio > 0 || _bossPanel);
         }
         _bossEvidence.Missing(frame.CapturedMs, _inCombat,
-            _bossEvidence.Pending && _game.ConfirmFarmLock(frame), _combo);
+            _bossEvidence.Watching && _game.ConfirmFarmLock(frame), _combo);
         return false;
     }
 

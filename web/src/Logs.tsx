@@ -13,7 +13,7 @@ function isDiagnostic(key: string) {
 const moduleNames = new Map(Object.entries({
   session: 'logs.sessionModule', device: 'logs.device', diagnostics: 'logs.runtime', vision: 'logs.vision',
   nav: 'logs.navigation', home: 'logs.home', task: 'nav.jobs', workflow: 'nav.workflow', patrol: 'task.patrol',
-  farm: 'task.farm', farmShiny: 'task.farm_shiny', mill: 'task.mill', hatch: 'task.hatch', dailyChests: 'nav.dailyChests',
+  farm: 'task.farm', farmShiny: 'task.farm_shiny', mill: 'task.mill', hatch: 'task.hatch', egg: 'task.egg', dailyChests: 'nav.dailyChests',
 }))
 
 function moduleOf(line: LogLine) {

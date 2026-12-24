@@ -250,7 +250,7 @@ public sealed class DailyChestLedger : IDailyChestLedger
         return JsonSerializer.Serialize(snapshot);
     }
 
-    public void ImportJson(string json)
+    public void ImportJson(string json, DateOnly? expectedCycle = null)
     {
         if (string.IsNullOrWhiteSpace(json))
             throw new DataError("dailyChests.corruptLedger");
@@ -265,7 +265,8 @@ public sealed class DailyChestLedger : IDailyChestLedger
             throw new DataError("dailyChests.corruptLedger");
         }
 
-        if (snapshot is null || snapshot.SchemaVersion != CurrentSchemaVersion || snapshot.Config is null || snapshot.Entries is null)
+        if (snapshot is null || snapshot.SchemaVersion != CurrentSchemaVersion || snapshot.Config is null || snapshot.Entries is null ||
+            expectedCycle != null && snapshot.CycleDate != expectedCycle)
             throw new DataError("dailyChests.corruptLedger");
 
         try

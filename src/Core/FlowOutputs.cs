@@ -59,7 +59,27 @@ public sealed record FlowRule(string Source, string Field, string Op, string Val
 public sealed record ModuleLog(long AttemptId, Guid? FlowId, string StepId, int Round, int Repeat,
     string Plugin, string Category, string RouteId, int JobRound, int Retry, DateTimeOffset StartedAt,
     DateTimeOffset FinishedAt, long DurationMs, string Status, string Error, Dictionary<string, object> Outputs,
-    string Summary, string[] Warnings);
+    string Summary, string[] Warnings, PackVersion? SourcePack = null, int? CompletedActions = null)
+{
+    public static ModuleLog FromRun(HistoryRow run, Job job, RunSlot slot, FlowProgress? flow, bool began,
+        DateTimeOffset finishedAt, Dictionary<string, object> submitted, string summary, string[] warnings)
+    {
+        bool done = run.Status == "task.done";
+        bool keepEvidence = done || run.Status == "task.partial";
+        // Confirmed actions belong to the attempt even when no business outputs can be published.
+        var values = keepEvidence ? new Dictionary<string, object>(submitted) : new Dictionary<string, object>();
+        values["completed"] = done;
+        values["status"] = run.Status;
+        values["duration"] = (int)Math.Ceiling(run.DurationMs / 1000d);
+        values["count"] = run.GoalIndex;
+        if (began) values["total"] = run.GoalCount;
+        if (run.Reason.Length > 0) values["error"] = run.Reason;
+        return new(run.Id, flow?.Id, flow?.Step ?? "", flow?.Round ?? 1, flow?.Repeat ?? 1, run.Plugin,
+            job.Category, run.RouteId, slot.Round, slot.Retry, run.Time, finishedAt, run.DurationMs, run.Status,
+            run.Reason, values, keepEvidence && summary.Length > 0 ? summary : run.Status, warnings,
+            job.SourcePack, run.CompletedActions);
+    }
+}
 
 public sealed record FlowReport(int Succeeded = 0, int Failed = 0, int Retries = 0, int Excluded = 0,
     int Cancelled = 0, ModuleLog[]? Recent = null)

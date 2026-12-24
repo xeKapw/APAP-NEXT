@@ -940,6 +940,21 @@
         "ライド解除"
       ]
     },
+    "pinCreate": {
+      "area": "details",
+      "positive": ["作成して追跡"],
+      "exact": true
+    },
+    "pinTracked": {
+      "area": "pinTrackButton",
+      "positive": ["追跡を解除", "追跡解除", "追跡を停止", "追跡をキャンセル"],
+      "exact": true
+    },
+    "pinDelete": {
+      "area": "pinDeleteButton",
+      "positive": ["削除", "ピンを削除"],
+      "exact": true
+    },
     "markerPanel": {
       "area": "panelHeader",
       "positive": [

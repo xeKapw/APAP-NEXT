@@ -5,12 +5,12 @@ using System.Windows.Media;
 namespace Apap.Desktop;
 
 // The WebView is torn down during a backend switch. Keep its last palette on the dispatcher.
-internal partial class WorkbenchDialog : Window
+internal static class DesktopTheme
 {
-    private static readonly string[] Keys = ["Panel", "Ink", "Sub", "Stroke", "Muted", "Accent", "Green", "Active", "Primary", "OnPrimary"];
-    private static string[] _colors = ["#fff", "#202633", "#576170", "#e8eaee", "#f4f6f7", "#199651", "#128445", "#e2f5e9", "#199651", "#fff"];
+    private static readonly string[] Keys = ["Panel", "Ink", "Sub", "Stroke", "Muted", "Accent", "Green", "Active", "Primary", "OnPrimary", "Base"];
+    private static string[] _colors = ["#fff", "#222749", "#505a7e", "#e1e5f5", "#f2f4fc", "#525ec3", "#4553b7", "#e2e6ff", "#525ec3", "#fff", "#f0f2fc"];
 
-    internal static void ApplyTheme(JsonElement theme)
+    internal static void Read(JsonElement theme)
     {
         if (theme.ValueKind != JsonValueKind.Array || theme.GetArrayLength() != Keys.Length) return;
         var colors = theme.EnumerateArray().Select(v => v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "").ToArray();
@@ -18,14 +18,25 @@ internal partial class WorkbenchDialog : Window
         if (colors.All(s => s.Length is 4 or 7 && s[0] == '#' && s.Skip(1).All(char.IsAsciiHexDigit))) _colors = colors;
     }
 
+    internal static SolidColorBrush Brush(string name) =>
+        new((Color)ColorConverter.ConvertFromString(_colors[Array.IndexOf(Keys, name)]));
+
+    internal static void ApplyTo(ResourceDictionary resources)
+    {
+        foreach (var key in Keys) resources[key] = Brush(key);
+    }
+}
+
+internal partial class WorkbenchDialog : Window
+{
     private WorkbenchDialog(Window? owner, string heading, string body)
     {
         InitializeComponent();
-        for (int i = 0; i < Keys.Length; i++)
-            Resources[Keys[i]] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(_colors[i]));
+        DesktopTheme.ApplyTo(Resources);
         if (owner is { IsVisible: true })
         {
             Owner = owner;
+            Icon = owner.Icon;
             ShowInTaskbar = false;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
         }
@@ -95,6 +106,14 @@ internal partial class WorkbenchDialog : Window
         if (!_retry) { AcceptAction.IsEnabled = true; return false; }
         _retry = false;
         return true;
+    }
+
+    internal static WorkbenchDialog Exiting(Window owner)
+    {
+        var dialog = new WorkbenchDialog(owner, "exit.title", Program.Text("exit.draining"));
+        dialog.Track.Visibility = Visibility.Visible;
+        dialog.Actions.Visibility = Visibility.Collapsed;
+        return dialog;
     }
 
     internal static WorkbenchDialog Switching(bool connect)

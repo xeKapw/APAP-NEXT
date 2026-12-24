@@ -1,0 +1,71 @@
+{
+  "id": "egg99-101-15",
+  "name": "城邦 14 雷冠牦 · 默认路线2",
+  "mapId": "felis",
+  "mapVersion": "1",
+  "revision": 2,
+  "points": [
+    {
+      "x": 1354.585796,
+      "y": 247.514761,
+      "kind": "takeoff",
+      "radius": 16,
+      "layer": 0,
+      "travel": "ground",
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth",
+      "teleport": {
+        "x": 1369.769903,
+        "y": 213.46098
+      },
+      "interaction": "Boss · 雷冠牦",
+      "bossName": "雷冠牦",
+      "bossLocale": "zh-CN"
+    },
+    {
+      "x": 1372.756511,
+      "y": 252.564611,
+      "kind": "pass",
+      "radius": 5.0,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.642,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1362.985807,
+      "y": 306.314839,
+      "kind": "pass",
+      "radius": 6.0,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "smooth"
+    },
+    {
+      "x": 1339.321247,
+      "y": 398.881487,
+      "kind": "pass",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": -0.392,
+      "altitudeMode": "stop"
+    },
+    {
+      "x": 1382.802072,
+      "y": 453.655057,
+      "kind": "stop",
+      "radius": 3.5,
+      "travel": "air",
+      "layer": 0,
+      "altitudeSeconds": 0.0,
+      "altitudeMode": "stop"
+    }
+  ],
+  "flight": true,
+  "loop": false,
+  "previewOnly": false,
+  "fences": [],
+  "roads": []
+}

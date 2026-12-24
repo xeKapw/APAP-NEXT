@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronsUpDown, Clock, Copy, FileArchive, FileDown, FileUp, ListOrdered, PanelRight, Pencil, Play, Plus, Square, Trash2 } from 'lucide-react'
 import { desktop, receive, request, useTaskActive, useSnapshot } from './bridge'
-import { emergencyStop, useWorkspace } from './workspace'
+import { emergencyStop, useWorkspace, workflowResult } from './workspace'
+import type { WorkflowResult } from './model'
 import { RoutePreview } from './RoutePreview'
 import { HeightReadout } from './Jobs'
 import { Dialog, notify, report, useAction } from './ui'
 import { mapName, t, time } from './text'
-import { branchDepth, compile, copyRows, flatten, insert, maxWorkflowBytes, playlistForExport, readWorkflow, row, runnable, workflowFile, type ModuleLog, type Kind, type Plan, type Row } from './workflowPlan'
+import { branchDepth, compile, copyRows, flatten, insert, maxWorkflowBytes, packLabel, playlistForExport, readWorkflow, row, runnable, workflowFile, type ModuleLog, type Kind, type Plan, type Row } from './workflowPlan'
 import { history, historyError } from './workflowMemory'
 import { WorkflowPicker } from './WorkflowPicker'
 import { WorkflowRows } from './WorkflowRows'
@@ -61,12 +62,13 @@ export default function Workflow() {
   }
   function choose(next: Plan, list = plans) {
     pick(undefined)
-    storePlans({ plans: list, selected: next.id })
+    const issue = storePlans({ plans: list, selected: next.id })
     expand([])
     setTimer(false)
     setClock('')
+    return issue
   }
-  function addPlan(next: Plan) { choose(next, [...plans, next]) }
+  function addPlan(next: Plan) { return choose(next, [...plans, next]) }
   function changePlan() {
     if (edit === 'remove') {
       const rest = plans.filter(p => p !== plan)
@@ -85,9 +87,16 @@ export default function Workflow() {
     requestAnimationFrame(() => document.getElementById('wf-' + item.id)?.scrollIntoView({ block: 'nearest' }))
   }
   async function exportPlan() {
-    const file = workflowFile(plan, timer ? clock : '')
-    const blob = new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' })
-    if (blob.size > maxWorkflowBytes) throw new Error('wf.tooLarge')
+    const started = performance.now()
+    let file: ReturnType<typeof workflowFile>, blob: Blob
+    try {
+      file = workflowFile(plan, timer ? clock : '')
+      blob = new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' })
+      if (blob.size > maxWorkflowBytes) throw new Error('wf.tooLarge')
+    } catch (error) {
+      workflowResult(started, exportError(error), 0, 'exportWorkflow')
+      throw error
+    }
     if (desktop) {
       const path = await request('exportWorkflow', file)
       if (path) notify(t('common.exported', { path }))
@@ -100,25 +109,46 @@ export default function Workflow() {
     setTimeout(() => URL.revokeObjectURL(link.href), 1000)
   }
   async function importPlan(file: File) {
-    if (file.size > maxWorkflowBytes) throw new Error('wf.tooLarge')
-    const imported = readWorkflow(await file.text(), plans)
-    const tasks = flatten(imported.plan.rows)
-    const missing = tasks.some(r => r.kind === 'patrol' && r.route && !patrol.routes.some(s => s.id === r.route && !s.previewOnly))
-    addPlan(imported.plan)
-    setTimer(!!imported.clock)
-    setClock(imported.clock)
-    notify([t('wf.loaded', { name: imported.plan.name }), missing && t('wf.missingRoutes'),
-      imported.disarmed && t('wf.disarmed')].filter(Boolean).join(' · '))
+    const started = performance.now()
+    let count = 0
+    let result: WorkflowResult = 'failed'
+    try {
+      if (file.size > maxWorkflowBytes) throw new Error('wf.tooLarge')
+      const text = await file.text().catch(() => { throw new Error('storage.io') })
+      const imported = readWorkflow(text, plans)
+      const tasks = flatten(imported.plan.rows)
+      count = tasks.length
+      const missing = tasks.some(r => r.kind === 'patrol' && r.route && !patrol.routes.some(s => s.id === r.route && !s.previewOnly)
+        || r.lines?.some(id => !farmShiny.routes.some(s => s.id === id && !s.previewOnly)))
+      result = addPlan(imported.plan) ? 'memoryOnly' : 'ok'
+      setTimer(!!imported.clock)
+      setClock(imported.clock)
+      if (result === 'memoryOnly') report(new Error('wf.memoryOnly'))
+      else notify([t('wf.loaded', { name: imported.plan.name }), missing && t('wf.missingRoutes'),
+        imported.disarmed && t('wf.disarmed')].filter(Boolean).join(' · '))
+    } catch (error) {
+      if (error instanceof Error && (error.message === 'wf.badFile' || error.message === 'wf.tooLarge' || error.message === 'storage.io'))
+        result = error.message
+      throw error
+    } finally { workflowResult(started, result, count) }
   }
   function exportJobs() {
+    const started = performance.now()
     if (enabled.some(r => ['loop', 'condition', 'wait', 'shutdown'].includes(r.kind) || r.rules || r.bindings || r.when || r.binding || r.repeats > 1 || r.gap || r.skip || r.confirm)) {
+      workflowResult(started, 'wf.exportSimple', 0, 'exportPlaylist')
       notify(t('wf.exportSimple'))
       return
     }
     try {
       setExport(playlistForExport(plan, patrol.jobs(), home?.routes ?? [], farmShiny.checked, farmShiny.loop))
+    } catch (error) {
+      workflowResult(started, exportError(error), 0, 'exportPlaylist')
+      report(error)
     }
-    catch (error) { report(error) }
+  }
+  function exportError(error: unknown): WorkflowResult {
+    const key = error instanceof Error ? error.message : ''
+    return key === 'wf.missingRoutes' || key === 'wf.tooLarge' || key === 'pack.routeUnavailable' ? key : 'failed'
   }
   async function execute() {
     try {
@@ -133,11 +163,16 @@ export default function Workflow() {
     run(async () => viewDetails({ id, page, items: await request('flowLogs', { id, page }) }))
   }
   const records = past ? history() : []
-  const idleRoutes = current?.kind === 'patrol' && current.route ? patrol.routes.filter(r => r.id === current.route) : patrol.checked.filter(r => !current?.map || r.mapId === current.map)
+  const idleRoutes = current?.kind === 'farm_shiny'
+    ? current.lines?.flatMap(id => farmShiny.routes.filter(r => r.id === id)) ?? farmShiny.checked.filter(r => !current.map || r.mapId === current.map)
+    : current?.kind === 'patrol' && current.route ? patrol.routes.filter(r => r.id === current.route) : patrol.checked.filter(r => !current?.map || r.mapId === current.map)
   const maps = [...new Set(idleRoutes.map(r => mapName(r.mapId)))].join('、') || mapName(home?.atlas.id)
   const state = flow && data ? data.state === 'done' ? data.status : 'task.' + data.state : 'wf.pending'
   function entry(e: ModuleLog) {
-    return [time(e.startedAt, true), t('task.' + (e.plugin === 'rewards' ? e.category : e.plugin)), e.routeId,
+    const name = e.plugin === 'rewards' ? 'task.' + e.category : home?.plugins.find(p => p.id === e.plugin)?.nameKey ?? 'task.' + e.plugin
+    return [time(e.startedAt, true), t(name), e.routeId,
+      e.attemptId && t('history.attemptId', { id: e.attemptId }), packLabel(e.sourcePack),
+      e.completedActions && e.outputs.actions == null && t('history.confirmedActions', { n: e.completedActions }),
       t('wf.iteration', { round: e.round, repeat: e.repeat, job: e.jobRound, retry: e.retry }), t(e.status), e.summary !== e.status && t(e.summary), ...e.warnings.map(w => t(w)), e.durationMs + ' ms',
       ...Object.entries(e.outputs).map(([k,v]) => t('var.' + k) + '=' + (['error','status','result'].includes(k) ? t(String(v)) : String(v)))].filter(Boolean).join(' · ')
   }

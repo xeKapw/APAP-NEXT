@@ -22,6 +22,7 @@ export default function History({ review, setReview }: { review: Selection; setR
   const { historyTarget, setHistory, highlight, setHighlight, home } = useWorkspace()
   const { group, id } = historyTarget
   const [page, setPage] = useState(1)
+  const [plugin, setPlugin] = useState('other')
   const [version, reload] = useState(0)
   const retentionRevision = useRetentionRevision()
   const [error, setError] = useState('')
@@ -40,10 +41,10 @@ export default function History({ review, setReview }: { review: Selection; setR
     setData(undefined)
     setHighlight(undefined)
     setError('')
-    const query = group === 'other' ? request('history', { page, size, plugin: group }).then(result => ({
+    const query = group === 'other' ? request('history', { page, size, plugin }).then(result => ({
       total: result.total, items: result.items.map(run => ({
         id: run.id, time: run.time, closed: 1, legacy: true,
-        jobs: [{ index: 0, name: t(run.routeName, undefined, 'task.' + run.plugin), routeId: '', mapId: '', rounds: 1 }],
+        jobs: [{ index: 0, name: t(run.routeName, undefined, 'task.' + run.plugin), routeId: '', mapId: run.mapId ?? '', rounds: 1 }],
         attempts: [{ index: 0, round: 1, retry: 0, run }],
       })),
     })) : request('batches', { page, size, plugin: group })
@@ -56,7 +57,7 @@ export default function History({ review, setReview }: { review: Selection; setR
       setReview({})
     }, err => { if (live) setError(message(err)) })
     return () => { live = false }
-  }, [page, group, version, retentionRevision, setHighlight, setReview])
+  }, [page, group, plugin, version, retentionRevision, setHighlight, setReview])
 
   const batch = data?.items.find(item => item.id === selected)
   const mapId = map || batch?.jobs.find(j => j.index === slot)?.mapId || batch?.jobs.find(j => j.mapId)?.mapId || ''
@@ -112,6 +113,12 @@ export default function History({ review, setReview }: { review: Selection; setR
       <Segments items={groups} label={t('history.sections')} value={group}
         onChange={next => { if (next !== group) setHistory('history', next) }}/>
     </div>
+    {group === 'other' && <div className="record-toolbar">
+      <select className="fill" aria-label={t('history.sections')} value={plugin} onChange={e => { setPlugin(e.target.value); setPage(1) }}>
+        <option value="other">{t('history.allTools')}</option>
+        {home?.plugins.filter(p => p.id !== 'patrol' && p.id !== 'farm').map(p => <option key={p.id} value={p.id}>{t(p.nameKey)}</option>)}
+      </select>
+    </div>}
     {error && <div className="problem">{error}<button className="link" onClick={refresh}>{t('common.retry')}</button></div>}
     {!data && desktop && !error ? <Loading/> : !data?.items.length
       ? !error && <Blank icon={BookMarked} title={t('history.emptyHistory')} text={t('history.emptyHistoryInfo')}/>

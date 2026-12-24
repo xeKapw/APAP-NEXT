@@ -30,7 +30,8 @@ internal sealed class StartupReport : IDisposable
 
     public static string Check(string command, SessionEnvironmentReport result) =>
         $"{T("session.check")} {command} | {Describe(result)} | " + string.Join(" ", result.Items.Where(i => !i.Ok)
-            .Select(i => T("session.item." + i.Key) + (i.Reason == null ? "" : ":" + T(i.Reason)))) +
+            .Select(i => T("session.item." + i.Key) + (i.Key == "slot" ? $" {i.Detail} {i.Reason}" : "") +
+                (i.Reason == null ? "" : ":" + T(i.Reason)))) +
         (result.Error == null ? "" : " " + T(result.Error));
 
     public string Detail => report!.Replace('\n', ' ');

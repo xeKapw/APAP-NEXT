@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Apap.Plugins.EggThief</RootNamespace>
+    <AssemblyName>Apap.Plugins.EggThief</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Core/Core.csproj" />
+    <ProjectReference Include="../../Games/AzurPromilia/AzurPromilia.csproj" />
+    <EmbeddedResource Include="approaches.json" LogicalName="approaches.json" />
+  </ItemGroup>
+</Project>

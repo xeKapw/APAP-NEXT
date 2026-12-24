@@ -79,6 +79,7 @@ export type ConvertedLine = {
   route?: Route; approach?: Route; error?: string
   issue?: string; choices?: { label: string; distance: number; start: Waypoint }[]
 }
+export type ConversionSummary = { action: 'preview' | 'save'; succeeded: number; failed: number; skipped: number }
 export type PatrolDuration = { durationMs: number; samples: number }
 export type PartySlots = { pull?: number; entry?: number; main?: number }
 export type Summary = Pick<Route, 'id' | 'name' | 'mapId' | 'mapVersion' | 'revision' | 'spatialVersion'> & {
@@ -153,10 +154,12 @@ export type FarmOverrides = Partial<Omit<NonNullable<Route['farmOptions']>, 'rou
   scan?: boolean; refreshSeconds?: number; bossVisit?: string; stationSeconds?: number
 }
 export type Job = {
+  sourcePack?: Version
   farmSettings?: FarmOverrides
   smart?: boolean; soft?: number; hard?: number; collect?: boolean; fightSeconds?: number; axis?: string[]; delay?: number; cooldown?: number; dwell?: number
   deathRetryCount?: number
-  plugin: 'farm_shiny' | 'farm' | 'patrol' | 'rewards' | 'mill' | 'hatch' | 'harvest' | 'smelt' | 'daily-chests'
+  targets?: string[]
+  plugin: 'egg' | 'farm_shiny' | 'farm' | 'patrol' | 'rewards' | 'mill' | 'hatch' | 'harvest' | 'smelt' | 'daily-chests'
   orders?: { recipe: number; quantity: number }[]
   recipe?: number
   recipes?: number[]
@@ -175,6 +178,17 @@ export type Job = {
   rounds: number
   resume: boolean
   category: string
+}
+export type EggNest = { id: string; name: string; at: Point; z: number; suspect: boolean }
+export type EggPhoto = { image?: string; eggName?: string }
+export type EggPreview = {
+  mapId: string; day: string; profile: string; sites: EggNest[]; taken: EggNest[]
+  todayCount: number; retryIds: string[]; unsaved: boolean; saving: boolean
+  stops: { id: string; seconds: number; narrow: boolean; sideEntry: boolean; connect: boolean; path: Point[] }[]
+  history: { today: boolean; result: {
+    time: string; name: string; id: string; reason: string; error?: number; evidence?: string; eggName?: string
+    attempts: number; attemptId?: number | null; interactions?: number | null
+  } }[]
 }
 export type DailyChestMarker = Point & { done: boolean }
 export type DailyChestSegment = {
@@ -199,7 +213,8 @@ export type Plugin = { outputs?: { key: string; type: string }[]; id: string; na
 export type ExploreOptions = { locate: boolean; scan: boolean; rotate: boolean }
 export type CombatDisplay = { enabled: boolean; regions: boolean; names: boolean; unpaired: boolean }
 export type OverlayOptions = {
-  captureKey: string; cycleTargetKey: string; targetMode: 'special' | 'egg' | 'both' | 'none'
+  captureKey: string; cycleTargetKey: string; targetMode: 'special' | 'egg' | 'both' | 'custom' | 'none'
+  customTargets?: string[]
   combat?: CombatDisplay | null
   miniLayers?: string[]; largeLayers?: string[]; speciesSlots?: string[]; showAllSpecies: boolean; hideCollected?: boolean
   planned: boolean; trail: boolean; largeSpecial?: boolean; largeEgg?: boolean; trackedLayers?: string[]
@@ -222,6 +237,7 @@ export type Snapshot = {
   explore?: ExploreOptions
   coverage?: Point[]
   workflow?: import('./workflowPlan').FlowProgress | null
+  stoppedFlow?: import('./workflowPlan').FlowProgress | null
   hatchVisit?: string | null
   nests?: { number: number; seconds: number[]; ends?: string | null; visit: string }[]
   /** Spots the farm batch cleared lately, with their age, for the rings that show when the mobs are due back. */
@@ -341,6 +357,7 @@ export type Discovery = HabitatMatch & {
   encounter?: boolean
   unlocated?: boolean
   review?: ReviewState
+  eggThief?: boolean
   id: number
   time: string
   kind: string
@@ -375,6 +392,12 @@ export type TrackPage = { points: TrackPoint[]; before?: number | null }
 type Calibration = Pick<Atlas, 'version' | 'metersPerPixel'>
 type ById = { id: string }
 type Version = ById & { version: string }
+export type WorkflowResult = 'ok' | 'memoryOnly' | 'failed' | 'wf.badFile' | 'wf.tooLarge' | 'storage.io' | 'wf.missingRoutes' | 'wf.exportSimple' | 'pack.routeUnavailable'
+type EggImageScope = 'eggImages' | 'eggJaImages'
+type StorageTool = { japanese: boolean; pack: string; tool: string }
+type StorageQuery =
+  | { scope: 'history' | 'images' | 'legacy' | 'logs' | 'exports' | 'shots' | 'cache' | EggImageScope; days: number }
+  | (StorageTool & { scope: 'toolCache'; days: number })
 
 export type CursorItem = { id: string; no: string; name: string; variants: string[] }
 export type UpdateProxy = { mode: 'system' | 'direct' | 'http' | 'socks5'; port: number }
@@ -422,7 +445,12 @@ export interface Commands {
   cancelUpdate: [void, boolean]
   applyUpdate: [void, boolean]
   confirmUpdate: [void, boolean]
+  desktopShortcut: [void, boolean]
   openReleases: [void, boolean]
+  eggPlan: [{ mapId: string; targets?: string[] }, EggPreview]
+  eggSkip: [{ runId: number; id: string }, boolean]
+  eggPhotos: [{ names: string[] }, Record<string, EggPhoto>]
+  eggEvidence: [{ name: string }, string]
   dailyChestsPlan: [{ mapId?: string }, DailyChestsPlan]
   cursorCatalog: [{ refresh: boolean }, { items: CursorItem[]; offline: boolean }]
   init: [void, Home]
@@ -458,6 +486,7 @@ export interface Commands {
     { route: Route; indices: number[]; moving: number; stops: number; bands: FlightBand[] } | null]
   preview: [{ route: Route; background?: boolean }, Plan]
   convertRoutes: [{ source: string; mapId: string; mixed?: boolean }, ConvertedLine[]]
+  conversionResult: [ConversionSummary & { readFailed: number; durationMs: number }, boolean]
   importRoute: [{ purpose?: 'farm_shiny' }, Route | null]
   exportRoute: [ById, string | null]
   exportWorkflow: [import('./workflowPlan').WorkflowFile, string | null]
@@ -468,6 +497,9 @@ export interface Commands {
   combatOverlay: [CombatDisplay, Snapshot]
   updateWiki: [void, Snapshot]
   wikiSpecies: [void, string[]]
+  wikiRestorePreview: [{ current: boolean; mode: 'all' | 'layers' | 'custom'; layers: string[] },
+    { token: string; mapId: string; count: number; counts: Record<string, number> }]
+  wikiRestore: [{ token: string }, number]
   pause: [void, Snapshot]
   resume: [void, Snapshot]
   stop: [void, Snapshot]
@@ -475,12 +507,18 @@ export interface Commands {
   flowLogs: [{ id: string; page: number }, import('./workflowPlan').ModuleLog[]]
   batches: [PageQuery & { plugin: HistoryGroup | 'farm_shiny' }, PageResult<Batch>]
   batchPlan: [{ id: number; slot: number }, SavedPlan | null]
-  history: [PageQuery & { plugin?: HistoryGroup }, PageResult<HistoryRow>]
+  history: [PageQuery & { plugin?: string }, PageResult<HistoryRow>]
   resetTurn: [void, Snapshot]
   patrolResults: [void, Record<string, boolean>]
   logHistory: [{ session: string; before: number }, { sessions: string[]; session: string; before: number; lines: string[] }]
-  storageUsage: [void, { partial: boolean; groups: Record<string, { count: number; bytes: number }> }]
-  previewStorage: [{ scope: 'history' | 'images' | 'legacy' | 'logs' | 'exports' | 'shots' | 'cache'; days: number }, {
+  storageUsage: [void, {
+    partial: boolean
+    groups: Record<string, { count: number; bytes: number }>
+    eggDetails: Record<EggImageScope, { missing: number; orphan: number; unavailable: boolean }>
+    toolData: (StorageTool & { state: number; evidence: number; cache: number; cacheFiles: number; unknown: number })[]
+    toolRuns: { plugin: string; count: number; oldest: number }[]
+  }]
+  previewStorage: [StorageQuery, {
     id: string; cutoff: string; count: number; bytes: number
     history?: {
       batches: number; runs: number; defaultRuns: number; japaneseRuns: number
@@ -497,6 +535,7 @@ export interface Commands {
   deleteMark: [{ id: number }, boolean]
   workshop: [{ refresh: boolean }, Work[]]
   playlist: [ById, Job[]]
+  workflowResult: [{ result: WorkflowResult; count: number; durationMs: number; sourcePack?: Version; action?: 'exportWorkflow' | 'exportPlaylist' }, boolean]
   install: [ById, Work[]]
   activate: [Version, Work[]]
   unsubscribe: [ById, Work[]]

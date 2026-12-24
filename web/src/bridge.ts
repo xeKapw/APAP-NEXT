@@ -12,12 +12,13 @@ const host = (window as Window & { chrome?: { webview?: Transport } }).chrome?.w
 const bridge = location.origin === 'https://next.local' ? host : undefined
 export const desktop = Boolean(bridge)
 
-export function syncDialogTheme() {
+export function syncDialogTheme(appIcon: string) {
   if (!bridge) return
   const style = getComputedStyle(document.documentElement)
-  const colors = ['panel', 'ink', 'sub', 'stroke', 'muted', 'accent', 'green-text', 'active', 'leaf', 'outline']
-  bridge.postMessage({ dialogTheme: colors.map(key => style.getPropertyValue('--' + key).trim()) })
+  const colors = ['panel', 'ink', 'sub', 'stroke', 'muted', 'accent', 'green-text', 'active', 'leaf', 'outline', 'base']
+  bridge.postMessage({ appIcon, dialogTheme: colors.map(key => style.getPropertyValue('--' + key).trim()) })
 }
+
 const pending = new Map<string, (message: Reply) => void>()
 type Reply = { id: string; ok: boolean; error?: string; data: unknown }
 const listeners = new Set<() => void>()
@@ -126,7 +127,7 @@ window.addEventListener('pagehide', event => {
 
 // 原生文件选择、控制及写入命令等待宿主回执，避免界面超时后操作仍被执行。
 const timedReads = new Set<keyof Commands>([
-  'patrolEstimates', 'sessionCheck', 'planFlight', 'flightLayers', 'planSpawns',
+  'patrolEstimates', 'sessionCheck', 'planFlight', 'flightLayers', 'planSpawns', 'wikiRestorePreview',
   'init', 'convertRoutes', 'relief', 'kiboCatalog', 'kiboDetail', 'cursorCatalog', 'readiness', 'windows', 'route', 'suggestCircuit', 'preview', 'ping', 'patrolResults', 'lastPatrol', 'batches', 'batchPlan', 'lineEvents', 'history', 'discoveries', 'track', 'playlist', 'cycles',
 ])
 export function request<K extends keyof Commands>(

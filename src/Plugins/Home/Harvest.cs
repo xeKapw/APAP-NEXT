@@ -59,7 +59,7 @@ public sealed class Harvest(GameSession game, HomeBuildings buildings, HomeSched
             if (navigation != NavigationState.Ready || !buildings.Scan(game, scene, run)) return StepResult.Continue;
             if (!buildings.Complete) return Fail(run, "home.incompleteScan");
             schedule.Index = buildings.Save(schedule.Index, DateTimeOffset.UtcNow);
-            run.Status("home.inventorySaved");
+            run.Stage(run.Live with { Status = "home.inventorySaved" });
             return StepResult.Done;
         }
         if (!_returning)
@@ -78,7 +78,7 @@ public sealed class Harvest(GameSession game, HomeBuildings buildings, HomeSched
             if (scene.Page == "ap.menu" && !scene.Hits.ContainsKey("homeEntry")) return StepResult.Continue;
             if (scene.Page == "ap.menu" && _menuAttempts > 0)
             {
-                run.Log.Add("harvest.menu", "1/3");
+                run.Stage("harvest.menu", "1/3");
                 _menuAttempts = 0;
             }
             var state = game.Navigation.Go(game, scene, "ap.home", run);
@@ -106,7 +106,7 @@ public sealed class Harvest(GameSession game, HomeBuildings buildings, HomeSched
             _readyAt = run.NowMs + settle;
             _escapes = 0;
             _deadline = run.NowMs + 30000;
-            run.Status(ranch ? "harvest.ranch" : "harvest.building");
+            run.Stage(run.Live with { Status = ranch ? "harvest.ranch" : "harvest.building" });
             return StepResult.Continue;
         }
 
@@ -116,7 +116,7 @@ public sealed class Harvest(GameSession game, HomeBuildings buildings, HomeSched
             _returning = false;
             _deadline = 0;
             _completed++;
-            run.Update(run.Live with { GoalIndex = _completed, Status = "harvest.menu" });
+            run.Stage(run.Live with { GoalIndex = _completed, Status = "harvest.menu" }, $"{_completed + 1}/3");
             if (_completed < Count) return StepResult.Continue;
             buildings.Clear();
             _deadline = run.NowMs + 90000;
