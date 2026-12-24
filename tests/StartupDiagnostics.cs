@@ -10,6 +10,9 @@ internal static partial class Program
         Check(ChildDialogRule.Title("kmenureg.exe - Application Error") &&
             !ChildDialogRule.Title("game.exe - Application Error") && !ChildDialogRule.Title("kmenureg.exe"),
             "only exact known dialog titles qualify");
+        Check(ChildDialogRule.Title("kmenureg.exe - 应用程序错误") && ChildDialogRule.Title("kmenureg.exe - 應用程式錯誤") &&
+            ChildDialogRule.Button("OK") && ChildDialogRule.Button("确定") && ChildDialogRule.Button("確定") &&
+            !ChildDialogRule.Button("Cancel"), "only known dialog translations qualify");
         Check(ChildDialogRule.Accept(1, true, true) && !ChildDialogRule.Accept(2, true, true) &&
             !ChildDialogRule.Accept(1, false, true) && !ChildDialogRule.Accept(1, true, false),
             "require a single enabled OK button and the known error");

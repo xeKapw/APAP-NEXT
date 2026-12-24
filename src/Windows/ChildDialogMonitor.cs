@@ -35,7 +35,7 @@ public sealed class ChildDialogMonitor
                 case "Button":
                     buttons++;
                     ok = GetDlgCtrlID(child) == 1 && IsWindowEnabled(child) &&
-                        Text(child) is "确定" or "OK" or "確定";
+                        ChildDialogRule.Button(Text(child));
                     break;
                 case "Static":
                     code |= Text(child).Contains("0xc0000142", StringComparison.OrdinalIgnoreCase);

@@ -272,19 +272,6 @@ internal sealed partial class Workbench : IAsyncDisposable
         }
     }
 
-    private void CaptureBlockedFrame(RunContext run, Frame frame, AtlasInfo atlas)
-    {
-        var state = _engine.View(false, false);
-        if (state.RunId == run.Id)
-            _diagnostics.QueueBlockedFrame(frame, ResolveMark(state with { Live = run.Live with { Status = run.Live.Status switch
-            {
-                "session.waitBlack" => "session.blackTimeout",
-                "session.waitPage" => "session.unknownTimeout",
-                _ => "session.blocked"
-            } } }).State,
-                atlas, ShotFolder);
-    }
-
     private void UnbindIdle()
     {
         if (!_deviceBound || _engine.Active) return;

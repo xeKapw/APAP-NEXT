@@ -31,6 +31,7 @@ public sealed class PositionContinuity
 
     // Landing is stationary. Slow local recognition can span several capture intervals.
     internal static bool Continuous(bool landing, long gapMs) => gapMs <= (landing ? 2500 : 800);
+    internal static bool AwaitLanding(long elapsedMs) => elapsedMs < 5500;
     public bool Wide => _misses >= 2;
     // GroundTravel holds its current input through brief flicker. Sustained loss releases it.
     public int Failures => _recovering ? Math.Max(2, _misses) : Math.Min(1, _misses);
@@ -85,7 +86,7 @@ public sealed class PositionContinuity
             long lost = capturedMs - _firstMiss;
             if (!Landing && _misses >= 3 && lost >= 350) _recovering = true;
             // Give intermittent HUD/heading recognition the same window as unstable fixes.
-            if (Landing && capturedMs - _checkingSince < 5500) return PositionCheck.Missing;
+            if (Landing && AwaitLanding(capturedMs - _checkingSince)) return PositionCheck.Missing;
             if ((_misses >= 5 && lost >= 1500) || (_misses >= 3 && lost >= 2400) ||
                 (_checkingSince >= 0 && capturedMs - _checkingSince >= 2600))
                 return PositionCheck.Relocate;
@@ -107,7 +108,7 @@ public sealed class PositionContinuity
 
             if (_count < (Landing ? 3 : 2) || capturedMs - _first.Value.At < (Landing ? 80 : 40))
             {
-                if (capturedMs - _checkingSince >= (Landing ? 5500 : 2600) && !tolerateMissing) return PositionCheck.Relocate;
+                if (!tolerateMissing && (Landing ? !AwaitLanding(capturedMs - _checkingSince) : capturedMs - _checkingSince >= 2600)) return PositionCheck.Relocate;
                 return PositionCheck.Wait;
             }
         }

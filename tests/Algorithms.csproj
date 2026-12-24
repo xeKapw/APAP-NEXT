@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../src/Windows/ChildDialogWords.json" LogicalName="ChildDialogWords.json"/>
     <Compile Include="../src/Games/AzurPromilia/FlightClearance.cs" Link="FlightClearance.cs"/>
     <Compile Include="../src/Games/AzurPromilia/ReturnClearance.cs" Link="ReturnClearance.cs"/>
     <Compile Include="../src/Games/AzurPromilia/FlightAltitude.cs" Link="FlightAltitude.cs"/>

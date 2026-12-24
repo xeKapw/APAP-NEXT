@@ -298,7 +298,7 @@ public sealed class Positioning(GameSession game)
                     return LocationState.Observing;
                 if (scene.Hits.ContainsKey("danger") || scene.Hits.ContainsKey("transportCost"))
                     return LocationState.Unavailable;
-                if (!DepartureCheck.Matches(scene, _requestedDetail && _teleportTries > 0))
+                if (!DepartureCheck.Matches(scene.Page, scene.Overlay, scene.Hits, _requestedDetail && _teleportTries > 0))
                 {
                     if (_requestedDetail && run.NowMs < _clickUntil) return LocationState.Observing;
                     // Starting a retry while the previous target is still open must not trap the route.

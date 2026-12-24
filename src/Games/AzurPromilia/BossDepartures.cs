@@ -35,10 +35,10 @@ internal sealed record BossDepartures(string MapId, string Revision, double Mete
 /// <summary>A free transport button is actionable only on the intended map detail.</summary>
 internal static class DepartureCheck
 {
-    internal static bool Matches(Scene scene, bool selected) =>
-        selected && scene.Overlay == "ap.teleport" && scene.Page is "ap.map" or "ap.region" &&
-        scene.Hits.ContainsKey("teleport") && !scene.Hits.ContainsKey("danger") &&
-        !scene.Hits.ContainsKey("transportCost") && !scene.Hits.ContainsKey("customMarker");
+    internal static bool Matches(string page, string? overlay, IReadOnlyDictionary<string, PixelRect> hits, bool selected) =>
+        selected && overlay == "ap.teleport" && page is "ap.map" or "ap.region" &&
+        hits.ContainsKey("teleport") && !hits.ContainsKey("danger") &&
+        !hits.ContainsKey("transportCost") && !hits.ContainsKey("customMarker");
 
     internal static bool LabelMatches(IReadOnlyList<string> labels, string bossName)
     {

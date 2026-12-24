@@ -28,13 +28,17 @@ internal sealed class PageRecovery
     public static bool Black(Frame frame)
     {
         var r = frame.Content.Intersect(new(0, 0, frame.Width, frame.Height));
+        return Black(frame.Pixels, frame.Stride, r);
+    }
+
+    internal static bool Black(ReadOnlySpan<byte> p, int stride, PixelRect r)
+    {
         if (r.Width < 32 || r.Height < 18) return false;
         int bright = 0;
         for (int y = 1; y < 18; y++)
         for (int x = 1; x < 32; x++)
         {
-            int i = (r.Y + y * r.Height / 18) * frame.Stride + (r.X + x * r.Width / 32) * 4;
-            var p = frame.Pixels;
+            int i = (r.Y + y * r.Height / 18) * stride + (r.X + x * r.Width / 32) * 4;
             if ((p[i] > 16 || p[i + 1] > 16 || p[i + 2] > 16) && ++bright > 5) return false;
         }
         return true;
