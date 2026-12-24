@@ -188,7 +188,7 @@
       "species": []
     }
   ],
-  "tiers": {
+  "bossStarts":[{"id":"promilia:101:boss:200293","kind":"boss","label":"雷冠牦","category":"精英首领","x":5343.4,"y":832.7,"species":[],"capacity":1,"altitude":176.24,"teleportable":true,"landing":{"x":5284.15,"y":965.54},"landingAltitude":182.2},{"id":"promilia:101:boss:200408","kind":"boss","label":"柯瑞夏","category":"世界首领","x":3268.3,"y":4636.4,"species":[],"capacity":1,"altitude":210.278,"teleportable":true,"landing":{"x":3274.6061524958,"y":4553.4725585922},"landingAltitude":209.74},{"id":"promilia:101:boss:200409","kind":"boss","label":"阿玛尔蒂亚","category":"世界首领","x":6534.6,"y":1423.8,"species":[],"capacity":1,"altitude":171.589,"teleportable":true,"landing":{"x":6371.3450543792,"y":1522.2205357561},"landingAltitude":172.241},{"id":"promilia:101:boss:200397","kind":"boss","label":"炎鬃霸主","category":"精英首领","x":3937.7,"y":5684.9,"species":[],"capacity":1,"altitude":232.71,"teleportable":true,"landing":{"x":3858.12,"y":5784.67},"landingAltitude":232.19}],"tiers": {
     "promilia:101:boss:200397": "elite",
     "promilia:101:boss:200293": "elite",
     "promilia:101:boss:200408": "world",

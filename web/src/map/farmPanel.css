@@ -48,3 +48,80 @@
 .farm-settings .axis-section { display: grid; gap: 8px; border-top: 1px solid var(--stroke); padding-top: 12px; }
 .farm-settings .axis-common { gap: 12px; padding: 12px; border: 1px solid var(--stroke); border-radius: 10px; background: var(--wash); }
 .farm-settings .axis-common h3:not(:first-child) { font-weight: 500; color: var(--ink); }
+
+.dialog:has(.farm-settings) {
+  width: min(610px, 100%); display: flex; flex-direction: column; overflow: hidden;
+}
+.dialog:has(.farm-settings .route-battle) { width: min(700px, 100%); }
+.dialog:has(.farm-settings) > .dialog-body { overflow: auto; padding-bottom: 16px; }
+.dialog:has(.farm-settings) > :is(header,footer) { padding-block: 10px; }
+.farm-settings { gap: 11px; font-size: 13px; }
+.farm-settings h3:not(:first-child) { padding-top: 10px; }
+.farm-settings .farm-setting > span, .farm-settings .farm-toggle,
+.farm-settings .farm-toggle .switch-field { display: inline-flex; align-items: center; gap: 6px; }
+.farm-settings .farm-toggle { justify-self: start; }
+.farm-settings .farm-toggle .switch-field { gap: 10px; }
+.farm-settings .farm-setting, .farm-settings .field { grid-template-columns: max-content minmax(0,1fr); gap: 6px 10px; }
+.farm-settings > :is(.field,.farm-setting) { grid-template-columns: 100px minmax(0,1fr); }
+.farm-settings .segments, .farm-settings .segments > button { border-radius: 20px; }
+.farm-settings .segments { background: var(--muted); }
+.farm-settings .segments > button[aria-pressed=true] { box-shadow: 0 1px 3px #132a2420; }
+.farm-settings .segments > button { min-height: 29px; }
+.farm-settings :is(input[type=number],select) {
+  height: 29px; min-height: 29px; padding-block: 0; padding-inline: 7px; font-size: 12px; border-radius: 8px;
+}
+.farm-settings select { width: auto; justify-self: start; }
+.farm-settings :is(.farm-pair,.farm-trio) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 28px; }
+.farm-settings .farm-pair > .farm-toggle:first-child { min-width: 210px; }
+.farm-settings .normal-battle { padding: 0; background: transparent; }
+.farm-settings .normal-battle > .farm-options, .farm-settings .axis-common { gap: 9px; }
+.farm-settings .axis-section { padding-top: 8px; }
+.farm-settings .axis-section > .farm-options { padding: 0; }
+.farm-settings .axis-common .farm-pair { gap: 8px 20px; }
+.farm-settings .farm-options button.editor-help { background: transparent; border: none; padding: 0; }
+.farm-settings .axis-common > .farm-strip { gap: 8px 16px; }
+.farm-settings .axis-common .switch-field { display: flex; gap: 9px; }
+.farm-settings .axis-common .field { display: grid; }
+.farm-settings .axis-common .farm-setting { grid-template-columns: max-content auto; justify-content: start; }
+.farm-settings .route-battle .slot-times { justify-content: flex-start; gap: 16px; margin-top: 0; }
+.farm-settings .farm-strip.axis-skills { gap: 7px; }
+.farm-settings .axis-caption { display: flex; gap: 10px; align-items: center; margin: 0; }
+.farm-settings .axis-caption span { font-weight: 400; color: var(--sub); }
+.farm-settings .axis-sequence {
+  border: 1px solid var(--edge); padding: 9px; border-radius: 12px; background: var(--panel); gap: 6px;
+}
+.farm-settings [data-key] { --key-color: var(--sub); }
+.farm-settings [data-key="1"] { --key-color: #008977; }
+.farm-settings [data-key="2"] { --key-color: #087abe; }
+.farm-settings [data-key="3"] { --key-color: #8851cb; }
+.farm-settings [data-key="4"] { --key-color: #bd4787; }
+.farm-settings :is([data-key="E"],[data-key="Q"]) { --key-color: #159751; }
+.farm-settings [data-key="R"] { --key-color: #d97008; }
+.farm-settings :is([data-key="Shift"],[data-key="F"],[data-key="wait"]) { --key-color: #5863b6; }
+.farm-settings .farm-strip :is(button[data-key],.axis-skill) {
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; min-height: 27px;
+  border: 1px solid color-mix(in srgb,var(--key-color) 35%,var(--stroke)); border-radius: 9px;
+  background: var(--panel); color: var(--ink); cursor: pointer;
+}
+.farm-settings .axis-sequence button[data-key],
+.farm-settings .farm-strip :is(.axis-skill:has(:checked),button[data-key]:hover) {
+  background: color-mix(in srgb,var(--key-color) 10%,var(--panel));
+  color: color-mix(in srgb,var(--key-color) 75%,var(--ink));
+  border-color: color-mix(in srgb,var(--key-color) 54%,var(--panel));
+}
+.farm-settings .axis-skill input { accent-color: var(--key-color); width: 13px; height: 13px; }
+.farm-settings .axis-sequence button span { opacity: .8; font-size: 11px; }
+.farm-settings .axis-sequence button:disabled { opacity: 1; cursor: default; }
+@media (min-width: 720px) {
+  .farm-settings .axis-section:has(.slot-times) { grid-template-columns: auto 1fr; align-items: center; column-gap: 14px; }
+  .farm-settings .slot-times { grid-column: 1/-1; }
+  .farm-settings .axis-section:not(.axis-common) > .farm-options { grid-template-columns: max-content 1fr; align-items: center; column-gap: 28px; }
+  .farm-settings .axis-section:not(.axis-common) > .farm-options > :not(:first-child,label) { grid-column: 1/-1; }
+  .farm-settings .axis-section:not(.axis-common) > .farm-options > label { grid-area: 1/2; }
+  .farm-settings .axis-common { grid-template-columns: max-content 1fr; align-items: center; column-gap: 24px; }
+  .farm-settings .axis-common > :not(.farm-strip) { grid-column: 1/-1; }
+}
+@media (max-width: 590px) {
+  .farm-settings > .farm-setting { grid-template-columns: minmax(0,1fr); }
+  .farm-settings .farm-setting .segments button { padding-inline: 3px; }
+}

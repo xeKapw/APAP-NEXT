@@ -11,8 +11,23 @@ internal sealed partial class Shell
 
     internal void BeginSessionExit()
     {
+        if (_closing.IsCancellationRequested) return;
         IsEnabled = false;
-        _closing.Cancel();
+        _workspace?.BeginShutdown();
+        try { _closing.Cancel(); }
+        catch (AggregateException error) { System.Diagnostics.Trace.TraceError("Cancel shell: {0}", error); }
+        StopWeb();
+    }
+
+    internal void ForceDrain()
+    {
+        // The exit progress window can also be owned by this shell.
+        foreach (var dialog in OwnedWindows.OfType<WorkbenchDialog>().Where(d => d.CancelAction.IsCancel).ToArray())
+        {
+            try { dialog.Close(); }
+            catch (InvalidOperationException error) { System.Diagnostics.Trace.TraceError("Close prompt: {0}", error); }
+        }
+        DisposeWeb();
     }
 
     private void Finished()
@@ -22,8 +37,14 @@ internal sealed partial class Shell
 
     internal async Task DrainAsync()
     {
-        await _background;
-        if (_pending != 0 && _workspace != null) await _drained.Task;
+        // The controller detaches the embedded viewer before entering this phase.
+        BeginSessionExit();
+        try
+        {
+            await Task.WhenAll(_background, _publisher ?? Task.CompletedTask, _map?.PendingSave ?? Task.CompletedTask,
+                _pending == 0 ? Task.CompletedTask : _drained.Task);
+        }
+        finally { DisposeWeb(); }
     }
 
     internal void StartBackground()
@@ -33,11 +54,22 @@ internal sealed partial class Shell
             _background = _workspace!.MaintainAsync(_closing.Token);
             return;
         }
-        _background = WorkbenchStop.WatchAsync(new WindowInteropHelper(this).Handle, () =>
+        _background = WatchStop(_remote);
+    }
+
+    private async Task WatchStop(SessionRpc remote)
+    {
+        try
         {
-            try { _remote.Emergency(); }
-            catch (Exception) { Dispatcher.InvokeAsync(() => _controller.Lost(_remote)); }
-        }, _closing.Token);
+            await WorkbenchStop.WatchAsync(new WindowInteropHelper(this).Handle, remote.Emergency, remote.MarkAnomaly, _closing.Token);
+        }
+        catch (Exception error)
+        {
+            _ = Dispatcher.InvokeAsync(() =>
+            {
+                if (!_closing.IsCancellationRequested) _controller.Lost(remote, "WorkbenchStop." + error.GetType().Name);
+            });
+        }
     }
 
     private bool _repairing;
@@ -55,42 +87,75 @@ internal sealed partial class Shell
 
     private async Task<SessionEnvironmentReport> EnvironmentReport(string command)
     {
-        bool write = command != "sessionCheck";
+        bool write = command is "sessionRepair" or "sessionRestore";
         if (_repairing || write && _workspace == null) throw new DataError("session.guard.busy");
         if (write) _repairing = true;
         try
         {
             if (write) await WaitForIdle(1, _closing.Token);
-            return await Task.Run(() =>
+            var result = await Task.Run(() =>
             {
                 var report = command switch
                 {
                     "sessionRepair" => SessionEnvironment.Repair(_controller.Root),
                     "sessionRestore" => SessionEnvironment.Restore(_controller.Root),
-                    _ => SessionEnvironment.Check(_controller.Root)
+                    _ => SessionEnvironment.Check(_controller.Root, connected: _remote != null)
                 };
                 if (_workspace == null) return report with { CanRepair = false, CanRestore = false };
-                bool client = _workspace.HasSessionClient;
-                return report with { Ready = report.Ready && client, Items = [.. report.Items, new("client", client)] };
+                var (game, launcher) = _workspace.SessionPaths;
+                bool same = game.Length > 0 && game.Equals(launcher, StringComparison.OrdinalIgnoreCase);
+                return report with { Items = [.. report.Items, new("client", GameDevice.IsClientPath(game)),
+                    new("launcher", !same && GameDevice.IsClientPath(launcher), Reason: same ? "settings.sameExe" : null)] };
             }, _closing.Token);
+            if (command != "sessionCheck")
+            {
+                _controller.EnvironmentInfo = StartupReport.Describe(result);
+                if (write || !result.Ready) _workspace?.RecordSession(StartupReport.Check(command, result), !result.Ready);
+            }
+            return result;
         }
         finally { if (write) _repairing = false; }
     }
 
-    private async Task<object> SessionCommand(string command, JsonElement body)
+    private async Task<object?> SessionCommand(string command, JsonElement body, int? epoch)
     {
         switch (command)
         {
-            case "sessionCheck" or "sessionRepair" or "sessionRestore":
+            case "sessionElevate":
+                if (_workspace == null) throw new DataError("session.guard.busy");
+                _repairing = true;
+                try
+                {
+                    await WaitForIdle(1, _closing.Token);
+                    bool consent = await Dispatcher.InvokeAsync(() => !_closing.IsCancellationRequested &&
+                        WorkbenchDialog.Confirm(this, "session.elevate", T("session.restartHint"), "session.elevate"));
+                    if (!consent) return false;
+                    await WaitForIdle(1, _closing.Token);
+                    if (!Elevation.Restart(_controller.Root))
+                    {
+                        _workspace.RecordSession(T("session.restartFailed"), true);
+                        throw new DataError("session.restartFailed");
+                    }
+                    _workspace.RecordSession(T("session.elevate"));
+                    Close();
+                    return true;
+                }
+                finally { _repairing = false; }
+            case "sessionCheck" or "sessionRestore":
                 return await EnvironmentReport(command);
-            case "sessionSwitch":
-                if (_workspace != null && !(await EnvironmentReport("sessionCheck")).Ready)
-                    throw new DataError("session.environment");
+            case "sessionSwitch" or "sessionRepair":
+                // Disconnect needs no local check. Repair already returns the post-change report.
+                var result = _workspace == null && command == "sessionSwitch" ? null : await EnvironmentReport(command);
+                if (result is { Ready: false }) return result;
                 _closing.Token.ThrowIfCancellationRequested();
                 _ = Dispatcher.InvokeAsync(() => _controller.RequestSwitch(this));
-                return true;
+                return result is null ? true : result;
+            case "sessionVolume":
+                var change = body.TryGetProperty("level", out var level)
+                    ? new GameVolume(level.GetInt32(), body.GetProperty("muted").GetBoolean()) : null;
+                return await _controller.VolumeAsync(this, change, _closing.Token);
             case "sessionLaunch":
-                await _controller.LaunchAsync();
+                await _controller.LaunchAsync(epoch);
                 return true;
             case "sessionView":
                 int width = body.GetProperty("width").GetInt32(), height = body.GetProperty("height").GetInt32();

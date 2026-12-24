@@ -1,7 +1,7 @@
 namespace Apap.Games.AzurPromilia.Vision;
 
 // Compare against the last stable sample, not the preceding frame: slow pans accumulate.
-internal sealed class OverlayStillness
+public sealed class OverlayStillness
 {
     private const int Columns = 128, Rows = 72;
     private readonly byte[] _reference = new byte[Columns * Rows];
@@ -10,6 +10,9 @@ internal sealed class OverlayStillness
     private bool _initialized;
 
     public bool Waiting => _changedAt != null;
+    public const int DebounceMs = 150;
+    public static bool FreshAfterGesture(long captured, long until) => until == 0 ||
+        until != long.MaxValue && captured >= until - DebounceMs;
     public bool Due(long now) => _changedAt is { } at && now - at >= 50;
 
     public void Reset()

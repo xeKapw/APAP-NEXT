@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { BookMarked, ChevronLeft, ChevronRight, RefreshCw, Route } from 'lucide-react'
+import { BookMarked, ChevronLeft, ChevronRight, Route } from 'lucide-react'
 import { desktop, request, useRetentionRevision } from './bridge'
 import type { Batch, PageResult, SavedPlan } from './model'
 import { t, message } from './text'
@@ -111,7 +111,6 @@ export default function History({ review, setReview }: { review: Selection; setR
     <div className="record-toolbar">
       <Segments items={groups} label={t('history.sections')} value={group}
         onChange={next => { if (next !== group) setHistory('history', next) }}/>
-      <IconButton icon={RefreshCw} disabled={!desktop} label={t('common.refresh')} onClick={refresh}/>
     </div>
     {error && <div className="problem">{error}<button className="link" onClick={refresh}>{t('common.retry')}</button></div>}
     {!data && desktop && !error ? <Loading/> : !data?.items.length

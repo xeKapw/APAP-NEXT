@@ -42,7 +42,7 @@ internal static partial class Program
             SpatialTrack.ResolveFloor([105.1], null, 136.1) == 105.1 &&
             SpatialTrack.ResolveFloor([], null, 136.1) == 136.1, "walkable floor selection");
         Check(FlightHeight.DepartureGoal(278.2, 295.5, 0, 289.8) == 295.5 &&
-            FlightHeight.DepartureGoal(278.2, 289.5, 6, 289.8) == 295.5 &&
+            Math.Abs(FlightHeight.DepartureGoal(278.2, 289.2, FlightHeight.HoverLift, 289.8) - 295.5) < 1e-9 &&
             FlightHeight.DepartureGoal(310, 295.5, 0, 289.8) == 310, "departure below ground");
         var terrain = new Lazy<TerrainGrid?>(() => grid);
         var track = new SpatialTrack(terrain) { Requested = SpatialFields.Motion };

@@ -27,6 +27,7 @@ public sealed class OverlayReader(GameAssets assets, Settings settings, ReadText
     private static readonly OverlayView Button = new(null, null, null, SettingsOnly: true);
     private (long Capture, long Window, int Width, int Height, PixelRect Content) _geometry;
     public bool NeedsUpdate => _still.Due(Environment.TickCount64);
+    public bool Settling => _still.Waiting;
     private MapLocator? _locator;
     private MapLocator LocatorFor(GameAssets source) => source == assets
         ? _locator ??= source.OpenLocator(settings)
@@ -75,7 +76,7 @@ public sealed class OverlayReader(GameAssets assets, Settings settings, ReadText
             ready = _still.Ready(frame.Pixels, frame.Width, frame.Height, frame.Stride, now);
             if (!ready) _anchor = null;
             // Keep checking for a return to the world even if the scene never stops moving.
-            if (now - _pageAt < 600)
+            if (now - _pageAt < (_anchor != null ? 2000 : 600))
             {
                 if (!ready) return Button;
                 if (_anchor != null) return _anchor;

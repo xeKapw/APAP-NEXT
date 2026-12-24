@@ -79,5 +79,9 @@ internal static partial class Program
             "braking cannot cover a capture gap");
         Check(Expired(flight: false) && Expired(inPlaceAt: null) && Expired(pixels: 100) && Expired(reset: true),
             "ground, moving, small and interrupted turns do not delay expiry");
+        Check(MouseCourse.TurnLimit(3.2) == 10 && MouseCourse.TurnLimit(12.0) == 10 &&
+            MouseCourse.TurnLimit(20.0) == 16 && MouseCourse.TurnLimit(80.0) == 18 &&
+            MouseCourse.TurnLimit(double.NaN) == 10 && MouseCourse.TurnLimit(0) == 10,
+            "MouseCourse.TurnLimit preserves 10 at low ppd, scales for high ppd, and stays bounded");
     }
 }

@@ -59,7 +59,7 @@ internal static partial class Program
         var baseline = planner.BuildSegments(map, atlas, null, []).Single();
         var cp = baseline.CheckpointsByWaypointIndex.Values.Single();
         Check(cp.ViewpointPosition == view && cp.ExitPolicy == ChestExitPolicy.SegmentEndTeleport &&
-            baseline.Route.Points[0].AltitudeSeconds == 1.48, "baked viewpoint, policy and terrain climb");
+            baseline.Route.Points[0].AltitudeSeconds == 1.17, "baked viewpoint, policy and terrain climb");
         var recovery = planner.BuildRecoverySegment(map, atlas, null, start, ["c"]);
         Check(recovery != null && recovery.Route.Points.SequenceEqual(baseline.Route.Points), "baked recovery trajectory");
         Check(baseline.Route is { Flight: true, SpatialVersion: null, FlightReference: null, FarmVersion: null } &&
@@ -99,32 +99,42 @@ internal static partial class Program
 
         var cfg = new ChestHandoffOptions
         {
-            Flight = new(AscendMetersPerSecond: 8, DescendMetersPerSecond: 6),
+            Flight = new(AscendMetersPerSecond: 8, DescendMetersPerSecond: 6, AscendDeadSeconds: 0.06, DescendDeadSeconds: 0.03),
             LaunchLiftMeters = 2
         };
         cfg.Validate();
         Waypoint[] path = [new(1, 1, AltitudeSeconds: 2), new(4, 5, AltitudeSeconds: -1)];
-        Close(ChestFlightMath.ArrivalZ(100, path, cfg), 110.9276, "signed ascent and descent after launch");
+        Close(ChestFlightMath.ArrivalZ(100, path, cfg), 111.7, "signed ascent and descent after launch");
         Check(ChestFlightMath.VerticalMs(-12, cfg) == -300 && ChestFlightMath.VerticalMs(.1, cfg) == 0 &&
             ChestFlightMath.VerticalMs(12, cfg with { VerticalPulseMs = 150 }) == 150,
             "legacy pulses preserve direction, tolerance and configured limits");
-        foreach (double delta in new[] { .874, -.872 })
+        foreach (double delta in new[] { .8, -.6 })
         {
             int pulse = ChestFlightMath.VerticalMs(delta, cfg);
-            Check(pulse == Math.Sign(delta) * 100, "pulse uses the shared signed stop rate without startup");
+            Check(pulse == Math.Sign(delta) * 100, "pulse uses configured signed stop rate without startup");
             Close(ChestFlightMath.AfterPulse(100, pulse / 1000d, cfg.Flight), 100 + delta, "pulse displacement round trip");
         }
-        Check(ChestFlightMath.VerticalHoldMs(-12, cfg) == -1736, "descent includes startup");
+        Check(ChestFlightMath.VerticalHoldMs(-12, cfg) == -cfg.MaxVerticalHoldMs, "descent clamps to configured max hold");
         Check(ChestFlightMath.VerticalHoldMs(.1, cfg) == 0, "avoid residual pulse");
-        Check(ChestFlightMath.VerticalHoldMs(1, cfg) == 454, "correct vertical calibration");
-        var mount800 = new FlightSpeed(new(800, 800, false, DateTimeOffset.UtcNow));
-        foreach (var (seconds, lift) in new[] { (2d, 0d), (-1d, 0d), (2d, 6d), (0d, 6d) })
+        Check(ChestFlightMath.VerticalHoldMs(1, cfg) == 185, "correct vertical calibration with dead time");
+        var defFlight = new ChestPlannerOptions();
+        Check(defFlight.AscendMetersPerSecond == 9.0 && defFlight.DescendMetersPerSecond == 9.0 &&
+            defFlight.AscendDeadSeconds == 0.06 && defFlight.DescendDeadSeconds == 0.03,
+            "default planner flight calibration uses verified Stop-mode parameters");
+        foreach (double spd in new[] { 800d, 887d, 900d, 1026d })
         {
-            double hold = VerticalMotion.StationaryHold(mount800, 0, seconds, lift, false, false)!.Value;
-            double arrival = ChestFlightMath.AfterHold(0, seconds, cfg.Flight) + lift;
-            Check(Math.Abs(Math.Round(hold * 1000) * .008 - arrival) <= .00401,
-                "fixed 800 chest hold matches the handoff within half a millisecond");
+            double hold = ChestFlightMath.StationaryHoldSeconds(0, 7.0, defFlight, spd)!.Value;
+            Close(ChestFlightMath.MetersForHold(hold, defFlight, spd), 7.0, $"7m lift round trip at speed {spd:F0}");
         }
+        var (adjMs, adjM) = ChestFlightMath.StationaryAdjustment(0.81, 1800, defFlight, 887);
+        Check(adjMs == 151 && Math.Abs(adjM - 0.81) < 0.02, "887-speed 0.81m touchdown lift stays calibrated without 340ms dead-time inflation");
+        Check(ChestFlightMath.StationaryHoldSeconds(0, 0, defFlight, 887) == 0 &&
+            ChestFlightMath.StationaryHoldSeconds(0.04, 0, defFlight, 887) == 0.04 &&
+            ChestFlightMath.StationaryHoldSeconds(-0.81, 7.02, defFlight, 887) == 0 &&
+            ChestFlightMath.StationaryHoldSeconds(double.NaN, 0, defFlight, 887) == null &&
+            ChestFlightMath.StationaryHoldSeconds(1e9, 0, defFlight, 887) == null,
+            "stationary hold handles zero, fine dead-time taps, exact cancellation, NaN, and overflow safely");
+        var mount800 = new FlightSpeed(new(800, 800, false, DateTimeOffset.UtcNow));
         Check(VerticalMotion.StationaryHold(mount800, 0, 2, 0, false, true) == mount800.Duration(2, AltitudeMode.Stop, 0) &&
             VerticalMotion.StationaryHold(mount800, 0, 30, 0, false, false) is > 30,
             "mixed time keeps its original semantics; oversized chest holds cannot silently clip");
@@ -261,9 +271,9 @@ internal static partial class Program
             "departure_clear_map_xy defers takeoff climb to final open-sky clear waypoint");
         Close(ChestFlightMath.DepartureClearMountedLift(1.0), 0.0, "departure clear mounted lift avoids unpaired space hold under canopy");
         Close(ChestFlightMath.DepartureClearMountedLift(2.5), 1.5, "explicit departure lift override keeps positive extra lift");
-        var clearFlight = new ChestPlannerOptions(TakeoffInitialLiftMeters: 8.0, AscendMetersPerSecond: 8.74, DescendMetersPerSecond: 8.72, AscendDeadSeconds: 0.34, DescendDeadSeconds: 0.36);
+        var clearFlight = new ChestPlannerOptions(TakeoffInitialLiftMeters: 8.0);
         double groundAdjSec = ChestFlightMath.DepartureClearGroundLaunchAdjustSeconds(1.0, clearFlight);
-        Check(groundAdjSec is < -1.10 and > -1.25, "departure clear on-foot launch trims 7.0m excess lift back to natural hover");
+        Check(groundAdjSec is < -0.78 and > -0.85, "departure clear on-foot launch trims 7.0m excess lift back to natural hover");
         Check(Math.Abs(ChestFlightMath.AfterHold(8.0, groundAdjSec, clearFlight) - 1.0) < 0.1,
             "departure clear ground launch adjustment lands near clear lift height");
 
@@ -459,7 +469,7 @@ internal static partial class Program
         // Regression tests for post-mimic takeoff standing altitude poisoning & continuous vertical hold recovery.
         var realFlightCfg = new ChestHandoffOptions
         {
-            Flight = new(AscendMetersPerSecond: 8.74, DescendMetersPerSecond: 8.72, AscendDeadSeconds: 0.34, DescendDeadSeconds: 0.36),
+            Flight = new(AscendMetersPerSecond: 9.0, DescendMetersPerSecond: 9.0, AscendDeadSeconds: 0.06, DescendDeadSeconds: 0.03),
             LaunchLiftMeters = 8.0
         };
         realFlightCfg.Validate();
@@ -474,7 +484,7 @@ internal static partial class Program
         Close(ChestFlightMath.ResolveStandingZ(null, null, chestZ: 149.26, distanceFromChestMeters: 2.0, realFlightCfg),
             149.26, "missing navmesh falls back safely to chest Z");
         int recoverDownMs = ChestFlightMath.VerticalHoldMs(151.06 - 157.26, realFlightCfg);
-        Check(recoverDownMs is < -1000 and > -1150, "post-takeoff descent uses one continuous dead-time-compensated hold");
+        Check(recoverDownMs is < -700 and > -750, "post-takeoff descent uses one continuous dead-time-compensated hold");
         double afterRecover = ChestFlightMath.AfterHold(157.26, recoverDownMs / 1000.0, realFlightCfg.Flight);
         Check(Math.Abs(afterRecover - 151.06) < 0.02 && ChestFlightMath.VerticalHoldMs(151.06 - afterRecover, realFlightCfg) == 0,
             "single continuous recovery hold lands accurately on return altitude");
@@ -488,10 +498,10 @@ internal static partial class Program
               "map_id":"sprout-valley",
               "planner_defaults":{
                 "takeoff_initial_lift_meters":8.0,
-                "ascend_meters_per_second":8.74,
-                "descend_meters_per_second":8.72,
-                "ascend_dead_seconds":0.34,
-                "descend_dead_seconds":0.36
+                "ascend_meters_per_second":9.0,
+                "descend_meters_per_second":9.0,
+                "ascend_dead_seconds":0.06,
+                "descend_dead_seconds":0.03
               },
               "teleports":[
                 {"name":"tp-td","map_unit_x":0,"map_unit_y":0,"elevation_meters":100.0}
@@ -539,7 +549,7 @@ internal static partial class Program
         calOpts.Validate();
         int tdHold900 = ChestFlightMath.TouchdownHoldMs(10.0, 900, calOpts);
         int tdHold1026 = ChestFlightMath.TouchdownHoldMs(10.0, 1026, calOpts);
-        Check(tdHold900 == 1507 && tdHold1026 == 1366,
+        Check(tdHold900 == 1141 && tdHold1026 == 1005,
             "10m touchdown hold scales with real OCR flight speed");
         int fastLiftMs = ChestFlightMath.VerticalHoldMs(1.6, calOpts, effectiveSpeed: 1026);
         double fastAfter = ChestFlightMath.AfterHold(100.0, fastLiftMs / 1000.0, calFlight, effectiveSpeed: 1026);
@@ -756,44 +766,6 @@ internal static partial class Program
         bool badOverheadRejected = false;
         try { new ChestHandoffOptions { OverheadDropRadiusMeters = 0.2 }.Validate(); } catch (DataError) { badOverheadRejected = true; }
         Check(badOverheadRejected, "invalid OverheadDropRadiusMeters rejected");
-
-        // Handoff camera fusion: Seed inherits transit steering, Turn integrates clamped mouse pixels, and a single +90deg glitch is rejected.
-        var handoffCourse = new MouseCourse();
-        handoffCourse.Seed(126.0, 1000);
-        int turnPx1 = Geometry.TurnPixels(125.8, 4.0);
-        handoffCourse.Turn(turnPx1, 4.0);
-        double expectedAfter1 = 126.0 + turnPx1 / 4.0;
-        double? afterTurn = handoffCourse.Observe(null, null, null, 1300, stationaryFlight: true);
-        Check(afterTurn is { } tDeg && Math.Abs(Geometry.Turn(tDeg, expectedAfter1)) < 0.1,
-            "seeded MouseCourse integrates clamped handoff Turn pixels accurately without raw CameraDeg");
-        int turnPx2 = Geometry.TurnPixels(Geometry.Turn(expectedAfter1, 251.8), 4.0);
-        handoffCourse.Turn(turnPx2, 4.0);
-        double? afterGlitch = handoffCourse.Observe(new Apap.Games.AzurPromilia.Vision.CameraBearing(341.0, 0.8, 0.9), null, null, 1500, stationaryFlight: true);
-        Check(afterGlitch is { } gDeg && Math.Abs(Geometry.Turn(gDeg, 251.8)) < 1.0,
-            "single +90deg conflicting camera reading is rejected instead of poisoning sweep bearing");
-        double? afterAtlas = handoffCourse.Observe(new Apap.Games.AzurPromilia.Vision.CameraBearing(254.0, 0.8, 0.95), null, null, 1700, stationaryFlight: true);
-        Check(afterAtlas is { } aDeg && Math.Abs(aDeg - 254.0) < 0.01 && handoffCourse.Source == "atlas",
-            "agreeing reliable atlas bearing locks MouseCourse cleanly");
-
-        // Grounded walk visual: reject opposite-hemisphere false detections at >=2m and allow close-range blind follow-up step.
-        var walkPos = new WorldPoint(0, 0);
-        var walkChest = new WorldPoint(0, -4.0); // bearing 0 deg (north)
-        var centerBox = new ChestDetectionBox(0.5, 0.65, 0.1, 0.1, 0.85);
-        Check(!ChestFlightMath.MatchesWalkBearing(walkPos, walkChest, 180.0, centerBox, calOpts),
-            "grounded walk rejects false detection in opposite hemisphere at 4m");
-        Check(ChestFlightMath.MatchesWalkBearing(walkPos, walkChest, 20.0, centerBox, calOpts),
-            "grounded walk accepts chest detection in target hemisphere");
-        Check(ChestFlightMath.MatchesWalkBearing(walkPos, new WorldPoint(0, -1.5), 180.0, centerBox, calOpts),
-            "grounded walk exempts close range (<2m) from bearing rejection");
-        var blindFollow = ChestFlightMath.PlanWalkVisual(null, 0, visualSteps: 1, aimTurns: 0, calOpts, blindSteps: 0, distanceMeters: 2.2);
-        Check(blindFollow is { Action: "blind_forward", DurationMs: 220 },
-            "grounded walk takes one close-range follow step if chest occludes right after visual approach");
-        var noSecondBlind = ChestFlightMath.PlanWalkVisual(null, 0, visualSteps: 1, aimTurns: 0, calOpts, blindSteps: 1, distanceMeters: 2.2);
-        Check(noSecondBlind.Action == "turn",
-            "grounded walk limits blind follow-up to WalkVisualBlindFollowMaxSteps");
-        Check(ChestFlightMath.IsAboveBottomHud(new ChestDetectionBox(0.57, 0.61, 0.08, 0.1, 0.90), 0.87),
-            "normal in-world chest above bottom HUD passes filter");
-        Check(!ChestFlightMath.IsAboveBottomHud(new ChestDetectionBox(0.12, 0.92, 0.04, 0.05, 0.77), 0.87),
-            "bottom-left/bottom-right HUD icon false positive at y=0.92 is filtered out");
+        ChestHandoffBoundaryChecks(calOpts);
     }
 }

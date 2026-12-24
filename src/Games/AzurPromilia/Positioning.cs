@@ -365,7 +365,13 @@ public sealed class Positioning(GameSession game)
                     scene.CameraDeg, scene.Mounted, scene.Flying, PanelSpeed: panel?.Speed, PanelCapturedMs: panel?.At);
                 var spatial = game.Spatial.Read(frame, sample, fields);
                 game.Spatial.Requested &= ~SpatialFields.StaticZ;
-                run.Measure(spatial, fix!.Score);
+                var height = (fields & SpatialFields.Altitude) == 0 ? null :
+                    HeightObservation.FromFix(spatial, game.EffectiveFlightSpeed(frame.CapturedMs));
+                if (height is { EffectivePanel: null } && spatial.AltitudeMode != null)
+                    height = height with { SpeedSource = "reference", EffectivePanel = game.Speed.Effective(frame.CapturedMs) };
+                if (height != null && run.Live.Height?.At(frame.CaptureId, run.NowMs, 0) is { MeasuredZ: not null } last)
+                    height = height with { MeasuredZ = last.MeasuredZ, MeasuredMs = last.MeasuredMs };
+                run.Measure(spatial, fix!.Score, height);
             }
             return LocationState.Measured;
         }
@@ -375,7 +381,7 @@ public sealed class Positioning(GameSession game)
             return LocationState.Observing;
         }
         run.Update(run.Live with { Status = fix?.Ambiguous == true ? "nav.ambiguous" : "nav.searching",
-            Pose = null, Spatial = null, Confidence = fix?.Score ?? 0, Prediction = null });
+            Pose = null, Spatial = null, Height = null, Confidence = fix?.Score ?? 0, Prediction = null });
         if (check == PositionCheck.Missing)
         {
             if (_recoveryFix is { } point && frame.Sequence > _recoveryFrame &&

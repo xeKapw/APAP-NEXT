@@ -108,6 +108,9 @@ public sealed class Workshop
         }
     }
 
+    public object ActiveVersions() => _shelf.Active.Where(pair => pair.Value != "")
+        .Select(pair => new { Id = pair.Key, Active = pair.Value }).ToArray();
+
     public PackageView[] Items()
     {
         var rows = new List<PackageView>();

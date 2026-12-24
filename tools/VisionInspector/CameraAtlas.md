@@ -29,4 +29,4 @@ foreach ($id in 'felis','sprout-valley') {
 
 1. 在本机安装目标地图，核对 `active.json` 的底图与米/像素。将上方命令的地图列表换成目标 ID，保留默认小地图比例 `0.5845`，将 `--camera-cache` 改为 `"content/games/azur-promilia/localization"`。工具生成 `camera-radial100-v1-*.bin` 和 `terrain-v1-*.bin`；报告和热力图仍放 `.work`。若算法变化，先更新相应缓存版本和 `.gitignore` 例外。
 2. 检查 `summary.json` 的 digest、尺寸和 radial100 误判统计。使用 `Get-FileHash content/games/azur-promilia/localization/*.bin` 获取文件摘要，将两个文件名和 SHA-256 加入 `tools/verify.ps1` 的 `$profiles`。只提交对应的标定文件，不打包底图或用户数据。替换底图时同步移除过期文件与校验项。
-3. 运行 `./tools/build.ps1` 校验发布目录和 ZIP。用仅有地图、没有本机缓存的数据目录验证默认比例，确认地图内部 `nav.cameraFusion` 的 `cell` 为数值，并实机复核复杂地形。更换为不匹配的底图或缩放尺寸时应回退到 `uncalibrated`。
+3. 运行 `./tools/build.ps1 -LocalOnly` 校验本机版发布目录和 ZIP。用仅有地图、没有本机缓存的数据目录验证默认比例，确认地图内部 `nav.cameraFusion` 的 `cell` 为数值，并实机复核复杂地形。更换为不匹配的底图或缩放尺寸时应回退到 `uncalibrated`。

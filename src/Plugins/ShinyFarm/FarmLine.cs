@@ -33,7 +33,7 @@ internal sealed class FarmLine : IActivity
     public int Reached => _mixed?.Reached ?? _engine?.Index ?? 0;
     public bool FindSaved { get; private set; }
     public bool RetryFromStart { get; private set; }
-    public (WorldPoint Pin, int Slots)? HealingRetry { get; private set; }
+    public (WorldPoint Pin, int Slots, bool Restoring)? HealingRetry { get; private set; }
     /// <summary>Whether the line left its start. One that gave up before that did nothing.</summary>
     public bool Departed => _mixed?.Departed ?? _engine is { Departed: true };
 
@@ -43,7 +43,7 @@ internal sealed class FarmLine : IActivity
     public FarmLine(Route route, GameSession game, RunJournal journal, FarmShots shots,
         AtlasInfo atlas, Func<GameSession, Route, int, GroundTravel, SweepCircuit?, IActivity> station,
         StationCooldowns cooldowns, Action<WorldPoint, long> onCleared,
-        int goalOffset = 0, (WorldPoint Pin, int Slots)? healing = null, bool lastLine = false)
+        int goalOffset = 0, (WorldPoint Pin, int Slots, bool Restoring)? healing = null, bool lastLine = false)
     {
         _route = route;
         _game = game;
@@ -123,18 +123,19 @@ internal sealed class FarmLine : IActivity
         switch (step)
         {
             case FarmStep.RestartLine:
-                if (_game.FallenParty != 0)
+                if (_game.FallenParty != 0 || _game.RestSlots != 0)
                 {
                     var here = _game.FallenAt ?? _route.Points[Reached].Position;
                     if (_game.HealingPin(_route, here) is not { } pin) return run.Unavailable("farm.noHealingPin");
-                    HealingRetry = (pin, _game.FallenParty);
+                    HealingRetry = _game.FallenParty != 0 ? (pin, _game.FallenParty, false) : (pin, _game.RestSlots, true);
                 }
                 RetryFromStart = true;
                 return StepResult.Continue;
             case FarmStep.Running:
                 return StepResult.Continue;
             case FarmStep.Review:
-                if (run.Live.Status != "farm.boundary") run.Status("farmShiny.reviewHud");
+                if (run.Live.Status != "farm.boundary" && !run.Live.Status.StartsWith("nav.returnManual", StringComparison.Ordinal))
+                    run.Status("farmShiny.reviewHud");
                 return StepResult.Review;
             case FarmStep.Shiny:
                 bool saved = await (_saving ?? Task.Run(_saveFind!)).ConfigureAwait(false);
@@ -161,17 +162,18 @@ internal sealed class FarmLine : IActivity
                 return StepResult.Done;
             default:
                 run.Release();
-                // The engine gave the line up and has recorded the reason. The line is named next to it.
-                run.Log.Add("farmShiny.lineFailed", _route.Name);
                 run.Warn("farmShiny.lineFailed");
                 return StepResult.Unavailable;
         }
     }
 
-    public void Reset(long releasedAt)
+    public void Reset(long releasedAt) => Interrupt(releasedAt, false);
+    public void Resume(long releasedAt) => Interrupt(releasedAt, true);
+
+    private void Interrupt(long releasedAt, bool resume)
     {
         _engine?.Interrupt(releasedAt);
-        if (_mixed != null) _mixed.Reset(releasedAt);
+        if (_mixed != null) _mixed.Reset(releasedAt, resume);
         else _game.Reset();
     }
 

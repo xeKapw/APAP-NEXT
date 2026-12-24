@@ -45,7 +45,10 @@ public sealed record ChestWaypointOverride(
     string? PreferredTeleport = null,
     bool SoloSegment = false,
     double[][]? LevelDepartureMapXY = null,
-    bool DescendAtLastTransit = false);
+    bool DescendAtLastTransit = false,
+    double[]? ExitClearMapXY = null,
+    double TransitLiftMeters = 0,
+    bool CapCruiseToViewpoint = false);
 
 public sealed record BossAvoidZoneConfig(
     string Name,
@@ -138,22 +141,17 @@ public sealed record ChestMapPlanConfig(
     }
 }
 
-/// <summary>Vertical calibration is owned by FlightSpeed. Legacy catalog values are read for compatibility only.</summary>
-/// <param name="AscendMetersPerSecond">Legacy only; ignored by flight planning and execution.</param>
-/// <param name="DescendMetersPerSecond">Legacy only; ignored by flight planning and execution.</param>
-/// <param name="AscendDeadSeconds">Legacy only; ignored by flight planning and execution.</param>
-/// <param name="DescendDeadSeconds">Legacy only; ignored by flight planning and execution.</param>
+/// <summary>Planner and Stop-mode vertical calibration options owned by DailyChests (scaled dynamically by FlightSpeed.Scale).</summary>
 public sealed record ChestPlannerOptions(
     double ViewpointLeadMeters = 6.0,
     double DefaultViewpointAltitudeAboveChestMeters = 4.0,
     double SafeObstacleClearanceMeters = 3.0,
     double TakeoffInitialLiftMeters = 8.0,
     double HorizontalCruiseMetersPerSecond = 12.5,
-    // Retained for existing catalog files. FlightSpeed owns the motion calibration.
-    double AscendMetersPerSecond = 8.57,
-    double DescendMetersPerSecond = 8.57,
-    double AscendDeadSeconds = 0.0,
-    double DescendDeadSeconds = 0.0,
+    double AscendMetersPerSecond = 9.0,
+    double DescendMetersPerSecond = 9.0,
+    double AscendDeadSeconds = 0.06,
+    double DescendDeadSeconds = 0.03,
     double TeleportOverheadSeconds = 10.5,
     double ClimbTimePenaltyMultiplier = 1.25,
     double DescendTimePenaltyMultiplier = 1.15,
@@ -469,8 +467,20 @@ public static class ChestCoordinateTransform
                 bool lateDrop = ov.TryGetProperty("descend_at_last_transit", out var drop) && drop.GetBoolean();
                 if (lateDrop && (!underCanopy || transits.Count < 2 || vp == null))
                     throw new DataError("dailyChests.invalidCatalog");
+                double[]? exitClear = null;
+                if (ov.TryGetProperty("exit_clear_map_xy", out var clear))
+                {
+                    exitClear = clear.Deserialize<double[]>();
+                    if (exitClear is not { Length: 2 } || !exitClear.All(double.IsFinite) ||
+                        exitPolicy != ChestExitPolicy.InPlaceTakeoff)
+                        throw new DataError("dailyChests.invalidCatalog");
+                }
+                double lift = ov.TryGetProperty("transit_lift_meters", out var liftEl) ? liftEl.GetDouble() : 0;
+                if (!double.IsFinite(lift) || lift < 0 || (lift > 0 && (!underCanopy || transits.Count == 0)))
+                    throw new DataError("dailyChests.invalidCatalog");
+                bool capCruise = ov.TryGetProperty("cap_cruise_to_viewpoint", out var capEl) && capEl.ValueKind == JsonValueKind.True;
                 overrides.Add(new ChestWaypointOverride(cid, vp, alt, force, exitPolicy, [.. transits], flagged, reason, underCanopy,
-                    avoidTps.Count > 0 ? [.. avoidTps] : null, afterChestId, prefTp, solo, levelDeparture, lateDrop));
+                    avoidTps.Count > 0 ? [.. avoidTps] : null, afterChestId, prefTp, solo, levelDeparture, lateDrop, exitClear, lift, capCruise));
             }
         }
 

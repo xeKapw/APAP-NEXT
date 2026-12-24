@@ -1,0 +1,1078 @@
+{
+  "schema_version": 1,
+  "map_id": "felis",
+  "display_name": "felis",
+  "planner_defaults": {
+    "viewpoint_lead_meters": 7.5,
+    "viewpoint_waypoint_radius_meters": 2.0,
+    "default_viewpoint_altitude_above_chest_meters": 1.6,
+    "safe_obstacle_clearance_meters": 3.0,
+    "takeoff_initial_lift_meters": 8.0,
+    "horizontal_cruise_meters_per_second": 12.5,
+    "ascend_meters_per_second": 9.0,
+    "descend_meters_per_second": 9.0,
+    "ascend_dead_seconds": 0.06,
+    "descend_dead_seconds": 0.03,
+    "teleport_overhead_seconds": 10.5,
+    "climb_time_penalty_multiplier": 1.25,
+    "descend_time_penalty_multiplier": 1.15,
+    "max_chests_per_segment": 8,
+    "max_segment_flight_meters": 1200.0,
+    "max_direct_leg_meters": 380.0,
+    "default_boss_avoid_radius_meters": 20.2,
+    "default_boss_avoid_clearance_above_meters": 22.0,
+    "default_boss_avoid_clearance_below_meters": 22.0
+  },
+  "must_end_segment_chest_ids": [
+    "chest-101-102002",
+    "chest-101-102203"
+  ],
+  "excluded_chest_ids": [
+    "chest-101-102011",
+    "chest-101-102205",
+    "chest-101-151001"
+  ],
+  "boss_avoid_zones": [
+    {
+      "name": "boss-01",
+      "label": "炎鬃霸主",
+      "map_unit_x": -158.3,
+      "map_unit_y": -1588.9,
+      "elevation_meters": 232.71
+    },
+    {
+      "name": "boss-02",
+      "label": "雷冠牦",
+      "map_unit_x": 1247.4,
+      "map_unit_y": 3263.3,
+      "elevation_meters": 176.24
+    },
+    {
+      "name": "boss-03",
+      "label": "幻域兽·柯瑞夏",
+      "map_unit_x": -827.7,
+      "map_unit_y": -540.4,
+      "elevation_meters": 210.28
+    },
+    {
+      "name": "boss-04",
+      "label": "幻域兽·阿玛尔蒂亚",
+      "map_unit_x": 2438.6,
+      "map_unit_y": 2672.2,
+      "elevation_meters": 171.59
+    },
+    {
+      "name": "boss-05",
+      "label": "蓝羽西格尼",
+      "map_unit_x": -1901.8,
+      "map_unit_y": -954.3,
+      "elevation_meters": 257.32
+    },
+    {
+      "name": "boss-06",
+      "label": "蓝晶刺",
+      "map_unit_x": -299.7,
+      "map_unit_y": -2444.8,
+      "elevation_meters": 225.03
+    },
+    {
+      "name": "boss-07",
+      "label": "羊面悍狼",
+      "map_unit_x": 193.8,
+      "map_unit_y": 873.4,
+      "elevation_meters": 233.38
+    },
+    {
+      "name": "boss-08",
+      "label": "猎燃狂鲨",
+      "map_unit_x": -971.9,
+      "map_unit_y": 2868.9,
+      "elevation_meters": 241.58
+    },
+    {
+      "name": "boss-09",
+      "label": "利牙虎",
+      "map_unit_x": 956.6,
+      "map_unit_y": 2133.5,
+      "elevation_meters": 172.54
+    },
+    {
+      "name": "boss-10",
+      "label": "森境鹿",
+      "map_unit_x": -2991.6,
+      "map_unit_y": -2622.3,
+      "elevation_meters": 223.31
+    },
+    {
+      "name": "boss-11",
+      "label": "暗夜守望者",
+      "map_unit_x": -2420.0,
+      "map_unit_y": 2336.8,
+      "elevation_meters": 265.52
+    },
+    {
+      "name": "boss-12",
+      "label": "环影猴",
+      "map_unit_x": -3141.1,
+      "map_unit_y": -395.1,
+      "elevation_meters": 338.63
+    }
+  ],
+  "overrides": [
+    {
+      "chest_id": "chest-101-102001",
+      "viewpoint_override_map_xy": [
+        -1622.3,
+        1463.8
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102002",
+      "viewpoint_override_map_xy": [
+        -1008.8,
+        811.0
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "SegmentEndTeleport",
+      "preferred_teleport": "tp-03",
+      "solo_segment": true,
+      "cap_cruise_to_viewpoint": true
+    },
+    {
+      "chest_id": "chest-101-102004",
+      "viewpoint_override_map_xy": [
+        -2415.8,
+        -58.4
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102005",
+      "viewpoint_override_map_xy": [
+        -639.6,
+        1015.6
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102006",
+      "viewpoint_override_map_xy": [
+        -685.6,
+        -610.3
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102007",
+      "viewpoint_override_map_xy": [
+        -730.2,
+        -172.7
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102008",
+      "viewpoint_override_map_xy": [
+        -920.8,
+        234.4
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102009",
+      "viewpoint_override_map_xy": [
+        -280,
+        -279.1
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102010",
+      "viewpoint_override_map_xy": [
+        -1755.3,
+        645.3
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102012",
+      "viewpoint_override_map_xy": [
+        -418.8,
+        242.6
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102013",
+      "viewpoint_override_map_xy": [
+        -2600.6,
+        188.3
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102101",
+      "viewpoint_override_map_xy": [
+        -1139.4,
+        2747.2
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102102",
+      "viewpoint_override_map_xy": [
+        -48.4,
+        1835.6
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102103",
+      "viewpoint_override_map_xy": [
+        -1213.6,
+        2089.4
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102104",
+      "viewpoint_override_map_xy": [
+        181.8,
+        2102.7
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102105",
+      "viewpoint_override_map_xy": [
+        572.5,
+        1135.1
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102106",
+      "viewpoint_override_map_xy": [
+        371.4,
+        1311.2
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102107",
+      "viewpoint_override_map_xy": [
+        -173.7,
+        1807.7
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102108",
+      "viewpoint_override_map_xy": [
+        -101.1,
+        2424.3
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102111",
+      "viewpoint_override_map_xy": [
+        1092.2,
+        1854.4
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102112",
+      "viewpoint_override_map_xy": [
+        -1437.7,
+        2442.1
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102113",
+      "viewpoint_override_map_xy": [
+        -1877.5,
+        2102.0
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102201",
+      "viewpoint_override_map_xy": [
+        -322.8,
+        -1628.5
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102203",
+      "viewpoint_override_map_xy": [
+        -1173.9,
+        -1478.7
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "SegmentEndTeleport"
+    },
+    {
+      "chest_id": "chest-101-102204",
+      "viewpoint_override_map_xy": [
+        -1757.7,
+        -1165.1
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102210",
+      "viewpoint_override_map_xy": [
+        -1339.1,
+        -732.1
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102211",
+      "viewpoint_override_map_xy": [
+        -132.1,
+        -2169.7
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102301",
+      "viewpoint_override_map_xy": [
+        566.6,
+        -1863
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102302",
+      "viewpoint_override_map_xy": [
+        711.9,
+        -1468
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102303",
+      "viewpoint_override_map_xy": [
+        620.6,
+        -615.1
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102304",
+      "viewpoint_override_map_xy": [
+        215.6,
+        -1696.8
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102306",
+      "viewpoint_override_map_xy": [
+        1837.5,
+        1934.4
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102307",
+      "viewpoint_override_map_xy": [
+        331.4,
+        1186.3
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102308",
+      "viewpoint_override_map_xy": [
+        2346.9,
+        2417.9
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102309",
+      "viewpoint_override_map_xy": [
+        966.6,
+        1481.1
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-101-102310",
+      "viewpoint_override_map_xy": [
+        394.8,
+        545.5
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff"
+    }
+  ],
+  "teleports": [
+    {
+      "name": "tp-01",
+      "label": "贡多洛镇·简易星脉",
+      "map_unit_x": 160.3,
+      "map_unit_y": -83.2,
+      "elevation_meters": 204.56
+    },
+    {
+      "name": "tp-02",
+      "label": "融冬湖·星脉节点",
+      "map_unit_x": -554.4,
+      "map_unit_y": 2034.0,
+      "elevation_meters": 241.16
+    },
+    {
+      "name": "tp-03",
+      "label": "弗利斯城·星脉节点",
+      "map_unit_x": -1177.1,
+      "map_unit_y": 694.4,
+      "elevation_meters": 246.7
+    },
+    {
+      "name": "tp-04",
+      "label": "迷迹森林·星脉节点",
+      "map_unit_x": -1646.2,
+      "map_unit_y": -938.1,
+      "elevation_meters": 254.27
+    },
+    {
+      "name": "tp-05",
+      "label": "终战之痕·星脉节点",
+      "map_unit_x": 159.9,
+      "map_unit_y": -1669.8,
+      "elevation_meters": 243.91
+    },
+    {
+      "name": "tp-06",
+      "label": "护林员之家·简易星脉",
+      "map_unit_x": -1900.9,
+      "map_unit_y": 2054.7,
+      "elevation_meters": 241.69
+    },
+    {
+      "name": "tp-07",
+      "label": "缤纷巡游团·简易星脉",
+      "map_unit_x": -2077.1,
+      "map_unit_y": 100.7,
+      "elevation_meters": 235.67
+    },
+    {
+      "name": "tp-08",
+      "label": "花林幽境·简易星脉",
+      "map_unit_x": -2438.4,
+      "map_unit_y": -1674.1,
+      "elevation_meters": 249.39
+    },
+    {
+      "name": "tp-09",
+      "label": "壬阳关·简易星脉",
+      "map_unit_x": 1038.1,
+      "map_unit_y": -2345.7,
+      "elevation_meters": 245.18
+    },
+    {
+      "name": "tp-10",
+      "label": "执言者祭坛·简易星脉",
+      "map_unit_x": 250.7,
+      "map_unit_y": 1613.4,
+      "elevation_meters": 289.6
+    },
+    {
+      "name": "tp-11",
+      "label": "融冬飞瀑·简易星脉",
+      "map_unit_x": -669.6,
+      "map_unit_y": 2801.0,
+      "elevation_meters": 242.0
+    },
+    {
+      "name": "tp-12",
+      "label": "瀑布湖·简易星脉",
+      "map_unit_x": -757.8,
+      "map_unit_y": -2477.2,
+      "elevation_meters": 235.13
+    },
+    {
+      "name": "tp-13",
+      "label": "丰饶谷地·简易星脉",
+      "map_unit_x": -2404.5,
+      "map_unit_y": 1563.8,
+      "elevation_meters": 326.58
+    },
+    {
+      "name": "tp-boss-01",
+      "label": "阿玛尔蒂亚·首领传送",
+      "map_unit_x": 2438.6,
+      "map_unit_y": 2672.2,
+      "landing_map_unit_x": 2275.35,
+      "landing_map_unit_y": 2573.78,
+      "elevation_meters": 172.17,
+      "boss_name": "阿玛尔蒂亚",
+      "boss_locale": "zh-CN"
+    },
+    {
+      "name": "tp-boss-02",
+      "label": "柯瑞夏·首领传送",
+      "map_unit_x": -827.7,
+      "map_unit_y": -540.4,
+      "landing_map_unit_x": -821.39,
+      "landing_map_unit_y": -457.47,
+      "elevation_meters": 209.85,
+      "boss_name": "柯瑞夏",
+      "boss_locale": "zh-CN"
+    },
+    {
+      "name": "tp-boss-03",
+      "label": "炎鬃霸主·首领传送",
+      "map_unit_x": -158.3,
+      "map_unit_y": -1588.9,
+      "landing_map_unit_x": -239.68,
+      "landing_map_unit_y": -1687.7,
+      "elevation_meters": 232.21,
+      "boss_name": "炎鬃霸主",
+      "boss_locale": "zh-CN"
+    }
+  ],
+  "chests": [
+    {
+      "id": "chest-101-102001",
+      "source_id": 102001,
+      "map_id": "felis",
+      "world_x": 103.44,
+      "height_y": 244.838,
+      "world_z": 1047.342,
+      "map_unit_x": -1627.1,
+      "map_unit_y": 1465.9
+    },
+    {
+      "id": "chest-101-102002",
+      "source_id": 102002,
+      "map_id": "felis",
+      "world_x": 295.09,
+      "height_y": 272.149,
+      "world_z": 846.17,
+      "map_unit_x": -999.1,
+      "map_unit_y": 806.6
+    },
+    {
+      "id": "chest-101-102003",
+      "source_id": 102003,
+      "map_id": "felis",
+      "world_x": 404.06,
+      "height_y": 244.576,
+      "world_z": 797.45,
+      "map_unit_x": -642.1,
+      "map_unit_y": 647.0
+    },
+    {
+      "id": "chest-101-102004",
+      "source_id": 102004,
+      "map_id": "felis",
+      "world_x": -137.27,
+      "height_y": 238.823,
+      "world_z": 590.744,
+      "map_unit_x": -2415.9,
+      "map_unit_y": -30.3
+    },
+    {
+      "id": "chest-101-102005",
+      "source_id": 102005,
+      "map_id": "felis",
+      "world_x": 417.173,
+      "height_y": 259.623,
+      "world_z": 909.724,
+      "map_unit_x": -599.1,
+      "map_unit_y": 1014.9
+    },
+    {
+      "id": "chest-101-102006",
+      "source_id": 102006,
+      "map_id": "felis",
+      "world_x": 392.33,
+      "height_y": 206.064,
+      "world_z": 416.59,
+      "map_unit_x": -680.5,
+      "map_unit_y": -601.0
+    },
+    {
+      "id": "chest-101-102007",
+      "source_id": 102007,
+      "map_id": "felis",
+      "world_x": 367.179,
+      "height_y": 226.79,
+      "world_z": 546.392,
+      "map_unit_x": -762.9,
+      "map_unit_y": -175.7
+    },
+    {
+      "id": "chest-101-102008",
+      "source_id": 102008,
+      "map_id": "felis",
+      "world_x": 313.013,
+      "height_y": 270.366,
+      "world_z": 662.154,
+      "map_unit_x": -940.4,
+      "map_unit_y": 203.7
+    },
+    {
+      "id": "chest-101-102009",
+      "source_id": 102009,
+      "map_id": "felis",
+      "world_x": 514.7,
+      "height_y": 203.948,
+      "world_z": 517.27,
+      "map_unit_x": -279.5,
+      "map_unit_y": -271.1
+    },
+    {
+      "id": "chest-101-102010",
+      "source_id": 102010,
+      "map_id": "felis",
+      "world_x": 72.84,
+      "height_y": 246.394,
+      "world_z": 796.1,
+      "map_unit_x": -1727.4,
+      "map_unit_y": 642.6
+    },
+    {
+      "id": "chest-101-102011",
+      "source_id": 102011,
+      "map_id": "felis",
+      "world_x": 300.524,
+      "height_y": 350.461,
+      "world_z": 743.99,
+      "map_unit_x": -981.3,
+      "map_unit_y": 471.8
+    },
+    {
+      "id": "chest-101-102012",
+      "source_id": 102012,
+      "map_id": "felis",
+      "world_x": 473.52,
+      "height_y": 226.698,
+      "world_z": 677.22,
+      "map_unit_x": -414.4,
+      "map_unit_y": 253.0
+    },
+    {
+      "id": "chest-101-102013",
+      "source_id": 102013,
+      "map_id": "felis",
+      "world_x": -184.452,
+      "height_y": 253.654,
+      "world_z": 659.659,
+      "map_unit_x": -2570.5,
+      "map_unit_y": 195.5
+    },
+    {
+      "id": "chest-101-102101",
+      "source_id": 102101,
+      "map_id": "felis",
+      "world_x": 257.28,
+      "height_y": 243.74,
+      "world_z": 1446.23,
+      "map_unit_x": -1123.0,
+      "map_unit_y": 2772.9
+    },
+    {
+      "id": "chest-101-102102",
+      "source_id": 102102,
+      "map_id": "felis",
+      "world_x": 586.595,
+      "height_y": 288.878,
+      "world_z": 1167.926,
+      "map_unit_x": -43.9,
+      "map_unit_y": 1861.0
+    },
+    {
+      "id": "chest-101-102103",
+      "source_id": 102103,
+      "map_id": "felis",
+      "world_x": 227.01,
+      "height_y": 241.695,
+      "world_z": 1235.19,
+      "map_unit_x": -1222.2,
+      "map_unit_y": 2081.4
+    },
+    {
+      "id": "chest-101-102104",
+      "source_id": 102104,
+      "map_id": "felis",
+      "world_x": 657.381,
+      "height_y": 286.805,
+      "world_z": 1239.714,
+      "map_unit_x": 188.0,
+      "map_unit_y": 2096.2
+    },
+    {
+      "id": "chest-101-102105",
+      "source_id": 102105,
+      "map_id": "felis",
+      "world_x": 774.58,
+      "height_y": 203.923,
+      "world_z": 952.38,
+      "map_unit_x": 572.1,
+      "map_unit_y": 1154.7
+    },
+    {
+      "id": "chest-101-102106",
+      "source_id": 102106,
+      "map_id": "felis",
+      "world_x": 687.433,
+      "height_y": 245.643,
+      "world_z": 1007.67,
+      "map_unit_x": 286.5,
+      "map_unit_y": 1335.9
+    },
+    {
+      "id": "chest-101-102107",
+      "source_id": 102107,
+      "map_id": "felis",
+      "world_x": 551.94,
+      "height_y": 264.266,
+      "world_z": 1152.81,
+      "map_unit_x": -157.5,
+      "map_unit_y": 1811.4
+    },
+    {
+      "id": "chest-101-102108",
+      "source_id": 102108,
+      "map_id": "felis",
+      "world_x": 575.48,
+      "height_y": 241.392,
+      "world_z": 1336.12,
+      "map_unit_x": -80.3,
+      "map_unit_y": 2412.1
+    },
+    {
+      "id": "chest-101-102109",
+      "source_id": 102109,
+      "map_id": "felis",
+      "world_x": 418.164,
+      "height_y": 241.329,
+      "world_z": 1175.265,
+      "map_unit_x": -595.8,
+      "map_unit_y": 1885.0
+    },
+    {
+      "id": "chest-101-102110",
+      "source_id": 102110,
+      "map_id": "felis",
+      "world_x": 486.98,
+      "height_y": 241.71,
+      "world_z": 1206.92,
+      "map_unit_x": -370.3,
+      "map_unit_y": 1988.8
+    },
+    {
+      "id": "chest-101-102111",
+      "source_id": 102111,
+      "map_id": "felis",
+      "world_x": 924.829,
+      "height_y": 175.241,
+      "world_z": 1167.146,
+      "map_unit_x": 1064.4,
+      "map_unit_y": 1858.4
+    },
+    {
+      "id": "chest-101-102112",
+      "source_id": 102112,
+      "map_id": "felis",
+      "world_x": 163.91,
+      "height_y": 241.354,
+      "world_z": 1347.769,
+      "map_unit_x": -1429.0,
+      "map_unit_y": 2450.3
+    },
+    {
+      "id": "chest-101-102113",
+      "source_id": 102113,
+      "map_id": "felis",
+      "world_x": 15.119,
+      "height_y": 244.725,
+      "world_z": 1239.887,
+      "map_unit_x": -1916.5,
+      "map_unit_y": 2096.8
+    },
+    {
+      "id": "chest-101-102201",
+      "source_id": 102201,
+      "map_id": "felis",
+      "world_x": 504.01,
+      "height_y": 233.44,
+      "world_z": 105.66,
+      "map_unit_x": -314.5,
+      "map_unit_y": -1619.9
+    },
+    {
+      "id": "chest-101-102202",
+      "source_id": 102202,
+      "map_id": "felis",
+      "world_x": 348.335,
+      "height_y": 202.351,
+      "world_z": 311.501,
+      "map_unit_x": -824.7,
+      "map_unit_y": -945.4
+    },
+    {
+      "id": "chest-101-102203",
+      "source_id": 102203,
+      "map_id": "felis",
+      "world_x": 240.291,
+      "height_y": 217.935,
+      "world_z": 147.631,
+      "map_unit_x": -1178.7,
+      "map_unit_y": -1482.3
+    },
+    {
+      "id": "chest-101-102204",
+      "source_id": 102204,
+      "map_id": "felis",
+      "world_x": 55.011,
+      "height_y": 227.449,
+      "world_z": 244.198,
+      "map_unit_x": -1785.8,
+      "map_unit_y": -1165.9
+    },
+    {
+      "id": "chest-101-102205",
+      "source_id": 102205,
+      "map_id": "felis",
+      "world_x": -50.85,
+      "height_y": 234.71,
+      "world_z": 604.8,
+      "map_unit_x": -2132.7,
+      "map_unit_y": 15.7
+    },
+    {
+      "id": "chest-101-102206",
+      "source_id": 102206,
+      "map_id": "felis",
+      "world_x": 541.959,
+      "height_y": 202.961,
+      "world_z": 272.242,
+      "map_unit_x": -190.2,
+      "map_unit_y": -1074.0
+    },
+    {
+      "id": "chest-101-102207",
+      "source_id": 102207,
+      "map_id": "felis",
+      "world_x": -234.493,
+      "height_y": 275.679,
+      "world_z": 306.381,
+      "map_unit_x": -2734.5,
+      "map_unit_y": -962.1
+    },
+    {
+      "id": "chest-101-102208",
+      "source_id": 102208,
+      "map_id": "felis",
+      "world_x": -303.76,
+      "height_y": 237.922,
+      "world_z": 164.86,
+      "map_unit_x": -2961.4,
+      "map_unit_y": -1425.9
+    },
+    {
+      "id": "chest-101-102209",
+      "source_id": 102209,
+      "map_id": "felis",
+      "world_x": 220.379,
+      "height_y": 217.947,
+      "world_z": 249.794,
+      "map_unit_x": -1243.9,
+      "map_unit_y": -1147.6
+    },
+    {
+      "id": "chest-101-102210",
+      "source_id": 102210,
+      "map_id": "felis",
+      "world_x": 188.82,
+      "height_y": 216.996,
+      "world_z": 378.41,
+      "map_unit_x": -1347.4,
+      "map_unit_y": -726.1
+    },
+    {
+      "id": "chest-101-102211",
+      "source_id": 102211,
+      "map_id": "felis",
+      "world_x": 558.092,
+      "height_y": 225.974,
+      "world_z": -64.561,
+      "map_unit_x": -137.3,
+      "map_unit_y": -2177.6
+    },
+    {
+      "id": "chest-101-102301",
+      "source_id": 102301,
+      "map_id": "felis",
+      "world_x": 766.212,
+      "height_y": 230.109,
+      "world_z": 33.764,
+      "map_unit_x": 544.6,
+      "map_unit_y": -1855.4
+    },
+    {
+      "id": "chest-101-102302",
+      "source_id": 102302,
+      "map_id": "felis",
+      "world_x": 819.089,
+      "height_y": 219.271,
+      "world_z": 154.577,
+      "map_unit_x": 717.9,
+      "map_unit_y": -1459.6
+    },
+    {
+      "id": "chest-101-102303",
+      "source_id": 102303,
+      "map_id": "felis",
+      "world_x": 789.55,
+      "height_y": 202.653,
+      "world_z": 408.07,
+      "map_unit_x": 621.1,
+      "map_unit_y": -628.9
+    },
+    {
+      "id": "chest-101-102304",
+      "source_id": 102304,
+      "map_id": "felis",
+      "world_x": 666.616,
+      "height_y": 240.744,
+      "world_z": 78.336,
+      "map_unit_x": 218.3,
+      "map_unit_y": -1709.4
+    },
+    {
+      "id": "chest-101-102305",
+      "source_id": 102305,
+      "map_id": "felis",
+      "world_x": 804.57,
+      "height_y": 245.422,
+      "world_z": -117.17,
+      "map_unit_x": 670.3,
+      "map_unit_y": -2350.0
+    },
+    {
+      "id": "chest-101-102306",
+      "source_id": 102306,
+      "map_id": "felis",
+      "world_x": 1172.571,
+      "height_y": 172.038,
+      "world_z": 1197.136,
+      "map_unit_x": 1876.2,
+      "map_unit_y": 1956.7
+    },
+    {
+      "id": "chest-101-102307",
+      "source_id": 102307,
+      "map_id": "felis",
+      "world_x": 708.02,
+      "height_y": 228.288,
+      "world_z": 960.2,
+      "map_unit_x": 354.0,
+      "map_unit_y": 1180.3
+    },
+    {
+      "id": "chest-101-102308",
+      "source_id": 102308,
+      "map_id": "felis",
+      "world_x": 1314.76,
+      "height_y": 182.213,
+      "world_z": 1338.41,
+      "map_unit_x": 2342.1,
+      "map_unit_y": 2419.6
+    },
+    {
+      "id": "chest-101-102309",
+      "source_id": 102309,
+      "map_id": "felis",
+      "world_x": 899.32,
+      "height_y": 219.839,
+      "world_z": 1048.79,
+      "map_unit_x": 980.8,
+      "map_unit_y": 1470.6
+    },
+    {
+      "id": "chest-101-102310",
+      "source_id": 102310,
+      "map_id": "felis",
+      "world_x": 714.043,
+      "height_y": 223.956,
+      "world_z": 767.526,
+      "map_unit_x": 373.7,
+      "map_unit_y": 548.9
+    },
+    {
+      "id": "chest-101-102311",
+      "source_id": 102311,
+      "map_id": "felis",
+      "world_x": 705.261,
+      "height_y": 202.321,
+      "world_z": 307.809,
+      "map_unit_x": 344.9,
+      "map_unit_y": -957.5
+    },
+    {
+      "id": "chest-101-151001",
+      "source_id": 151001,
+      "map_id": "felis",
+      "world_x": 153.25,
+      "height_y": 35.54,
+      "world_z": 551.018,
+      "map_unit_x": -1463.9,
+      "map_unit_y": -160.5
+    },
+    {
+      "id": "chest-101-3002101",
+      "source_id": 3002101,
+      "map_id": "felis",
+      "world_x": 453.68,
+      "height_y": 245.721,
+      "world_z": 1055.407,
+      "map_unit_x": -479.5,
+      "map_unit_y": 1492.3
+    }
+  ]
+}

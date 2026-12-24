@@ -122,24 +122,34 @@ export function useAction() {
 export function Loading() {
   return <div className="loading" role="status"><LoaderCircle className="spin" size={18} />{t('common.loading')}</div>
 }
-export function Dialog({ title, close, children, footer, busy = false }: {
-  title: string; close: () => void; children: ReactNode; footer: ReactNode; busy?: boolean
+export function Dialog({ title, close, children, footer, busy = false, focusBody = false, className = '' }: {
+  title: string; close: () => void; children: ReactNode; footer: ReactNode; busy?: boolean; focusBody?: boolean; className?: string
 }) {
   const id = useId()
   const dialog = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const before = document.activeElement
-    const focusable = dialog.current?.querySelector<HTMLElement>('input:not(:disabled), textarea, select')
+    const focusable = dialog.current?.querySelector<HTMLElement>(focusBody ? '.dialog-body' : 'input:not(:disabled), textarea, select')
     ;(focusable ?? dialog.current)?.focus()
     return () => { if (before instanceof HTMLElement && before.isConnected) before.focus() }
   }, [])
   return <div className="shade" onMouseDown={e => {
     if (e.currentTarget === e.target && !busy) close()
   }}>
-    <div role="dialog" aria-labelledby={id} className="dialog" tabIndex={-1} ref={dialog}
-      onKeyDown={e => { if (e.key === 'Escape' && !busy) close() }}>
+    <div role="dialog" aria-modal={focusBody || undefined} aria-labelledby={id} className={className ? 'dialog ' + className : 'dialog'} tabIndex={-1} ref={dialog}
+      onKeyDown={e => {
+        if (e.key === 'Escape' && !busy) close()
+        if (!focusBody || e.key !== 'Tab') return
+        const controls = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button,input,select,textarea,a[href],[tabindex]'))
+          .filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length)
+        const current = controls.indexOf(document.activeElement as HTMLElement)
+        if (current < 0 || current === (e.shiftKey ? 0 : controls.length - 1)) {
+          e.preventDefault()
+          ;(controls.at(e.shiftKey ? -1 : 0) ?? e.currentTarget).focus()
+        }
+      }}>
       <header><h2 id={id}>{title}</h2><IconButton icon={X} label={t('common.close')} disabled={busy} onClick={close} /></header>
-      <div className="dialog-body">{children}</div>
+      <div className="dialog-body" tabIndex={focusBody ? -1 : undefined}>{children}</div>
       <footer>{footer}</footer>
     </div>
   </div>

@@ -4,6 +4,7 @@ import 'leaflet/dist/leaflet.css'
 import { CircleHelp, Eye, EyeOff, FolderInput, Package, Play, RefreshCw, Square } from 'lucide-react'
 import { request, useRunId, useRunningPlugin, useTaskActive } from '../bridge'
 import { DragHandle } from '../DragHandle'
+import { LiveProgress } from './PatrolPanel'
 import type { Atlas, DailyChestSegment, DailyChestsPlan, Job } from '../model'
 import { mapName, t } from '../text'
 import { Blank, IconButton, Loading, report, Switch, useAction } from '../ui'
@@ -181,6 +182,7 @@ export default function DailyChestsWorkspace() {
             {mapName(a.id)}<b>{selected.filter(s => s.mapId === a.id).length}</b>
           </button>)}
         </div>
+        {running && <LiveProgress/>}
         <div className="patrol-selection">
           <label className="check"><input type="checkbox" checked={all} disabled={locked || !rows.length}
             ref={el => { if (el) el.indeterminate = !all && local.length > 0 }}

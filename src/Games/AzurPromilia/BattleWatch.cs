@@ -10,8 +10,13 @@ public sealed partial class GameSession
     private WorldPoint? _watchedBoss;
     private BossReading? _lastBoss;
     private BossPhase _bossPhase;
+    private BossContact _bossContact;
     private long _seenAt, _sampleAt;
-    private bool _bossFought, _bossLocked, _triedLock;
+    private bool _bossFought, _bossLocked;
+    private long _lockMissing, _retryLockAt, _measuredAt;
+    private int _relockTurns;
+    private long _phaseUntil;
+    private bool _multiSeen;
     private long _observeBossAfter;
     private WorldPoint[] _sites = [];
     private WorldPoint? _defeated;
@@ -39,12 +44,20 @@ public sealed partial class GameSession
         _observeBossAfter = observeAfter;
     }
 
-    private void ClearBossEvidence(bool keepPhase = false)
+    private void ClearBossEvidence(bool keepPhase = false, bool keepContact = false)
     {
         _lastBoss = null;
-        if (!keepPhase) _bossPhase = default;
+        if (!keepPhase)
+        {
+            _bossPhase = default;
+            _multiSeen = false;
+            _phaseUntil = 0;
+        }
+        if (!keepContact) _bossContact = default;
         _previousBar = null;
-        _bossFought = _bossLocked = _triedLock = BossInView = false;
+        _bossFought = _bossLocked = BossInView = false;
+        _lockMissing = _retryLockAt = _measuredAt = 0;
+        _relockTurns = 0;
         _defeated = null;
         _reviewClock = default;
         _reviewUntil = _lockCheckAfter = 0;
@@ -58,6 +71,23 @@ public sealed partial class GameSession
         // 1080p star can veto an unlock or kill without re-running the template.
         if (_vision.ReadCombat(frame) is not { } marks) return null;
         return (marks.Locked || FarmView.Prepare(frame) && FarmView.Locked, marks.Combo);
+    }
+
+    private void SuspendBossReview(RunContext run)
+    {
+        if (_sampleAt == 0) return;
+        run.Release();
+        ResetApproach();
+        // A brief unknown overlay at the last hit must not erase the fight.
+        // Reset the clear clock so hidden frames cannot prove a defeat.
+        if (_bossFought && _bossLocked && !_bossPhase.AwaitingRefill &&
+            _lastBoss is { } last && BossOutcome.Terminal(last.Dots, last.Ratio) && _measuredAt != 0 && run.NowMs - _measuredAt <= 1600 && !_sequence.WatchingHud)
+        {
+            _reviewClock = default;
+            _reviewUntil = _lockCheckAfter = 0;
+            return;
+        }
+        ClearBossEvidence(keepPhase: true, keepContact: true);
     }
 
     private void ReviewBoss(BossReading? current, Frame frame, Scene scene, RunContext run, bool visible,
@@ -76,7 +106,9 @@ public sealed partial class GameSession
             if (!current.HasValue) return;
         }
         if (now <= _sampleAt) return;
-        if (_sampleAt != 0 && now - _sampleAt > 1200) ClearBossEvidence(keepPhase: true);
+        if (_sampleAt != 0 && now - _sampleAt > 1200)
+            ClearBossEvidence(keepPhase: true, keepContact: _bossContact.Recent(now));
+        var previous = _seenAt == _sampleAt ? _lastBoss : null;
         long elapsed = now - _sampleAt;
         _sampleAt = now;
         if (current is { } bar)
@@ -84,16 +116,38 @@ public sealed partial class GameSession
             _reviewClock = default;
             _reviewUntil = _lockCheckAfter = 0;
             _faceTurns = 0;
+            if (!_bossFought && !scene.InCombat && _battleStart != 0 && visible && bar.Ratio is > 0 &&
+                (_bossContact.CanResume(now, bar) || bar.Dots > 0 || FarmView.Prepare(frame) && FarmView.Locked))
+            {
+                // A fresh measured strip restores the rotation. AcquireInBattle
+                // still needs a new star before this fight can count as a kill.
+                _bossFought = true;
+                run.Log.Add("farm.bossResumed", $"hp={bar.Ratio:P1}");
+            }
             _bossFought |= scene.InCombat;
-            bool multi = _bossPhase.AwaitingRefill;
-            _bossPhase.Observe(bar.Dots, bar.Ratio);
-            if (multi && !_bossPhase.AwaitingRefill) run.Log.Add("farm.bossShift");
-            _lastBoss = bar;
+            if (_bossFought && visible) _bossContact.Observe(now, bar, _bossLocked);
+            _multiSeen |= bar.Dots >= 2;
+            if (_bossPhase.ObserveStation(previous, bar))
+            {
+                _phaseUntil = now + 12000;
+                run.Log.Add("farm.bossShift");
+            }
+            else if (!_multiSeen && previous is { Ratio: > .50 and < .65 } && bar.Ratio is > .35 and <= .50)
+                _phaseUntil = now + 8000;
+            bool bridge = _lastBoss is { } measured && _measuredAt != 0 &&
+                BossOutcome.KeepFinalFill(measured, bar, now - _measuredAt);
+            if (!bridge)
+            {
+                _lastBoss = bar;
+                _measuredAt = bar.Ratio.HasValue ? now : 0;
+            }
             _seenAt = now;
             return;
         }
         if (_lastBoss is not { } last) return;
-        bool eligible = _bossFought && last.Ratio.HasValue;
+        // A pip-only final sample still deserves a facing and lock check.
+        // MayReview continues to require measured HP for a kill.
+        bool eligible = _bossFought && (last.Ratio.HasValue || last.Dots > 0 && _bossLocked);
         int required = BossOutcome.ClearTime(last.Dots, last.Ratio);
         long remaining = required + 3800 - (now - _seenAt);
         bool expired = remaining <= 0;
@@ -110,7 +164,7 @@ public sealed partial class GameSession
         if (marks is { Locked: true } || _lockCheckAfter != 0 && (scene.InCombat || marks is { Combo: true }))
         {
             run.Log.Add(marks is { Locked: true } ? "farm.stillLocked" : "farm.targetFound");
-            ClearBossEvidence(keepPhase: true);
+            ClearBossEvidence(keepPhase: true, keepContact: _bossContact.Recent(now));
             return;
         }
         if (!expired && _reviewClock.ClearMs < required) return;
@@ -167,6 +221,18 @@ public sealed partial class GameSession
         return true;
     }
 
+    public bool CheckSpawn(Frame frame, Scene scene, RunContext run, WorldPoint site, ref int turns,
+        CancellationToken cancel)
+    {
+        if (!Foreground || !IsCurrent(frame) || scene.Mounted || scene.Transition || scene.MiniMap == null)
+            return false;
+        if (BossBar.Read(frame, bossSite: true) is { Ratio: > 0 }) return true;
+        if (!scene.InCombat && turns < 3 && MeasureFence(frame, scene, site, run, cancel).HasValue &&
+            run.Live.Pose is { } here && Foreground && IsCurrent(frame))
+            FaceBoss(scene, run, here, site, ref turns);
+        return false;
+    }
+
     public void ProbeBoss(Frame frame, Scene scene, RunContext run, WorldPoint position, ref int turns,
         bool probe, CancellationToken cancel)
     {
@@ -179,32 +245,11 @@ public sealed partial class GameSession
         if (marks.Locked)
         {
             if (!BossInView) return;
-            Act(run, scene, new(InputKind.Click, From: frame.Content.Center), _delay);
+            Act(run, scene, Settings.Bindings.CombatPress("attack", 80), _delay);
             run.Log.Add("farm.engage");
             return;
         }
         LockTarget(frame, scene, run);
-    }
-
-    private void LockTarget(Frame frame, Scene scene, RunContext run)
-    {
-        Act(run, scene, new(InputKind.Click, "middle", 60, frame.Content.Center), 330);
-        run.Log.Add("farm.acquire");
-    }
-
-    private bool AcquireInBattle(Frame frame, Scene scene, RunContext run, CancellationToken cancel)
-    {
-        if (!BossInView || !_bossFought || _bossLocked || _watchedBoss is not { } site ||
-            _station is not { Station: { } area } anchor || BossMarks(frame) is not { } marks) return false;
-        // A command cannot supply lock evidence. Only a visible star in combat can.
-        _bossLocked = marks.Locked;
-        if (_bossLocked || marks.Combo || _triedLock) return false;
-        _triedLock = true;
-        if (!MeasureFence(frame, scene, site, run, cancel).HasValue || run.Live.Pose is not { } here ||
-            !area.AtBoss(anchor.Position, here, site, _sites)) return false;
-        cancel.ThrowIfCancellationRequested();
-        LockTarget(frame, scene, run);
-        return true;
     }
 
     private DiscoveryVision? _watch;
@@ -214,7 +259,6 @@ public sealed partial class GameSession
     private long _lastTarget, _nextBarAt, _lastDecision = -1, _probeAfter, _lookAt;
     private int _lookStep;
     private int _delay;
-    private int _fightMs;
     public bool InStationBattle => _station != null && (_battleStart != 0 || _pullUntil != 0 || _rescanUntil != 0);
     public bool WatchingStation => _station != null;
     public bool EngagedOrdinary => _sawMobBar || _rescanUntil != 0;
@@ -231,7 +275,6 @@ public sealed partial class GameSession
         // A mixed station borrows a one-point route without the departure pin.
         // Its line has already configured both combat styles from the real route.
         if (route.Purpose != RoutePurpose.Mixed) _retryAfter = job.DeathRetryCount;
-        _fightMs = job.FightSeconds * 1000;
         _plan = new BattlePlan(job, route.V92Profile, route.Purpose == RoutePurpose.Mixed, route.FarmOptions?.Rotation);
         _delay = _plan.Delay;
         _ = FarmView;
@@ -348,6 +391,10 @@ public sealed partial class GameSession
         {
             observed = SkillIcons.Read(hudImage);
             visible = observed.Value.HudVisible;
+        }
+        if (_battleStart != 0 && _sequence.WatchingHud)
+        {
+            visible = _sequence.ConfirmHud(visible && observed.HasValue, frame.CapturedMs);
             if (visible && _sequence.HudVisible(frame.CapturedMs, run.NowMs))
             {
                 _absentBars = 0;
@@ -356,9 +403,13 @@ public sealed partial class GameSession
         }
         if (!visible || scene.Transition)
         {
+            _farmView?.ResetRing();
             _lowMobAt = null;
             _farmView?.ForgetSliver();
         }
+        bool panel = visible && _battleStart != 0 && _watchedBoss.HasValue && frame.CapturedMs >= _observeBossAfter &&
+            hp?.Ratio == null && !scene.Transition && BossBar.HasPanel(frame);
+        if (panel) hp ??= new BossReading(_lastBoss?.Dots ?? 0, null);
         if (WatchParty(frame, scene, run, cancel, visible, hp.HasValue)) return true;
         if (ReturningFromMob || OrdinaryStation && (run.NowMs < _releaseUntil || _walkingLock.Pending))
         {
@@ -368,11 +419,30 @@ public sealed partial class GameSession
         // Party recovery and rare sightings stay live en route. Only a confirmed
         // station owns the lock, boss evidence and attack sequence.
         if (_station == null || _plan == null) return false;
-        if (!visible && _battleStart != 0 && scene.Overlay == null && scene.Page is ("ap.world" or "ap.unknown") &&
+        if (!visible && _battleStart != 0 && !scene.Mounted && !scene.Transition &&
+            scene is { Page: "ap.world" or "ap.unknown", Overlay: null or "ap.unknown" } &&
             !scene.Hits.ContainsKey("danger") && _sequence.AwaitingHud(frame.CapturedMs, run.NowMs))
         {
+            if (_watchedBoss.HasValue && !scene.Mounted)
+            {
+                _bossContact.WaitForSkill(frame.CapturedMs);
+                SuspendBossReview(run);
+            }
             _lastTarget = run.NowMs;
             run.Status("farmShiny.waitHud");
+            return true;
+        }
+        // During a brief unknown overlay keep navigation idle and release
+        // inputs. Real dialogs, loading, recovery and long gaps use the
+        // regular interruption path and discard the contact.
+        if ((!world || scene.MiniMap == null) && _watchedBoss.HasValue && _battleStart != 0 &&
+            scene is { Page: "ap.world" or "ap.unknown", Overlay: null or "ap.unknown" } &&
+            !scene.Mounted && !scene.Hits.ContainsKey("danger") && _wipeUntil == 0 &&
+            _bossContact.Recent(frame.CapturedMs) && _bossContact.Recent(run.NowMs))
+        {
+            _lastTarget = run.NowMs;
+            SuspendBossReview(run);
+            run.Status("farm.checkBoss");
             return true;
         }
         if (!world)
@@ -382,10 +452,24 @@ public sealed partial class GameSession
             ClearBossEvidence();
             return false;
         }
-        if (_wipeUntil == 0) ReviewBoss(hp, frame, scene, run, visible, cancel);
+        // A live star can bridge a missing strip briefly. Do not move _seenAt
+        // or let time spent attacking count towards a clear screen.
+        bool lockedGap = _wipeUntil == 0 && _watchedBoss.HasValue && _battleStart != 0 &&
+            _bossFought && _bossLocked && visible && !scene.Transition && !hp.HasValue &&
+            !scene.InCombat && frame.CapturedMs - _seenAt is >= 0 and < BossOutcome.TargetGraceMs &&
+            FarmView.Prepare(frame) && FarmView.Locked;
+        if (lockedGap)
+        {
+            _sampleAt = frame.CapturedMs;
+            _reviewClock = default;
+            _reviewUntil = _lockCheckAfter = 0;
+            _faceTurns = 0;
+        }
+        else if (_wipeUntil == 0) ReviewBoss(hp, frame, scene, run, visible, cancel);
         BossInView = hp.HasValue && visible && !scene.Transition;
         if (_defeated.HasValue)
         {
+            Defense.Report(run);
             _battleStart = 0;
             ResetApproach();
             run.Release();
@@ -404,7 +488,10 @@ public sealed partial class GameSession
         }
         if (!scene.InCombat && !hp.HasValue) _previousBar = null;
         // A cracked bar or a short last segment can drop the generic enemy contour mid-fight.
-        bool continuing = _battleStart != 0 && visible && BossOutcome.Continues(hp, _bossFought, _bossLocked);
+        bool continuing = _battleStart != 0 && visible && _bossFought && !scene.Transition &&
+            (panel || hp is { Ratio: > 0 } || hp is { Dots: > 0, Ratio: null } &&
+                (_bossContact.BridgePips(frame.CapturedMs, hp, false) ||
+                 FarmView.Prepare(frame) && _bossContact.BridgePips(frame.CapturedMs, hp, FarmView.Locked)));
         // The fast scene check misses short bars. Reuse S's trough/gradient test inside
         // ordinary camps only. A boss camp retains its own death and re-lock rules.
         long now = run.NowMs;
@@ -419,7 +506,7 @@ public sealed partial class GameSession
                 LostStep(run, visible && !otherBoss && TargetAboveView ? "high" : "lost");
             else CheckStrafe(run);
         }
-        bool bar = !otherBoss && (scene.InCombat || continuing);
+        bool bar = !otherBoss && (scene.InCombat || continuing || lockedGap);
         bool inspectMob = !bar && visible && ordinary && !otherBoss;
         bool betweenSamples = inspectMob && _pullUntil == 0 && now < _nextBarAt &&
             !(_lowMobAt.HasValue && _lookStep == 2 && now >= _lookAt);
@@ -434,6 +521,21 @@ public sealed partial class GameSession
                 _slotLogged = true;
             }
         }
+        // A stationary guard can use the frames between map fixes and bar samples.
+        // Party recovery, sightings and leaving the battle still take precedence.
+        if (_watchedBoss.HasValue && _plan.Defense != RingAction.Off && _battleStart != 0 && visible && !otherBoss && !scene.Transition && _pullUntil == 0)
+        {
+            // Accept the next wind-up during the short gap after releasing guard.
+            if (now >= _defenseUntil - GuardReleaseGapMs && bar &&
+                _lastDecision != frame.Sequence && !_sequence.WatchingHud &&
+                CheckDefense(frame, scene, run, cancel)) return true;
+            if (now < _defenseUntil)
+            {
+                if (_lastDecision != frame.Sequence) ObserveBoundary(frame, scene, run, cancel);
+                _lastDecision = frame.Sequence;
+                return true;
+            }
+        }
         // The cooperative strike can replace the last sliver of a target bar.
         // Its own icon authorizes only the interaction, never an attack or a kill.
         if (visible && !otherBoss && _plan.AutoBreak && _lastDecision != frame.Sequence &&
@@ -445,7 +547,7 @@ public sealed partial class GameSession
             cancel.ThrowIfCancellationRequested();
             if (!IsCurrent(frame)) return true;
             run.Release();
-            Key(run, scene, "interact", 260);
+            Key(run, scene, "combo", 260);
             return true;
         }
         // A skipped residual-bar check says nothing about the target. Do not cancel a
@@ -498,7 +600,24 @@ public sealed partial class GameSession
         {
             if (_battleStart != 0 && ordinary && _sawMobBar && visible && !otherBoss && now - _lastTarget < 5000)
                 return ReviewOrdinary(frame, scene, run, cancel);
-            if (_battleStart != 0 && now - _lastTarget < 1600)
+            if (_battleStart != 0 && _watchedBoss.HasValue && _wipeUntil == 0 &&
+                BossOutcome.SearchAgain(now - _lastTarget, _plan.FightLimitMs(true) - (now - _battleStart)))
+            {
+                if (run.Live.Status != "farm.searchBoss")
+                {
+                    run.Release();
+                    run.Status("farm.searchBoss");
+                    run.Log.Add("farm.searchBoss", $"pips={hp?.Dots} fought={_bossFought}");
+                }
+                if (visible && !scene.Transition && !_sequence.WatchingHud && _lastDecision != frame.Sequence && IsCurrent(frame))
+                {
+                    _lastDecision = frame.Sequence;
+                    if (ObserveBoundary(frame, scene, run, cancel) && BattleLimit == StationLimit.Inside)
+                        AcquireInBattle(frame, scene, run, cancel, searching: true);
+                }
+                return true;
+            }
+            if (_battleStart != 0 && now - _lastTarget < BossOutcome.TargetGraceMs)
             {
                 StopStep(run);
                 if (visible && _lastDecision != frame.Sequence)
@@ -511,13 +630,22 @@ public sealed partial class GameSession
             if (_battleStart != 0)
             {
                 run.Release();
-                run.Log.Add("farm.leave");
+                Defense.Report(run);
+                if (_watchedBoss.HasValue)
+                {
+                    run.Log.Add("farm.bossLost",
+                        $"gap={now - _lastTarget}ms visible={visible} fought={_bossFought} pips={hp?.Dots} hp={hp?.Ratio:P1} lockSeen={_bossLocked}");
+                    BattleError = "farm.bossLost";
+                }
+                else run.Log.Add("farm.leave");
+                _bossContact = default;
                 ResetApproach();
                 _probeAfter = now;
             }
             _battleStart = 0;
             return Patrolling && visible && ProbeOrdinary(frame, scene, run, cancel);
         }
+        if (run.Live.Status == "farm.searchBoss") run.Log.Add("farm.targetFound");
         _lastTarget = now;
         if (ordinary && visible) _sawMobBar = true;
         _absentBars = 0;
@@ -526,12 +654,20 @@ public sealed partial class GameSession
             Interrupt(run, "farm.fighting");
             if (ordinary) _timing.Released(run.NowMs);
         }
+        else if (_watchedBoss.HasValue && run.Live.Status is "farm.checkBoss" or "farmShiny.waitHud" or "farm.searchBoss")
+            run.Status("farm.fighting");
         _recovering = true;
+        int fightLimit = _plan.FightLimitMs(_watchedBoss.HasValue);
         if (_battleStart == 0 || opening)
         {
             _walkingLock.Reset();
             _leftDistant = false;
-            run.Log.Add("farm.enter");
+            if (_battleStart == 0)
+            {
+                _farmView?.ResetRing();
+                Defense.Begin(_watchedBoss.HasValue ? _plan.Defense : RingAction.Off, run.NowMs);
+            }
+            run.Log.Add("farm.enter", $"limit={fightLimit / 1000}s defense={_plan.Defense}");
             _lookStep = 0;
             if (!opening) _sequence.Restart();
             if (_battleStart == 0) _battleStart = run.NowMs;
@@ -539,9 +675,10 @@ public sealed partial class GameSession
             _logNextHit = ordinary;
             _probeAfter = now;
         }
-        if (run.NowMs - _battleStart >= _fightMs)
+        if (run.NowMs - _battleStart >= fightLimit)
         {
             run.Release();
+            Defense.Report(run);
             BattleError = "farm.timeout";
             return true;
         }
@@ -563,8 +700,6 @@ public sealed partial class GameSession
             PartyHealth.Active(frame), frame.CapturedMs);
         cancel.ThrowIfCancellationRequested();
         if (!IsCurrent(frame)) return true;
-        if (_plan.DodgeRing && Dodge(image, scene, run, now)) return true;
-        if (now < _dodgeUntil) return true;
         now = run.NowMs;
         if (ordinary && _sequence.FreeToLock(now))
         {
@@ -597,11 +732,11 @@ public sealed partial class GameSession
     }
 
     internal InputAction OutputAction(BattleStep step) => step.Key is "attack" or "hold"
-        ? new(InputKind.Press, "", step.Duration)
+        ? Settings.Bindings.CombatPress("attack", step.Duration)
         : new(InputKind.Tap, step.Key switch
         {
             "E" or "Q" or "R" => Settings.Bindings["skill" + step.Key],
-            "Shift" => Settings.Bindings["sprint"], "F" => Settings.Bindings["interact"], _ => step.Key
+            "Shift" => Settings.Bindings["sprint"], "F" => Settings.Bindings["combo"], _ => step.Key
         }, step.Duration);
 
     internal static BattleStep? NextOutput(BattleSequence sequence, BattlePlan plan, BattleReading hud,

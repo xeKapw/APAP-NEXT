@@ -13,10 +13,13 @@ internal static class MuMuGuard
         return service != null;
     }
 
-    internal static async Task<T> DuringConnectAsync<T>(Func<Task<T>> connect, CancellationToken token)
+    internal static async Task<T> DuringConnectAsync<T>(Func<bool, Task<T>> connect, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (!Installed(MuMu) && !Installed(Viewer)) return await connect().ConfigureAwait(false);
+        using var parent = Process.GetCurrentProcess();
+        // The guard checks service availability; a registry probe cannot establish UU ownership.
+        int viewerPid = ViewerConsole.ServerPid(parent.SessionId);
+        if (viewerPid == 0 && !Installed(MuMu)) return await connect(false).ConfigureAwait(false);
 
         // The independent process owns both stop and restore. It watches the parent as well
         // as the normal release signal, with a final deadline in case the parent hangs.
@@ -34,11 +37,27 @@ internal static class MuMuGuard
                 $sc = [Environment]::SystemDirectory + '\sc.exe'
                 $restore = @()
                 $errors = @()
+                function Test-ViewerOwner {
+                    try {
+                        Add-Type -Namespace Apap -Name ConsoleSession -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint WTSGetActiveConsoleSessionId();'
+                        # The worker uses the workbench executable. Another instance is ambiguous.
+                        $hosts = [Diagnostics.Process]::GetProcessesByName('apap_child_session_host')
+                        if ($hosts.Length -ne 1 -or $hosts[0].SessionId -ne $parent.SessionId -or $hosts[0].HasExited -or
+                            [Diagnostics.Process]::GetProcessesByName($parent.ProcessName).Length -ne 1) { return $false }
+                        $servers = [Diagnostics.Process]::GetProcessesByName('GameViewerServer')
+                        return $servers.Length -eq 1 -and $servers[0].Id -eq {{viewerPid}} -and
+                            $servers[0].SessionId -eq $parent.SessionId -and !$servers[0].HasExited -and
+                            [Apap.ConsoleSession]::WTSGetActiveConsoleSessionId() -eq $parent.SessionId
+                    } catch { return $false }
+                }
                 try {
                     $services = [System.ServiceProcess.ServiceController]::GetServices()
                     foreach ($key in '{{MuMu}}','{{Viewer}}') {
+                        $viewer = $key -eq '{{Viewer}}'
+                        if ($viewer -and {{viewerPid}} -eq 0) { continue }
                         $s = $services | Where-Object { $_.ServiceName -eq $key }
                         if (!$s) { continue }
+                        if ($viewer -and !(Test-ViewerOwner)) { continue }
                         $s.Refresh()
                         if ($s.Status -eq 'Stopped' -or $s.Status -eq 'Paused') { continue }
                         if ($s.Status -ne 'Running') { throw "$key $($s.Status)" }
@@ -50,10 +69,11 @@ internal static class MuMuGuard
                         $s.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(6))
                     }
                     $clock = [Diagnostics.Stopwatch]::StartNew()
+                    $limit = if ($restore.ServiceName -contains '{{Viewer}}') { 480 } else { 210 }
                     [Console]::WriteLine('ready:' + ($restore.ServiceName -join ','))
                     while (!$release.WaitOne(250) -and !$parent.HasExited) {
-                        # Allow the bounded native connect (150s) and full cleanup (50s).
-                        if ($clock.Elapsed.TotalSeconds -gt 210) { throw 'guard timeout' }
+                        # Two bounded connections plus WTS, service and cleanup deadlines for UU.
+                        if ($clock.Elapsed.TotalSeconds -gt $limit) { throw 'guard timeout' }
                     }
                 } catch { $errors += $_.Exception.Message }
                 finally {
@@ -75,13 +95,16 @@ internal static class MuMuGuard
         var errors = guard.StandardError.ReadToEndAsync();
         try
         {
-            var ready = await guard.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20), token)
+            var ready = await guard.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30), token)
                 .ConfigureAwait(false);
             if (ready?.StartsWith("ready:", StringComparison.Ordinal) != true)
                 throw new IOException("session.guardStart");
             Trace.TraceInformation("Child session service guard {0}", ready);
             token.ThrowIfCancellationRequested();
-            return await connect().ConfigureAwait(false);
+            bool restoreViewer = viewerPid > 0 && ready[6..].Split(',').Contains(Viewer, StringComparer.OrdinalIgnoreCase);
+            if (restoreViewer) await ViewerConsole.WaitForExitAsync(parent.SessionId, token).ConfigureAwait(false);
+            if (guard.HasExited) throw new IOException("session.guardFailed");
+            return await connect(restoreViewer).ConfigureAwait(false);
         }
         finally
         {

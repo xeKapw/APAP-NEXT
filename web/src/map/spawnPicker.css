@@ -1,0 +1,36 @@
+.spawn-picker .editor-head { padding-block: 12px; }
+.spawn-picker .panel-section { padding: 12px 16px 6px; }
+.spawn-search { display: flex; align-items: center; gap: 6px; color: var(--sub); }
+.spawn-search input[type=search] { flex: 1; min-width: 0; }
+.spawn-picker small { line-height: 1.6; }
+.spawn-row { display: flex; align-items: center; gap: 6px; margin: 0 12px; padding: 7px 4px; border-bottom: 1px solid var(--stroke); }
+.spawn-row .fill { display: grid; justify-items: start; text-align: left; min-width: 0; }
+.spawn-row .line { max-width: 100%; font-weight: 600; }
+.spawn-row:hover { background: var(--wash); }
+.spawn-index { display: grid; place-items: center; flex: none; border-radius: 50%; border: 2px solid white;
+  box-shadow: 0 1px 4px #162b2ca3; width: 24px; height: 24px; background: #a64b10; color: white; font: 600 11px system-ui; }
+.spawn-picker .segments { width: 100%; }
+.spawn-index.boss { border-radius: 7px; background: #ad3858; }
+.map-symbol .spawn-index { width: 18px; height: 18px; font-size: 10px; border-width: 1px; }
+.spawn-row .spawn-index { box-shadow: none; }
+.point-card.spawn-tip { width: max-content; max-width: min(302px, calc(100% - 18px)); }
+.spawn-tip .point-content { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.spawn-species { display: inline-flex; align-items: center; gap: 6px; }
+.spawn-portraits { display: flex; flex-wrap: wrap; max-width: 80px; }
+.spawn-portrait { display: block; flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--muted); }
+.spawn-portrait img { display: block; width: 100%; height: 100%; border-radius: inherit; object-fit: contain; }
+.spawn-portraits .spawn-portrait { box-shadow: 0 0 0 1px var(--panel); }
+.spawn-portraits .spawn-portrait:not(:last-child) { margin-right: -8px; }
+.spawn-landing { width: 14px; height: 14px; border-radius: 50%; background: white; border: 4px solid #156aac; box-shadow: 0 0 0 2px white; }
+.spawn-matches { padding-block: 8px; }
+.spawn-matches > small { margin-inline: 16px; }
+.spawn-matches .spawn-row { padding-block: 3px; }
+.spawn-matches .line { font-size: 12px; font-weight: 500; }
+.spawn-origin { display: flex; align-items: center; gap: 10px; }
+.spawn-origin select { flex: 1; min-width: 0; }
+.spawn-picker .panel-footer { gap: 8px; padding-block: 10px; }
+.spawn-picker .panel-scroll { min-height: 60px; }
+@media (max-height: 700px) {
+  .spawn-picker .panel-footer, .spawn-picker .panel-section { gap: 5px; padding-block: 6px; }
+  .spawn-picker .panel-footer small { font-size: 11px; }
+}

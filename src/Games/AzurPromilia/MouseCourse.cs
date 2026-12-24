@@ -23,6 +23,15 @@ public sealed class MouseCourse
     internal bool InitialArrow { get; private set; }
     internal bool RecheckFlight { get; private set; }
 
+    // Scale Movement's turn-without-motion limit when learned ppd narrows the per-turn angular reach.
+    public static int TurnLimit(double pixelsPerDegree)
+    {
+        if (!double.IsFinite(pixelsPerDegree) || pixelsPerDegree <= 0) return 10;
+        double maxDegPerTurn = Geometry.MaxTurnPixels / pixelsPerDegree;
+        if (!double.IsFinite(maxDegPerTurn) || maxDegPerTurn <= 0) return 10;
+        return Math.Clamp((int)Math.Ceiling(360.0 / maxDegPerTurn), 10, 18);
+    }
+
     public void Reset(bool keep)
     {
         InitialArrow = RecheckFlight = false;

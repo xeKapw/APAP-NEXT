@@ -4,15 +4,15 @@ import type { Atlas, Discovery, HistoryGroup, HistoryRow, Home, Job, ReviewState
 import { message, t } from './text'
 import { notify, report } from './ui'
 import { usePatrol, useToday } from './map/usePatrol'
+import { scanStart } from './map/patrolTime'
 import { initialPlans, savePlans } from './workflowMemory'
 import { appendJobs, type Library } from './workflowPlan'
 import { routesFor } from './routes'
-import { hiddenFeatures, visibleFeature } from './visibility'
 import { useFarmShiny } from './useFarmShiny'
 import { useReadiness } from './useReadiness'
 
 export type Page = 'farm_shiny' | 'farm' | 'dailyChests' | 'tools' | 'plugins' | 'home' | 'session' | 'map' | 'editor' | 'workflow' | 'history' | 'workshop' | 'settings' | 'diagnostics'
-export type Preferences = 'device' | 'keys' | 'map' | 'general'
+export type Preferences = 'device' | 'keys' | 'map' | 'general' | 'storage'
 export type HistoryTab = 'history' | 'discoveries'
 export type Highlight = { row: Pick<HistoryRow, "mapId" | "routeId"> & { emptyMap?: boolean }; track: TrackPage[]; plans: SavedPlan[]; loaded: boolean }
 type DiscoveryTarget = { group?: 'patrol' | 'farm'; mapId?: string; mark?: Discovery }
@@ -71,7 +71,7 @@ export function useWorkspaceState() {
   const [starting, setStarting] = useState(false)
   const [historyTarget, setHistoryTarget] = useState<{ group: HistoryGroup; id?: number }>({ group: 'patrol' })
   const [highlight, setHighlight] = useState<Highlight>()
-  const [editRequest, setEditRequest] = useState<{ id: string; shiny?: boolean }>()
+  const [editRequest, setEditRequest] = useState<{ id: string; shiny?: boolean; pick?: boolean }>()
   const [downloadingMap, setDownloadingMap] = useState('')
   const [mapDialog, showMapDialog] = useState<'import' | 'calibrate' | 'download'>()
   const [draftChanged, setDraftChanged] = useState(false)
@@ -81,7 +81,7 @@ export function useWorkspaceState() {
   const previous = useRef(new Map<string, string>())
   const patrol = usePatrol(home)
   const farmShiny = useFarmShiny(home)
-  const today = useToday(!!home && (page === 'home' || page === 'map' || page === 'farm' || (page === 'history' && historyTab === 'discoveries')), markRevision,
+  const today = useToday(!!home && (page === 'home' || page === 'map' || page === 'farm' || page === 'farm_shiny' || (page === 'history' && historyTab === 'discoveries')), markRevision,
     page === 'history' && historyTab === 'discoveries' && allDates, home?.settings.gameLocale === 'ja-JP')
 
   useEffect(() => {
@@ -109,7 +109,7 @@ export function useWorkspaceState() {
   }
   function showDiscoveries(mapId?: string, mark?: Discovery) {
     setDiscoveryTarget({ mapId, mark, group: (mark ? mark.farm : page === 'farm') ? 'farm' : 'patrol' })
-    setAllDates(!!mark && Date.parse(mark.time) < new Date().setHours(0, 0, 0, 0))
+    setAllDates(!!mark && Date.parse(mark.time) < scanStart())
     setHistoryTab('discoveries')
     setHighlight(undefined)
     go('history')
@@ -118,7 +118,7 @@ export function useWorkspaceState() {
     refreshMarks(n => n + 1)
     showDiscoveries(discovery.mapId, discovery)
   }
-  const edit = (id: string) => { setEditRequest({ id, shiny: page === 'farm_shiny' }); go('editor') }
+  const edit = (id: string, pick = false) => { setEditRequest({ id, shiny: page === 'farm_shiny', pick }); go('editor') }
   async function refreshRoutes(routeId?: string) {
     const routes = await request('routes')
     setHome(prev => prev && { ...prev, routes })
@@ -187,7 +187,7 @@ export function useWorkspaceState() {
     catch { return [] }
   })
   const japanese = home?.settings.gameLocale === 'ja-JP'
-  const disabledPlugins = [...hiddenFeatures, ...userDisabled]
+  const disabledPlugins = userDisabled
   async function switchJapanese(enabled: boolean) {
     if (settingsEdits || savingSettings || starting) throw new Error('jp.saveFirst')
     setSavingSettings(true)
@@ -200,13 +200,11 @@ export function useWorkspaceState() {
     } finally { setSavingSettings(false) }
   }
   function go(next: Page) {
-    if (!visibleFeature(next)) return
     if (next !== 'session') setSessionLogin(false)
     if (next !== 'history') setHighlight(undefined)
     setPage(disabledPlugins.includes(next === 'map' ? 'patrol' : next) ? 'plugins' : next)
   }
   function togglePlugin(kind: string) {
-    if (!visibleFeature(kind)) return
     const next = userDisabled.includes(kind) ? userDisabled.filter(k => k !== kind) : [...userDisabled, kind]
     setDisabled(next)
     try { localStorage.setItem('apap.disabledPlugins', next.join(',')) } catch { /* Session only */ }

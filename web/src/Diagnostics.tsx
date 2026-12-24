@@ -1,18 +1,48 @@
 import { useEffect, useState } from 'react'
-import { Archive, Camera, Copy, FileText, FolderOpen, LoaderCircle, RefreshCw } from 'lucide-react'
+import { Archive, Camera, CircleAlert, CircleCheck, Copy, FileText, FolderOpen, LoaderCircle, RefreshCw, TriangleAlert } from 'lucide-react'
 import { desktop, receive, request, useActive, useSnapshot } from './bridge'
-import { Frame, Logs, Progress, StateTag } from './Jobs'
-import { elapsed, pointLabel, t } from './text'
-import { Caption, Dialog, Fact, Field, IconButton, notify, Switch, useAction } from './ui'
+import { Frame, Progress, StateTag } from './Jobs'
+import { HistoryLogs, Logs } from './Logs'
+import type { Snapshot } from './model'
+import { elapsed, pointLabel, t, time } from './text'
+import { Caption, Dialog, Fact, Field, IconButton, Loading, notify, Segments, Switch, useAction } from './ui'
 import { useWorkspace } from './workspace'
 import './diagnostics.css'
 
+function ExecutionLogs() {
+  const live = useSnapshot()
+  const [paused, setPaused] = useState<Pick<Snapshot, 'logs' | 'logIssues' | 'logSession' | 'logFocus'>>()
+  const data = paused ?? live
+  if (desktop && !data) return <Loading />
+  const focus = data?.logFocus
+  const Icon = !focus ? CircleCheck : focus.level === 'error' ? CircleAlert : TriangleAlert
+  return <>
+    {data && <section className={'panel panel-section issue-summary copy event-' + (focus?.level ?? 'clear')}>
+      <Icon size={23} aria-hidden="true" />
+      <div>
+        <div className="caption">
+          <h2>{focus ? t('diagnostics.' + focus.level) + ' · ' + t(focus.key) : t('diagnostics.clear')}</h2>
+          {focus && <time>{time(focus.time, true)}</time>}
+          <button className="button compact" aria-pressed={!!paused} onClick={() => setPaused(paused ? undefined : {
+            logs: data.logs, logSession: data.logSession, logIssues: data.logIssues, logFocus: data.logFocus,
+          })}>{t(paused ? 'logs.resume' : 'logs.pause')}</button>
+        </div>
+        <p>{t(focus ? focus.hint ?? 'hint.check' : 'diagnostics.clearHelp')}</p>
+        {focus && <details>
+          <summary>{t('diagnostics.code')}</summary>
+          <small>{focus.key} {focus.detail}</small>
+        </details>}
+      </div>
+    </section>}
+    <Logs sessionLines={data?.logSession} lines={data?.logs} issues={data?.logIssues} />
+  </>
+}
+
 function Export() {
-  const { home, saveSettings, savingSettings } = useWorkspace()
   const { run, busy } = useAction()
-  const active = useActive()
   const [images, setImages] = useState(15)
-  return <section className="panel stack panel-section">
+  const [saved, setSaved] = useState('')
+  return <section className="panel stack panel-section feedback-panel">
     <Caption>{t('diagnostics.title')}</Caption>
     <p>{t('diagnostics.text')}</p>
     <Field label={t('diagnostics.frames')} help={images > 0 ? t('diagnostics.privacy') : undefined}>
@@ -24,16 +54,16 @@ function Export() {
     </Field>
     <button className="button primary" disabled={!desktop || busy} onClick={() => run(async () => {
       const result = await request('diagnostics', { images })
-      if (result) notify(t(result.complete ? 'common.exported' : 'diagnostics.partial', { path: result.path }))
+      if (result) setSaved(t(result.complete ? 'diagnostics.saved' : 'diagnostics.partial', { path: result.path }))
     })}><Archive size={16} />{t('diagnostics.export')}</button>
-    <button className="button" disabled={!desktop || busy} onClick={() => run(() => request('openExports'))}>
-      <FolderOpen size={16} />{t('diagnostics.openExports')}
-    </button>
-    <small>{t('diagnostics.retention')}</small>
-    <Switch label={t('diagnostics.dev')} help={t(active ? 'settings.running' : 'diagnostics.devNote')} disabled={!home || busy || active || savingSettings}
-      checked={!!home?.settings.developer} onChange={developer => {
-        if (home) void run(() => saveSettings({ ...home.settings, developer }))
-      }} />
+    {saved && <small role="status" className="copy">{saved}</small>}
+    <div className="feedback-stop">
+      <p>{t('diagnostics.shortcut')}</p>
+      <small>{t('diagnostics.retention')}</small>
+      <button className="link" disabled={!desktop || busy} onClick={() => run(() => request('openExports'))}>
+        <FolderOpen size={16} />{t('diagnostics.openExports')}
+      </button>
+    </div>
   </section>
 }
 
@@ -60,7 +90,8 @@ export function ThirdParty() {
 }
 
 function Versions() {
-  const { home } = useWorkspace()
+  const { home, saveSettings, savingSettings } = useWorkspace()
+  const active = useActive()
   const { run, busy } = useAction()
   return <section className="panel panel-section stack">
     <Caption>{t('diagnostics.version')}</Caption>
@@ -73,6 +104,10 @@ function Versions() {
     <button className="button" disabled={busy || !desktop} onClick={() => run(() => request('openData'))}>
       <FolderOpen size={16} />{t('diagnostics.openData')}
     </button>
+    <Switch label={t('diagnostics.dev')} help={t(active ? 'settings.running' : 'diagnostics.devNote')}
+      disabled={!home || busy || active || savingSettings} checked={!!home?.settings.developer} onChange={developer => {
+        if (home) void run(() => saveSettings({ ...home.settings, developer }))
+      }} />
     <ThirdParty />
   </section>
 }
@@ -121,15 +156,17 @@ function Overview() {
       <CapturePanel />
       <div className="stat-grid">
         <Fact label={t('diagnostics.run')}>{data?.runId || null}</Fact>
-        <Fact label={t('task.screen')}>{data && t(data.page)}</Fact>
-        <Fact label={t('task.overlay')}>{data && (data.overlay ? t(data.overlay) : t('task.noObstacle'))}</Fact>
+        <Fact label={t('task.screen')}>{data && t(data.pageCurrent ? data.page : 'vision.pending')}</Fact>
+        <Fact label={t('diagnostics.overlay')}>{data?.pageCurrent ? t(data.overlay || 'task.noObstacle') : null}</Fact>
         <Fact label={t('task.status')}>{data && t(data.status)}</Fact>
-        <Fact label={t('diagnostics.time')}>{data && elapsed(data.frameAgeMs)}</Fact>
+        <Fact label={t('diagnostics.time')}>{data && data.frameAgeMs >= 0 ? elapsed(data.frameAgeMs) : null}</Fact>
       </div>
     </div>
     <div className="diag-overview stats">
       <div className="stat-grid">
         <h3>{t('diagnostics.device')}</h3>
+        <Fact label={t('diagnostics.stream')}>{device && t(device.state)}</Fact>
+        <Fact label={t('diagnostics.preferred')}>{home && t('capture.' + home.settings.device.capture)}</Fact>
         <Fact label={t('diagnostics.client')}>{device?.width ? t('unit.pixels', { width: device.width, height: device.height }) : null}</Fact>
         <Fact label={t('diagnostics.capture')}>{device?.windowId && device.capture ? t('capture.' + device.capture) : null}</Fact>
         <Fact label={t('diagnostics.fps')}>{device && t('diagnostics.rate', { n: device.fps.toFixed(1) })}</Fact>
@@ -143,7 +180,7 @@ function Overview() {
         <Fact label={t('task.direction')}>{angle(data?.headingDeg)}</Fact>
         <Fact label={t('task.camera')}>{angle(data?.cameraDeg)}</Fact>
         <Fact label={t('diagnostics.cameraSource')}>{data?.cameraSource && t('diagnostics.camera.' + data.cameraSource)}</Fact>
-        <Fact label={t('task.confidence')}>{data?.pose && t('unit.pct', { n: Math.round(data.confidence * 100) })}</Fact>
+        <Fact label={t('diagnostics.accuracy')}>{data?.pose && t('unit.pct', { n: Math.round(data.confidence * 100) })}</Fact>
         <Fact label={t('diagnostics.hotkey')}>{home?.sessionChild ? t('session.key') : device && (device.hotkeyReady ? home?.settings.device.stopKey : t('diagnostics.noKey'))}</Fact>
       </div>
     </div>
@@ -151,10 +188,19 @@ function Overview() {
 }
 
 export default function Diagnostics() {
+  const [tab, setTab] = useState('execution')
   return <div className="page">
-    <div className="split fill">
-      <div className="stack page-scroll"><Overview /><Logs /></div>
-      <div className="stack page-scroll"><Export /><Versions /></div>
+    <div className="toolbar">
+      <Segments label={t('nav.logs')} items={['execution', 'history', 'runtime'].map(key => ({ key, title: t('logs.' + key) }))}
+        value={tab} onChange={setTab} />
+    </div>
+    <div key={tab} className="page-scroll fill stack diagnostic-page">
+      {tab === 'execution' && <ExecutionLogs />}
+      {tab === 'history' && <HistoryLogs />}
+      {tab === 'runtime' && <div className="diagnostic-grid">
+        <Overview />
+        <div className="stack"><Export /><Versions /></div>
+      </div>}
     </div>
   </div>
 }

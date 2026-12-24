@@ -12,6 +12,7 @@ internal sealed class BossCamp(Waypoint anchor, WorldPoint site, string subject,
     public string Subject => subject;
     public int End => end;
     public bool Reached { get; set; }
+    public bool FreshKill { get; set; }
     public int Kills;
     public int Turns;
     public long NextProbe;
@@ -35,7 +36,7 @@ internal sealed class BossCamp(Waypoint anchor, WorldPoint site, string subject,
 
     public Waypoint ReturnPoint()
     {
-        bool inside = !OutsideSoft(site) && !FarmStation.Outside(Area.Outer, Area.Hard, anchor.Position, site);
+        bool inside = !OutsideSoft(site) && !Area.OutsideHard(anchor.Position, site);
         return inside ? new(site.X, site.Y, Radius: 6, Layer: anchor.Layer)
             : new(anchor.X, anchor.Y, Radius: anchor.Radius, Layer: anchor.Layer);
     }

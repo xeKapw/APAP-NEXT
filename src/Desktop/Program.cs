@@ -10,6 +10,13 @@ internal static class Program
     private static readonly string Content = Path.Combine(AppContext.BaseDirectory, "content");
     public static string Text(string key) => _words.GetValueOrDefault(key, key);
 
+    internal static void LoadText()
+    {
+        _words = JsonFile.Read<Dictionary<string, string>>(Path.Combine(Content, "ui", "engine-zh.json"));
+        foreach (var entry in JsonFile.Read<Dictionary<string, string>>(Path.Combine(Content, "ui", "zh-CN.json")))
+            _words.TryAdd(entry.Key, entry.Value);
+    }
+
     [STAThread]
     public static int Main(string[] args)
     {
@@ -17,17 +24,40 @@ internal static class Program
         int index = Array.IndexOf(args, "--data");
         if (index >= 0 && index + 1 < args.Length) data = Path.GetFullPath(args[index + 1]);
         bool child = args.FirstOrDefault() == "--next-child";
-        if (!child && Elevation.RelaunchIfNeeded(data, index >= 0 && index + 1 < args.Length)) return 0;
+        bool restart = args.FirstOrDefault() == "--wait-parent";
+        if (!restart && !child && Elevation.RelaunchIfNeeded(data, index >= 0 && index + 1 < args.Length)) return 0;
         try
         {
-            _words = JsonFile.Read<Dictionary<string, string>>(Path.Combine(Content, "ui", "engine-zh.json"));
-            foreach (var entry in JsonFile.Read<Dictionary<string, string>>(Path.Combine(Content, "ui", "zh-CN.json")))
-                _words.TryAdd(entry.Key, entry.Value);
             if (child) return SessionRpc.WorkerAsync(args, data, Content).GetAwaiter().GetResult();
+            LoadText();
+            if (restart)
+            {
+                if (args.Length != 4 || index != 2 || !int.TryParse(args[1], out int pid) || pid <= 0) return 1;
+                try
+                {
+                    using var parent = System.Diagnostics.Process.GetProcessById(pid);
+                    if (!parent.WaitForExit(60000))
+                    {
+                        MessageBox.Show(Text("session.restartTimeout"), Text("app.title"));
+                        return 1;
+                    }
+                }
+                catch (ArgumentException) { /* Already exited. */ }
+            }
             using var single = new Mutex(true, @"Global\ApapNext.Workbench", out bool first);
             using var legacy = new Mutex(true, @"Local\ApapNext.Workbench", out bool localFirst);
+            const string activation = @"Local\ApapNext.Workbench.Activate";
             if (!first || !localFirst)
             {
+                try
+                {
+                    if (EventWaitHandle.TryOpenExisting(activation, out var signal))
+                    {
+                        using (signal) signal.Set();
+                        return 0;
+                    }
+                }
+                catch (UnauthorizedAccessException) { }
                 MessageBox.Show(Text("app.duplicate"), Text("app.title"));
                 return 0;
             }
@@ -39,7 +69,20 @@ internal static class Program
                 controller.Fault(error.Exception);
             };
             controller.Start();
-            return app.Run();
+            using var restore = new EventWaitHandle(false, EventResetMode.AutoReset, activation);
+            var listener = ThreadPool.RegisterWaitForSingleObject(restore, (_, _) =>
+            {
+                app.Dispatcher.InvokeAsync(() =>
+                {
+                    if (app.MainWindow is not Shell { IsVisible: true } window) return;
+                    if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+                    var target = app.Windows.OfType<Window>().FirstOrDefault(w =>
+                        w.Owner == window && w.IsVisible && w.IsEnabled) ?? window;
+                    target.Activate();
+                });
+            }, null, Timeout.Infinite, false);
+            try { return app.Run(); }
+            finally { listener.Unregister(null); }
         }
         catch (Exception error)
         {
@@ -56,6 +99,7 @@ internal sealed partial class Shell : Window
     private readonly SessionRpc? _remote;
     private readonly SessionController _controller;
     private readonly CancellationTokenSource _closing = new();
+    private MapOverlay? _map;
     private static string T(string key) => Program.Text(key);
 
     public Shell(SessionController controller, Workbench? workspace, SessionRpc? remote)
@@ -63,11 +107,6 @@ internal sealed partial class Shell : Window
         _controller = controller;
         _remote = remote;
         _workspace = workspace;
-        if (workspace != null) Loaded += (_, _) =>
-        {
-            new MapOverlay(workspace).Attach(this);
-            new CombatOverlay(workspace).Attach(this);
-        };
         Title = T("app.title");
         var logo = new DrawingGroup();
         using (var draw = logo.Open())
@@ -90,12 +129,16 @@ internal sealed partial class Shell : Window
             Text = Title, FontSize = 20, FontWeight = FontWeights.SemiBold, Foreground = Brushes.SeaGreen,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
         };
-        Loaded += async (_, _) => await OpenWeb();
-        Closed += (_, _) =>
+        Loaded += async (_, _) =>
         {
-            _workspace?.Stop();
-            _closing.Cancel();
-            _web?.Dispose();
+            if (_closing.IsCancellationRequested) return;
+            if (workspace != null)
+            {
+                _map = new MapOverlay(workspace);
+                _map.Attach(_closing.Token);
+                new CombatOverlay(workspace).Attach(_closing.Token);
+            }
+            await OpenWeb();
         };
     }
 

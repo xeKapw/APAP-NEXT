@@ -6,6 +6,7 @@ export type ReliefData = {
   mapId: string; mapVersion?: string | null; width: number; height: number; cols: number; rows: number; decimeters: string
   tiers: Record<string, 'minor' | 'elite' | 'world'>
   teleports: (KiboSite & { landing?: Point; landingAltitude?: number })[]
+  bossStarts?: (KiboSite & { landing: Point; landingAltitude: number })[]
 }
 
 export function reliefKey(atlas: Atlas) {
@@ -30,9 +31,11 @@ export async function localRelief(atlas: Atlas, data: ReliefData) {
 export function projectRelief(atlas: Atlas, data: ReliefData, local?: Int16Array) {
   if (data.mapId !== atlas.id || atlas.width !== data.width || atlas.height !== data.height) return
   const mpp = atlas.metersPerPixel
-  const teleports = data.teleports.map(site => ({ ...site, x: site.x * mpp, y: site.y * mpp, z: site.altitude,
-    landing: site.landing && { x: site.landing.x * mpp, y: site.landing.y * mpp } }))
-  const markers = { mapId: data.mapId, teleports, tiers: data.tiers, unitsPerMeter: atlas.unitsPerMeter ?? 1 }
+  const project = (site: ReliefData['teleports'][number]) => ({ ...site, x: site.x * mpp, y: site.y * mpp, z: site.altitude,
+    landing: site.landing && { x: site.landing.x * mpp, y: site.landing.y * mpp } })
+  const teleports = data.teleports.map(project)
+  const starts = [...teleports, ...(data.bossStarts ?? []).map(project)]
+  const markers = { mapId: data.mapId, teleports, starts, tiers: data.tiers, unitsPerMeter: atlas.unitsPerMeter ?? 1 }
   // Bundled v1 grids omit mapVersion. Catalogue markers are independent of the grid.
   if ((data.mapVersion ?? '1') !== atlas.version) return { ...markers, mapVersion: undefined, elevation: () => undefined }
   const raw = atob(data.decimeters)

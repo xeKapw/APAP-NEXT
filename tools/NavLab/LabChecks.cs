@@ -46,7 +46,7 @@ internal static class LabChecks
             var pins=terrain.PinCandidates(offset,null).Take(2).ToArray();
             Require(pins.Length==2 && pins[0].Point==offset && pins[0].InPlace && !pins[1].InPlace &&
                 pins[1].Point.DistanceTo(offset)>=5.99,"Prioritize exact player position, then nearby pad");
-            Require(!terrain.PinCandidates(pos,205).First().InPlace,"No in-place flag under a roof");
+            Require(!terrain.PinCandidates(pos,205).First().InPlace,"Prefer nearby clear ground at the mushroom edge");
             Require(!terrain.PinCandidates(new(913.25,353.55),null).Any(x=>x.InPlace),
                 "Single surface with a tall obstruction is not a reliable flag height");
             Require(terrain.Landing(terrain.CellAt(pad))==candidate && terrain.Approach(pad,pad,candidate.Height+10)
@@ -156,7 +156,7 @@ internal static class LabChecks
         Require(Altitude.Estimate(165,31,30,1,true).Status=="invalid","Impossible range");
         Require(Altitude.Estimate(165,30,31,1,true).Status=="unstable","Poor angle");
         var (launch,hover)=LaunchTiming.Timings(900,2);
-        Require(launch==2 && Math.Abs(hover-launch-3/8.74)<.001,"Hover correction");
+        Require(launch==2 && Math.Abs(hover-launch-.7)<.001,"Hover correction");
         Compare(m,grid);
         foreach(var tp in m.Teleports)
         {

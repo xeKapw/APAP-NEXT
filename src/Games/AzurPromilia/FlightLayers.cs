@@ -10,7 +10,7 @@ public sealed record FlightBand(double Start, double End, double[] Heights, doub
 internal sealed class FlightLayers(Func<WorldPoint, WorldPoint> scene, Func<WorldPoint, TerrainColumn> column)
 {
     // Distance to a walkable upper surface is only a proxy for headroom.
-    private const double UpperMargin = 12;
+    internal const double UpperMargin = 12;
     private const double OverMargin = 8;
     // The navigation baker filters tree cylinders taller than 75 scene metres.
     private const double MaxTreeHeight = 75;
@@ -86,17 +86,19 @@ internal sealed class FlightLayers(Func<WorldPoint, WorldPoint> scene, Func<Worl
         // Without an exit anchor the final stack retains its upper surface.
     }
 
-    private static int Follow(Span from, int level, Span to)
+    private static int Follow(Span from, int level, Span to) =>
+        Follow(from.Cell, from.Terrain.Layers[level], level, to.Cell, to.Terrain.Layers);
+
+    internal static int Follow(Cell from, Layer source, int level, Cell to, Layer[] layers)
     {
-        if (from.Cell == to.Cell) return level;
-        int dir = Array.IndexOf(Cell.Steps, new Cell(to.Cell.X - from.Cell.X, to.Cell.Z - from.Cell.Z));
+        if (from == to) return level;
+        int dir = Array.IndexOf(Cell.Steps, new Cell(to.X - from.X, to.Z - from.Z));
         if (dir < 0) return -1;
-        var source = from.Terrain.Layers[level];
         int next = source.Target(dir);
-        if ((uint)next < to.Terrain.Layers.Length && to.Terrain.Layers[next].Kind >= 3) return next;
+        if ((uint)next < layers.Length && layers[next].Kind >= 3) return next;
         // Water has no walking edges. Require a measured water surface in adjacent
         // cells at shore level. Never bridge a missing cell or two unlinked land faces.
-        return Array.FindIndex(to.Terrain.Layers, l => (source.Kind == 1 || l.Kind == 1) &&
+        return Array.FindIndex(layers, l => (source.Kind == 1 || l.Kind == 1) &&
             Surface(l) && Math.Abs(source.Height - l.Height) <= 1);
     }
 
@@ -192,9 +194,9 @@ internal sealed class FlightLayers(Func<WorldPoint, WorldPoint> scene, Func<Worl
             var p = points[i];
             double seconds = p.AltitudeSeconds;
             double length = i + 1 < points.Length ? atlas.DistanceMeters(p.Position, points[i + 1].Position) : 0;
-            double next = z + (p.HoldMeters ?? FlightSpeed.Meters(seconds, p.AltitudeMode));
+            double next = z + (p.HoldMeters ?? FlightSpeed.ReferenceMeters(seconds, p.AltitudeMode));
             double At(double d) => p.AltitudeMode != AltitudeMode.Smooth || d >= distance + length ? next :
-                z + FlightSpeed.Meters(Math.CopySign(Math.Clamp((d - distance) / FlightSpeed.ForwardAtReference,
+                z + FlightSpeed.ReferenceMeters(Math.CopySign(Math.Clamp((d - distance) / FlightSpeed.ForwardAtReference,
                     0, Math.Abs(seconds)), seconds), AltitudeMode.Smooth);
             for (int j = Find(distance); j < bands.Count && bands[j].Start <= distance + length + 1e-7; j++)
             {

@@ -16,11 +16,6 @@ public sealed partial class AppUpdate
     private static readonly string BuildStage = typeof(AppUpdate).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
         .Single(a => a.Key == "ReleaseStage").Value!;
     public static string BuildTag(Version version) => (BuildStage == "stable" ? "v" : BuildStage + "-v") + version.ToString(3);
-    private static readonly HttpClient Client = new()
-    {
-        DefaultRequestHeaders = { { "User-Agent", "APAP-NEXT" } },
-        MaxResponseContentBufferSize = 4 * 1024 * 1024
-    };
     private readonly object _gate = new();
     private AppRelease? _release;
     private CancellationTokenSource? _download;
@@ -37,6 +32,8 @@ public sealed partial class AppUpdate
 
     public AppUpdate(string root)
     {
+        _proxyFile = Path.Combine(root, "update-proxy.json");
+        _proxy = LoadProxy(_proxyFile);
         _previewFile = Path.Combine(root, "allow-preview-updates.flag");
         _allowPreview = File.Exists(_previewFile);
         _disableAutoFile = Path.Combine(root, "disable-update-check.flag");
@@ -77,7 +74,7 @@ public sealed partial class AppUpdate
     public object Status()
     {
         lock (_gate) return new { State = _state, AllowPreview = _allowPreview, AutoCheck = _autoCheck, Release = _release, Bytes = Interlocked.Read(ref _bytes),
-            Sources, Source = _source, LatencyMs = _latency, BytesPerSecond = _speed, Switches = _switches };
+            Proxy = _proxy, Sources, Source = _source, LatencyMs = _latency, BytesPerSecond = _speed, Switches = _switches };
     }
 
     public static AppRelease? SelectRelease(JsonElement releases, Version current, bool allowPreview = false, string currentStage = "stable")
@@ -128,7 +125,8 @@ public sealed partial class AppUpdate
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
             timeout.CancelAfter(TimeSpan.FromSeconds(15));
-            var latest = await FindReleaseAsync(current, _allowPreview, timeout.Token);
+            using var client = _proxy.Open();
+            var latest = await FindReleaseAsync(client, current, _allowPreview, timeout.Token);
             lock (_gate)
             {
                 _release = latest;
@@ -138,9 +136,10 @@ public sealed partial class AppUpdate
         }
         catch (Exception ex)
         {
+            string key = ex is HttpRequestException or OperationCanceledException ? _proxy.Failure(ex, "update.checkFailed") : "update.checkFailed";
             lock (_gate) _state = _zip != null ? "ready" : _release != null ? "available" : "idle";
             if (ex is DataError) throw;
-            throw new DataError("update.checkFailed", ex);
+            throw new DataError(key, ex);
         }
     }
 
@@ -173,8 +172,9 @@ public sealed partial class AppUpdate
             var drive = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(zip))!);
             if (drive.IsReady && drive.AvailableFreeSpace - 16 * 1024 * 1024 < release.Size) throw new DataError("update.space");
             var token = stop.Token;
-            var digest = await ReadDigestAsync(release, token);
-            await TransferAsync(release with { Digest = digest }, source, part, token);
+            using var client = _proxy.Open();
+            var digest = await ReadDigestAsync(client, release, token);
+            await TransferAsync(client, release with { Digest = digest }, source, part, token);
             token.ThrowIfCancellationRequested();
             File.Move(part, zip, true);
             lock (_gate)
@@ -186,7 +186,7 @@ public sealed partial class AppUpdate
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {
-            throw new DataError("update.hashMissing", ex);
+            throw new DataError(_proxy.Failure(ex, "update.hashMissing"), ex);
         }
         finally
         {

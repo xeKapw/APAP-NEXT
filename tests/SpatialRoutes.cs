@@ -105,7 +105,7 @@ internal static partial class Program
         }
         Check(!legacy.PreviewOnly && legacy.Points[1] is { AltitudeSeconds: -2, Altitude: 100, Vertical: null },
             "legacy time and recorded height retain independent meanings");
-        var longHold = air with { AltitudeSeconds = -65, HoldMeters = FlightSpeed.Meters(-65, AltitudeMode.Stop), AltitudeMode = AltitudeMode.Stop };
+        var longHold = air with { AltitudeSeconds = -65, HoldMeters = FlightSpeed.ReferenceMeters(-65, AltitudeMode.Stop), AltitudeMode = AltitudeMode.Stop };
         Check(RoundTrip(migrated with { Points = [takeoff, longHold] }).Points[1].AltitudeSeconds == -65,
             "long signed meter commands survive validation and serialization");
         foreach (var invalid in new Route[] {

@@ -4,6 +4,16 @@ import { departures, setDeparture, currentDeparture } from '../src/map/departure
 
 const tp = {id:'node', label:'node', x:7, y:8,teleportable:true}
 
+test('boss landings from the map take priority over duplicate route origins and never become regular nodes',()=>{
+  const boss = {...tp,kind:'boss',id:'b',landing:{x:27,y:24},landingAltitude:166}
+  const items = departures([boss,{...boss,id:'missing',landing:undefined},{...boss,id:'minor',teleportable:false}],
+    [{mapId:'felis',mapVersion:'1',bossStart:{x:28,y:24,bossName:'old',teleport:{x:7,y:8}}}], 'felis','1')
+  assert.equal(items.length,1)
+  const first = setDeparture({farmVersion:1,points:[]},items[0]).points[0]
+  assert.deepEqual([first.x,first.y,first.height,first.bossName,first.bossLocale],[27,24,166,'node','zh-CN'])
+  assert.deepEqual(first.teleport,{x:7,y:8})
+})
+
 test('XYZ launch uses landing height once and leaves later targets unchanged', () => {
   const [entry] = departures([{...tp,landing:{x:10,y:20},landingAltitude:288.9}],[])
   const route = {spatialVersion:1,flight:true,points:[]}

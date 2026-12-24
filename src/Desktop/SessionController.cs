@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Windows;
-using System.Windows.Controls;
 using Apap.Windows;
 
 namespace Apap.Desktop;
@@ -10,6 +9,7 @@ namespace Apap.Desktop;
 internal sealed class SessionController(string root, string content)
 {
     public string Root => root;
+    private readonly string _logSession = LogRetention.NewSession(DateTimeOffset.UtcNow);
     private static string T(string key) => Program.Text(key);
     private readonly Application _app = Application.Current;
     private Shell? _shell;
@@ -17,19 +17,45 @@ internal sealed class SessionController(string root, string content)
     private IDisposable? _lease;
     private volatile SessionRpc? _remote;
     private volatile ChildHost? _host;
-    private Process? _started;
+    private SessionPeer? _started;
     private int _childId;
     private Shell? _closingShell;
     private CancellationTokenSource? _transition;
     private bool _quitting;
+    private bool _closeQueued;
+    internal string EnvironmentInfo { get; set; } = "";
     private bool _lost;
+    private string? _loss;
+    private long _connectedAt;
+    private string? _cleanup;
+    private string? _connection;
     private readonly SemaphoreSlim _viewGate = new(1, 1);
-    private bool _reserved;
+    private enum Preview { ReadOnly, Reserved, Interactive }
+    private Preview _preview;
+
+    internal Task<GameVolume?> VolumeAsync(Shell shell, GameVolume? change, CancellationToken cancel)
+    {
+        if (shell != _shell || _remote == null || _host is not { } host || _transition != null)
+            throw new DataError("session.disconnected");
+        return host.VolumeAsync(change, cancel);
+    }
+
+    private async Task RecordAsync(string detail, bool failure)
+    {
+        if (_local != null) { _local.RecordSession(detail, failure); return; }
+        // Final application exit, after the backend has flushed and released its lease.
+        await Task.Run(() =>
+        {
+            using var ownership = SessionRpc.LockData(root);
+            using var log = new RecentLog(Path.Combine(root, "records", "logs"), _logSession);
+            log.Add("session.event", detail, failure);
+        });
+    }
 
     public void Start()
     {
         _lease = SessionRpc.LockData(root);
-        _local = new Workbench(root, content, T);
+        _local = new Workbench(root, content, T, logSession: _logSession);
         OpenShell();
     }
 
@@ -40,9 +66,16 @@ internal sealed class SessionController(string root, string content)
         shell.Closing += (_, e) =>
         {
             if (shell == _closingShell) { e.Cancel = true; return; }
-            if (shell != _shell || _remote == null || _lost || _quitting) return;
+            if (shell != _shell) return;
             e.Cancel = true;
-            if (_transition == null) _app.Dispatcher.InvokeAsync(() => RequestSwitch(shell, quit: true));
+            if (_transition != null || _closeQueued || _quitting) return;
+            // Leave WPF's Closing callback before displaying a dialog or issuing the final Close.
+            _closeQueued = true;
+            _app.Dispatcher.InvokeAsync(() =>
+            {
+                _closeQueued = false;
+                if (_shell == shell && _transition == null) _ = SwitchAsync(false, quit: true);
+            });
         };
         shell.Closed += (_, _) =>
         {
@@ -63,6 +96,7 @@ internal sealed class SessionController(string root, string content)
 
     public void Pause()
     {
+        _shell?.InvalidatePendingControl();
         _local?.Pause();
         if (_remote != null) _ = PauseAsync(_remote);
     }
@@ -76,106 +110,153 @@ internal sealed class SessionController(string root, string content)
     public void Stop()
     {
         _local?.Stop();
-        _remote?.Emergency();
+        _remote?.StopButton();
     }
 
     internal async Task WaitForView(CancellationToken token)
     {
         await _viewGate.WaitAsync(token);
-        _viewGate.Release();
+        try
+        {
+            if (_preview == Preview.Reserved && _host is { } host && _remote is { } worker)
+                await RollbackPreview(host, worker);
+        }
+        finally { _viewGate.Release(); }
     }
 
-    public async Task LaunchAsync()
+    // A failed hide must keep the worker blocked. Retry before the next view or start.
+    private async Task RollbackPreview(ChildHost host, SessionRpc worker)
+    {
+        if (_preview != Preview.ReadOnly) _preview = Preview.Reserved;
+        await host.ViewAsync(0, 0, 0, 0, 0, 0, false, CancellationToken.None);
+        if (_preview == Preview.ReadOnly) return;
+        await worker.Ask("preview", false);
+        _preview = Preview.ReadOnly;
+    }
+
+    public async Task LaunchAsync(int? epoch)
     {
         if (_remote is not { } worker) throw new DataError("session.disconnected");
-        string problem = await worker.Ask("launchGame");
+        string problem = await worker.Ask("launchGame", epoch.HasValue, originalEpoch: epoch);
         if (problem.Length != 0) throw new DataError(problem);
     }
 
+    private static async Task LogPreview(SessionRpc worker, string detail, bool failure)
+    {
+        try { await worker.Ask("sessionLog", new { detail, failure }); }
+        catch (Exception ex) { Trace.TraceWarning("Preview log unavailable: {0}", ex.GetType().Name); }
+    }
+
+    private CancellationTokenSource? _placing;
+    private int _viewGeneration;
+
     public async Task ViewAsync(Shell shell, nint parent, int x, int y, int width, int height, bool interactive)
     {
+        if (shell == _shell && (width <= 0 || height <= 0))
+        {
+            _viewGeneration++;
+            _placing?.Cancel();
+        }
+        int generation = _viewGeneration;
         await _viewGate.WaitAsync();
         try
         {
             if (shell != _shell || _remote is not { } worker || _host is not { } host)
                 throw new DataError("session.disconnected");
+            if (generation != _viewGeneration) return;
             interactive &= width > 0 && height > 0;
             // Reserve before enabling input; release only after the viewer is read-only or gone.
+            if (_preview == Preview.Reserved) await RollbackPreview(host, worker);
+            if (generation != _viewGeneration) return;
+            using var placement = _placing = new CancellationTokenSource();
             try
             {
-                bool entering = interactive && !_reserved;
-                if (entering) await worker.Ask("preview", true);
-                await host.ViewAsync(parent, shell.BrowserHandle, x, y, width, height, interactive, CancellationToken.None);
+                bool entering = interactive && _preview == Preview.ReadOnly;
                 if (entering)
                 {
-                    await worker.Ask("previewReady");
-                    _reserved = true;
+                    _preview = Preview.Reserved;
+                    await worker.Ask("preview", true);
+                }
+                await host.ViewAsync(parent, shell.BrowserHandle, x, y, width, height, interactive, placement.Token,
+                    (detail, failed) => _ = LogPreview(worker, detail, failed));
+                if (entering)
+                {
+                    await worker.Ask("previewReady").WaitAsync(placement.Token);
+                    _preview = Preview.Interactive;
+                }
+                else if (!interactive && _preview == Preview.Interactive)
+                {
+                    await worker.Ask("preview", false);
+                    _preview = Preview.ReadOnly;
                 }
             }
             catch
             {
-                await host.ViewAsync(parent, 0, 0, 0, 0, 0, false, CancellationToken.None);
-                await worker.Ask("preview", false);
-                _reserved = false;
+                await RollbackPreview(host, worker);
                 throw;
             }
-            if (!interactive && _reserved)
-            {
-                await worker.Ask("preview", false);
-                _reserved = false;
-            }
+            finally { _placing = null; }
         }
         finally { _viewGate.Release(); }
     }
 
-    public void RequestSwitch(Shell shell, bool quit = false)
+    public void RequestSwitch(Shell shell)
     {
-        if (shell == _shell && !_quitting) _ = SwitchAsync(_remote == null, quit);
+        if (shell == _shell && !_quitting && !_closeQueued) _ = SwitchAsync(_remote == null);
     }
 
-    public void Lost(object source)
+    public void Lost(object source, string reason = "Worker.IO", SessionRpc? stopped = null)
     {
         if (source != _remote && source != _host) return;
+        _loss ??= reason;
         _lost = true;
-        _remote?.Emergency();
+        if (stopped != _remote) _remote?.InterruptSession(false);
         if (_transition != null) _transition.Cancel();
         else _ = SwitchAsync(false);
     }
 
-    private async Task ConnectWorker(CancellationToken token)
+    private async Task ConnectWorker(SessionStartup startup, CancellationToken token)
     {
         var host = _host = new ChildHost();
-        host.Lost += _ =>
+        host.Lost += reason =>
         {
             var link = _remote;
-            if (host == _host) link?.Emergency();
-            _app.Dispatcher.InvokeAsync(() => Lost(host));
+            if (host == _host) link?.InterruptSession(false);
+            _app.Dispatcher.InvokeAsync(() => Lost(host, reason, link));
         };
-        int sid = _childId = await host.ConnectAsync(token);
+        int sid = _childId = await host.ConnectAsync(startup, token);
+        startup.Advance(StartupStage.Worker);
         var link = _remote = await SessionRpc.ConnectAsync(sid, root, async (args, cancel) =>
         {
             int pid = await host.LaunchAsync(sid, Environment.ProcessPath!, args, true, cancel);
-            _started = Process.GetProcessById(pid);
-            _ = _started.SafeHandle;
-            return pid;
-        }, token);
-        link.Lost += _ => _app.Dispatcher.InvokeAsync(() => Lost(link));
-        await link.Ask("ping");
+            _started = new SessionPeer(pid);
+            startup.Advance(StartupStage.Handshake);
+            return _started;
+        }, token, _logSession);
+        link.Lost += reason => _app.Dispatcher.InvokeAsync(() => Lost(link, "Worker." + reason));
         token.ThrowIfCancellationRequested();
     }
 
-    private async Task CloseWorker(TextBlock status)
+    private async Task CloseWorker(WorkbenchDialog progress, bool unconfirmed = false)
     {
+        var clock = Stopwatch.StartNew();
+        progress.BeginCleanup();
+        var status = progress.Description;
+        status.Text = T("session.waitWorker");
         var worker = _remote;
         _remote = null;
         if (worker != null)
         {
             try { await worker.DisposeAsync(); }
-            catch (Exception error) { Trace.TraceError("Worker exit: {0}", error); }
+            catch (Exception error)
+            {
+                _cleanup = $"Worker=0x{error.HResult:X8}";
+                Trace.TraceError("Worker exit: {0}", error);
+            }
         }
         // Also cover a failed handshake and a worker still flushing logs. Keep the
         // original process handle until positive confirmation, never just a PID.
-        if (_started != null && !_started.HasExited)
+        if (worker == null && _started != null && !_started.HasExited)
         {
             status.Text = T("session.waitWorker");
             using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(3));
@@ -185,56 +266,176 @@ internal sealed class SessionController(string root, string content)
                 Trace.TraceWarning("Worker still exiting; verify its handle after child logoff.");
             }
         }
+        long workerMs = clock.ElapsedMilliseconds;
         var host = _host;
         _host = null;
         status.Text = T("session.closing");
-        try { if (host != null) await host.DisposeAsync(); }
-        catch (Exception error) when (_childId > 0)
+        try { if (host != null) await host.DisconnectAsync(); }
+        catch (Exception error)
         {
             // Logoff may outlast the host command. Verify through Windows independently.
+            _cleanup = $"{_cleanup} {ChildHost.CleanupCode(error)}".TrimStart();
             Trace.TraceError("Child logoff: {0}", error);
         }
-        if (_childId > 0)
+        long hostMs = clock.ElapsedMilliseconds;
+        if (_childId > 0 || unconfirmed)
         {
-            var elapsed = Stopwatch.StartNew();
+            bool automaticSent = false;
+            LogoffResult? retry = null;
             int clear = 0;
-            while (clear < 2)
+            while (true)
             {
                 bool gone = false;
-                try { gone = (_started == null || _started.HasExited) && await Task.Run(() => SessionExit.Confirmed(_childId)); }
+                try
+                {
+                    gone = (_started == null || _started.HasExited) &&
+                        await Task.Run(() => SessionExit.Confirmed(_childId, unconfirmed));
+                }
                 catch (Exception error) { Trace.TraceError("Session exit check: {0}", error); }
                 clear = gone ? clear + 1 : 0;
                 if (clear == 2) break;
-                if (elapsed.Elapsed >= TimeSpan.FromMinutes(1))
+                bool explain = clock.Elapsed >= TimeSpan.FromMinutes(1) || unconfirmed || _cleanup != null;
+                if (!gone && _childId > 0)
                 {
-                    status.Text = T("session.retry");
+                    bool manual = explain && progress.RetryRequested();
+                    if (manual || !automaticSent)
+                    {
+                        try
+                        {
+                            retry = await Task.Run(() => SessionExit.RetryLogoff(_childId, automatic: !manual));
+                            automaticSent |= retry is LogoffResult.Sent or LogoffResult.Rejected;
+                        }
+                        catch (Exception ex)
+                        {
+                            automaticSent = true;
+                            retry = LogoffResult.UnknownSession;
+                            Trace.TraceError("Child logoff retry: {0}", ex);
+                        }
+                    }
+                }
+                if (!gone && (explain || retry is LogoffResult.MissingLogon or LogoffResult.ReusedId))
+                {
+                    string key = retry is LogoffResult.Sent or LogoffResult.Occupied ? "session.retry" : "session.retryDenied";
+                    status.Text = _childId <= 0 ? T("session.unknownExit") : $"SID={_childId} · {retry} · {T(key)}";
+                    if (unconfirmed && _childId > 0) status.Text += "\n" + T("session.unknownExit");
                 }
                 await Task.Delay(500);
             }
             _childId = 0;
         }
+        long verifiedMs = clock.ElapsedMilliseconds;
+        if (host != null)
+        {
+            progress.ResetRetry("exit.endHost");
+            status.Text = T("exit.waitHost");
+            string waiting = T("exit.hostSlow");
+            while (!host.HostExited.IsCompleted)
+            {
+                if (clock.Elapsed >= TimeSpan.FromMinutes(1))
+                {
+                    status.Text = waiting;
+                    if (progress.RetryRequested())
+                    {
+                        try { host.EndRetiredHost(); }
+                        catch (Exception ex)
+                        {
+                            _cleanup = $"{_cleanup} HostStop=0x{ex.HResult:X8}".TrimStart();
+                            waiting = T("exit.hostStopFailed");
+                        }
+                    }
+                }
+                await Task.WhenAny(host.HostExited, Task.Delay(500));
+            }
+            try { await host.HostExited; }
+            catch (Exception error)
+            {
+                string code = ChildHost.CleanupCode(error);
+                if (_cleanup?.Contains(code, StringComparison.Ordinal) != true)
+                    _cleanup = $"{_cleanup} {code}".TrimStart();
+            }
+        }
+        if (_started is { HasExited: true, ExitCode: not 0 })
+            _cleanup = $"{_cleanup} WorkerExit=0x{_started.ExitCode:X8}".TrimStart();
         _started?.Dispose();
         _started = null;
+        _exitTiming = $"workerWait={workerMs}ms hostClose={hostMs - workerMs}ms confirm={verifiedMs - hostMs}ms hostWait={clock.ElapsedMilliseconds - verifiedMs}ms";
+    }
+
+    private string? _exitTiming;
+    private static readonly TimeSpan LocalGrace = TimeSpan.FromSeconds(15);
+
+    private async Task FinishLocal(Shell shell, Workbench local, WorkbenchDialog progress)
+    {
+        // One budget across commands, task shutdown and persistence. A timeout must
+        // never let another backend open the same files while a writer is alive.
+        var elapsed = Stopwatch.StartNew();
+        bool fallback = false;
+        using var timer = new CancellationTokenSource();
+        var grace = Task.Delay(LocalGrace, timer.Token);
+        async Task Wait(Task work, string stage)
+        {
+            if (!fallback && await Task.WhenAny(work, grace) == grace && !work.IsCompleted)
+            {
+                fallback = true;
+                progress.Description.Text = T("exit.slow") + "\n" + T(stage);
+                local.RecordSession($"exit.timeout stage={stage} elapsed={elapsed.ElapsedMilliseconds}ms", true);
+                try { local.ForceRelease(); }
+                catch (Exception ex) { Trace.TraceError("Exit release: {0}", ex.GetType().Name); }
+                try { shell.ForceDrain(); }
+                catch (Exception ex) { Trace.TraceError("Exit drain: {0}", ex.GetType().Name); }
+            }
+            await work;
+        }
+
+        try
+        {
+            try
+            {
+                await Wait(shell.DrainAsync(), "exit.draining");
+                local.RecordSession($"exit.drained elapsed={elapsed.ElapsedMilliseconds}ms");
+            }
+            catch (Exception error)
+            {
+                local.RecordSession($"exit.draining elapsed={elapsed.ElapsedMilliseconds}ms {RecentLog.ExceptionDetail(error)}", true);
+                throw;
+            }
+            finally
+            {
+                if (_quitting) progress.Description.Text = (fallback ? T("exit.slow") + "\n" : "") + T("exit.saving");
+                await Wait(local.DisposeAsync().AsTask(), "exit.saving");
+            }
+        }
+        finally
+        {
+            timer.Cancel();
+            _local = null;
+            _lease?.Dispose();
+            _lease = null;
+        }
     }
 
     private async Task SwitchAsync(bool connect, bool quit = false)
     {
         if (_transition != null || _shell == null) return;
         using var change = _transition = new CancellationTokenSource();
+        string? pending = null;
+        bool failure = false;
         var old = _shell;
+        _exitTiming = null;
         var progress = WorkbenchDialog.Switching(connect);
         var status = progress.Description;
         progress.Closing += (_, e) =>
         {
             if (_transition != change) return;
             e.Cancel = true;
-            if (!connect || change.IsCancellationRequested) return;
+            if (!connect || change.IsCancellationRequested || !progress.CancelAction.IsVisible) return;
             progress.CancelAction.IsEnabled = false;
             status.Text = T("session.cancelling");
             change.Cancel();
         };
         try
         {
+            if (quit && _local != null) _quitting = true;
             if (!_lost && !_quitting)
             {
                 if (!connect && !WorkbenchDialog.Confirm(old, quit ? "session.quitTitle" : "session.disconnect",
@@ -242,80 +443,142 @@ internal sealed class SessionController(string root, string content)
                 old.IsEnabled = false;
                 if (connect)
                 {
-                    await old.WaitForIdle(0, change.Token);
-                    if (!_local!.HasSessionClient) throw new DataError("settings.exe");
+                    try
+                    {
+                        await old.WaitForIdle(0, change.Token);
+                        var paths = _local!.SessionPaths;
+                        if (!GameDevice.IsClientPath(paths.Game) || !GameDevice.IsClientPath(paths.Launcher) ||
+                            paths.Game.Equals(paths.Launcher, StringComparison.OrdinalIgnoreCase)) throw new DataError("settings.exe");
+                        string prompt = $"{T("session.closeClients")}\n\n{T("settings.path")}\n{paths.Game}\n\n{T("settings.launcherPath")}\n{paths.Launcher}";
+                        if (!WorkbenchDialog.Confirm(old, "session.connect", prompt, "session.confirmConnect")) return;
+                        await old.WaitForIdle(0, change.Token);
+                        if (paths != _local.SessionPaths) throw new DataError("session.guard.busy");
+                        status.Text = T("session.closingClients");
+                        progress.CancelAction.IsEnabled = false;
+                        progress.Show();
+                        await Task.Run(() => GameDevice.CloseSessionClients(paths.Game, paths.Launcher), change.Token);
+                        await old.WaitForIdle(0, change.Token);
+                        if (paths != _local.SessionPaths) throw new DataError("session.guard.busy");
+                        progress.CancelAction.IsEnabled = true;
+                        status.Text = T("session.opening");
+                    }
+                    catch (DataError error)
+                    {
+                        failure = true;
+                        pending = $"{T("session.check")} sessionSwitch | {EnvironmentInfo} | {error.Key}: {T(error.Key)}";
+                        if (error.Data["client"] is string detail) pending += $" | {detail}";
+                        throw;
+                    }
                 }
                 else
                 {
                     _quitting |= quit;
-                    _remote!.Emergency();
+                    _remote!.InterruptSession(true);
                 }
             }
-            if (_childId > 0 && old.IsVisible)
+            if (!connect && _connectedAt != 0)
+            {
+                long duration = Environment.TickCount64 - _connectedAt;
+                failure = _lost;
+                pending = $"{T(_lost ? "session.lost" : "session.ended")} | {_loss ?? "User"} | {duration} ms | pingMax={_remote?.HeartbeatMaxMs} ms | {_connection}";
+                _connectedAt = 0;
+                _connection = null;
+            }
+            if ((_quitting || _childId > 0) && old.IsVisible)
             {
                 _closingShell = old;
-                old.BeginSessionExit();
                 progress.Owner = old;
                 progress.ShowInTaskbar = false;
                 progress.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+                if (_quitting) progress.Title = progress.Heading.Text = T("exit.title");
+                if (_local != null) status.Text = T("exit.draining");
             }
             _shell = null;
-            if (!_quitting || _closingShell != null) progress.Show();
+            if (!progress.IsVisible && (!_quitting || _closingShell != null)) progress.Show();
+            if (_local == null) old.BeginSessionExit();
             if (_host is { } host)
             {
+                _viewGeneration++;
+                _placing?.Cancel();
                 await _viewGate.WaitAsync();
                 try { await host.ViewAsync(0, 0, 0, 0, 0, 0, false, CancellationToken.None); }
                 catch (Exception ex)
                 {
                     // Never destroy a parent HWND with the live RDP control still attached.
                     Trace.TraceError("Detach viewer: {0}", ex);
-                    await CloseWorker(status);
+                    await CloseWorker(progress);
                 }
-                finally { _reserved = false; _viewGate.Release(); }
+                finally { _preview = Preview.ReadOnly; _viewGate.Release(); }
             }
-            if (_closingShell != null)
+            if (_childId > 0) await CloseWorker(progress);
+            if (_local is { } local) await FinishLocal(old, local, progress);
+            else await old.DrainAsync();
+            if (!_quitting && old.IsVisible)
             {
-                if (_childId > 0) await CloseWorker(status);
                 _closingShell = null;
                 progress.Owner = null;
-            }
-            if (old.IsVisible) old.Close();
-            await old.DrainAsync();
-            if (_local != null)
-            {
-                await _local.DisposeAsync();
-                _local = null;
-                _lease!.Dispose();
-                _lease = null;
+                old.Close();
             }
             if (connect && !_quitting)
             {
+                using var attempt = new StartupReport(EnvironmentInfo, status, change.Token);
                 try
                 {
-                    await ConnectWorker(change.Token);
-                    try { await LaunchAsync(); }
-                    catch (DataError error) { Report(progress, error); }
+                    await ConnectWorker(attempt.Startup, change.Token);
+                    attempt.Startup.Advance(StartupStage.Game);
+                    DataError? game = null;
+                    try { await LaunchAsync(epoch: null); }
+                    catch (DataError error) { game = error; }
                     change.Token.ThrowIfCancellationRequested();
+                    attempt.Complete(game);
+                    if (game != null) attempt.Show(progress);
+                    change.Token.ThrowIfCancellationRequested();
+                    await _remote!.Ask("sessionLog", new { detail = attempt.Detail, failure = game != null });
+                    change.Token.ThrowIfCancellationRequested();
+                    _connection = attempt.Detail;
+                    _connectedAt = Environment.TickCount64;
                     OpenShell();
                     return;
                 }
-                catch (Exception error) when (error is not OperationCanceledException || !change.IsCancellationRequested)
+                catch (Exception error)
                 {
-                    try { await CloseWorker(status); }
-                    finally { Report(progress, error); }
+                    _connection = null;
+                    _connectedAt = 0;
+                    string? loss = _loss;
+                    if (loss == null && !change.IsCancellationRequested && attempt.Startup.Stage == StartupStage.Game &&
+                        error is OperationCanceledException or TimeoutException or IOException) loss = "Worker.IO";
+                    attempt.Complete(error, loss);
+                    if (_childId == 0) _childId = attempt.Startup.OwnedSession;
+                    try { await CloseWorker(progress, attempt.Startup.Unconfirmed); }
+                    finally
+                    {
+                        bool cleanupFailed = _cleanup != null || attempt.Startup.Cleanup != null;
+                        if (_cleanup != null) attempt.AppendCleanup(_cleanup);
+                        _cleanup = null;
+                        pending = attempt.Detail;
+                        failure = error is not OperationCanceledException || !change.IsCancellationRequested || _lost || cleanupFailed;
+                        if (failure)
+                            attempt.Show(progress);
+                    }
                 }
-                catch (OperationCanceledException) { }
             }
-            if (_host != null || _childId > 0) await CloseWorker(status);
-            if (_lost && !_quitting) WorkbenchDialog.Notify(progress, "session.disconnected", T("session.lost"));
+            if (_host != null || _childId > 0) await CloseWorker(progress);
+            if (_cleanup != null)
+            {
+                failure = true;
+                pending += $" | {T("session.cleanupFailed")} {_cleanup}";
+                _cleanup = null;
+            }
+            if (_lost && !_quitting && !connect) WorkbenchDialog.Notify(progress, "session.disconnected", T("session.lost"), pending);
             _lost = false;
+            _loss = null;
             if (!_quitting) Start();
         }
         catch (Exception error)
         {
             if (_closingShell != null && _childId > 0)
             {
-                await CloseWorker(status);
+                await CloseWorker(progress);
                 _closingShell = null;
             }
             if (_shell == null) _quitting = true;
@@ -323,6 +586,13 @@ internal sealed class SessionController(string root, string content)
         }
         finally
         {
+            if (pending != null)
+            {
+                if (_quitting && progress.IsVisible) status.Text = T("exit.logs");
+                if (_exitTiming != null) pending += " | " + _exitTiming;
+                try { await RecordAsync(pending, failure); }
+                catch (Exception ex) { Trace.TraceError("Session exit log: {0}", ex.GetType().Name); }
+            }
             _transition = null;
             progress.Close();
             if (_shell == old)
@@ -330,7 +600,12 @@ internal sealed class SessionController(string root, string content)
                 if (_quitting || _lost) _ = SwitchAsync(false);
                 else old.IsEnabled = true;
             }
-            else if (_quitting) _app.Shutdown();
+            else if (_quitting)
+            {
+                _closingShell = null;
+                try { if (old.IsVisible) old.Close(); }
+                finally { _app.Shutdown(); }
+            }
         }
     }
 

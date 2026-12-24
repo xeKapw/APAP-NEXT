@@ -1,26 +1,11 @@
 namespace Apap.Games.AzurPromilia;
 
-// A route action is priced once. Pauses and lease renewals advance the same curve.
-internal readonly record struct FlightDisplacement(double Meters, AltitudeMode Mode, int Duration, double? Rate)
-{
-    // Only for the unobserved XYZ planning fallback, never used as measured progress.
-    public double PlannedRemaining(int held)
-    {
-        if (held >= Duration || Meters == 0) return 0;
-        if (Rate is double rate) return Math.CopySign(rate * (Duration - held) / 1000d, Meters);
-        double full = Distance(Duration);
-        return full == 0 ? 0 : Meters * Math.Clamp(1 - Distance(held) / full, 0, 1);
-    }
-
-    private double Distance(int ms) => FlightSpeed.Meters(Math.CopySign(ms / 1000d, Meters), Mode);
-}
-
 /// <summary>One flight's predicted displacement. A lease is a time bound, never evidence of motion.</summary>
 internal sealed class FlightHeight(FlightSpeed speed)
 {
-    public const double GroundRise = 5.7;
+    public static double GroundRise => FlightSpeed.GroundRise;
     // This offset measures the difference between launch states.
-    public const double HoverLift = 6;
+    public static double HoverLift => FlightSpeed.HoverLift;
 
     internal static (double? Start, double Lift) Begin(FlightHeight? estimate, double? floor, bool airborne)
     {
@@ -42,8 +27,8 @@ internal sealed class FlightHeight(FlightSpeed speed)
     private long _start, _cursor, _until;
     private VerticalDirection _direction;
     private AltitudeMode _mode;
-    private FlightDisplacement? _action;
     private long _actionStart;
+    private FlightDisplacement? _movingAction;
     private double? _relativeStart;
     private bool _published, _relativeOnly;
     internal double? Origin => _ground;
@@ -100,7 +85,6 @@ internal sealed class FlightHeight(FlightSpeed speed)
         _ground = null;
         _delta = 0;
         _start = _cursor = _until = 0;
-        _action = null;
         ResetPublication();
     }
 
@@ -137,8 +121,8 @@ internal sealed class FlightHeight(FlightSpeed speed)
             _start = at;
         _direction = direction;
         _mode = mode;
-        _action = action;
-        _actionStart = at - held;
+        _actionStart = action.HasValue ? at - held : _start;
+        _movingAction = mode == AltitudeMode.Smooth ? action : null;
         _cursor = at;
         // Like VerticalMotion, each renewal replaces the remaining lease.
         _until = at + milliseconds;
@@ -162,8 +146,9 @@ internal sealed class FlightHeight(FlightSpeed speed)
 
     private double Displacement(long from, long to)
     {
-        if (_action is not { } motion) return speed.VerticalDelta(_start, from, to, _direction, _mode);
-        return speed.SurveyDelta(_actionStart, from, to, _mode, _direction == VerticalDirection.Up, motion.Rate);
+        double meters = speed.VerticalDelta(_actionStart, from, to, _direction, _mode);
+        if (_movingAction is not { StartMeters: not 0 } action) return meters;
+        return meters + action.StartAt(to - _actionStart) - action.StartAt(from - _actionStart);
     }
 
     public AltitudeReading Read(long at)

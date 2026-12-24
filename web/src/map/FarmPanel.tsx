@@ -88,6 +88,8 @@ export function FarmPanel({ atlas, route: loaded, records, locate }: { locate: (
     <div className="patrol-top">
       <div className="caption"><h2>{t('farm.runTitle')}</h2>
         <div className="actions">
+          {batch && <button className="link" disabled={locked || !home} onClick={() => edit('', true)}>
+            <Waypoints size={15}/>{t('editor.pickSpawns')}</button>}
           {batch && <IconButton icon={Focus} label={t('farmShiny.showAll')} disabled={!here.length}
             onClick={() => window.dispatchEvent(new Event(FIT_FARM_SHINY))}/>}
           {importButton}
@@ -102,7 +104,7 @@ export function FarmPanel({ atlas, route: loaded, records, locate }: { locate: (
         </button>)}
       </div>}
       {running ? <div className="patrol-live">
-        <div className="caption"><StateTag snapshot={current}/><span className="line fill">{t(current.status)}</span>
+        <div className="caption"><StateTag snapshot={current}/><span className="line fill">{!current.status.startsWith('nav.returnManual') && t(current.status)}</span>
           <button className="link" onClick={() => open('logs')}>{t('task.events')}</button></div>
         <Progress data={current}/>
       </div> : <div className="patrol-filter">

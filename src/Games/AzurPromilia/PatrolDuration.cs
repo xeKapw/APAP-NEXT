@@ -13,7 +13,7 @@ public sealed record PatrolDuration(long DurationMs, int Samples)
         var recent = history[Key(route)].Take(5).ToArray();
         if (recent.Length > 0) return new((long)Math.Round(recent.Average()), recent.Length);
 
-        double scale = Math.Clamp(panel / FlightSpeed.ReferencePanel, .55, 1.85);
+        double scale = panel / FlightSpeed.ReferencePanel;
         double flightSpeed = (route.MapId == "felis" ? 6.7 : 7.6) * scale;
         var first = route.Points[0];
         double seconds = first.Teleport != null ? 16 : route.Flight ? 2 : 0;
@@ -32,11 +32,13 @@ public sealed record PatrolDuration(long DurationMs, int Samples)
                 double? floor = point.HoldTarget?.AboveGround != null && reference < route.Points.Length
                     ? terrain?.Elevation(route.Points[reference].Position) : null;
                 double? targetDelta = Altitude.Adjustment(point, height, floor);
-                double meters = targetDelta ?? FlightSpeed.Meters(point.AltitudeSeconds, point.AltitudeMode);
-                height += meters;
+                double meters = targetDelta ?? FlightSpeed.ReferenceMeters(point.AltitudeSeconds, point.AltitudeMode);
                 bool moving = point.AltitudeMode == AltitudeMode.Smooth && index + 1 < route.Points.Length;
-                double hold = meters == 0 && !targetDelta.HasValue ? Math.Abs(point.AltitudeSeconds) :
-                    Math.Abs(FlightSpeed.Seconds(meters / scale, moving ? AltitudeMode.Smooth : AltitudeMode.Stop));
+                bool timed = !targetDelta.HasValue && (moving || point.AltitudeMode == AltitudeMode.Stop);
+                double signed = timed ? FlightSpeed.TimedSeconds(point.AltitudeSeconds, point.AltitudeMode, scale) :
+                    FlightSpeed.ReferenceSeconds(meters / scale, moving ? AltitudeMode.Smooth : AltitudeMode.Stop);
+                height += timed ? FlightSpeed.ReferenceMeters(signed, point.AltitudeMode) * scale : meters;
+                double hold = Math.Abs(signed);
                 outgoing = moving ? hold : 0;
                 if (!moving) seconds += hold;
                 continue;
@@ -49,7 +51,7 @@ public sealed record PatrolDuration(long DurationMs, int Samples)
                 if (next - height is double delta)
                 {
                     double distance = Math.Max(0, Math.Abs(delta) - target.Tolerance);
-                    vertical = Math.Abs(FlightSpeed.Seconds(Math.CopySign(distance / scale, delta),
+                    vertical = Math.Abs(FlightSpeed.ReferenceSeconds(Math.CopySign(distance / scale, delta),
                         stationary ? AltitudeMode.Stop : AltitudeMode.Smooth));
                 }
                 height = next;

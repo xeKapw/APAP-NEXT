@@ -31,7 +31,10 @@ public sealed partial class ChestRoutePlanner
         string? PreferredTeleport,
         bool SoloSegment,
         double[][]? LevelDepartureMapXY,
-        bool DescendAtLastTransit)
+        bool DescendAtLastTransit,
+        WorldPoint? ExitClearPoint,
+        double TransitLiftMeters,
+        bool CapCruiseToViewpoint = false)
     {
         public double ViewpointAltitude => ChestPosition.Z + Math.Max(0.0, ViewpointAltitudeAboveChestMeters);
         public bool IsTerminal => ExitPolicy == ChestExitPolicy.SegmentEndTeleport;

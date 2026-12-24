@@ -176,6 +176,10 @@ test('farm settings migrate slots and reset skill and combat preferences indepen
   const loop = farmPreferences({ ...defaultFarmLoop, party: { pull: 0, entry: 3, main: 2 } })
   assert.equal(loop.settings.rotation.smart_mash_main_char, 2)
   assert.equal(loop.settings.rotation.ranged_pull_char, 0)
+  assert.equal(loop.settings.pauseOnFind, true)
+  loop.settings.pauseOnFind = false
+  assert.equal(farmPreferences(readFarmLoop(JSON.stringify(loop))).settings.pauseOnFind, false)
+  assert.equal(farmPreferences(loop, 'general').settings.pauseOnFind, true)
   loop.settings.shinyAxis = true
   loop.settings.scan = true
   const fresh = farmPreferences(loop, 'axis').settings
@@ -189,6 +193,15 @@ test('farm settings migrate slots and reset skill and combat preferences indepen
   assert.equal(fresh.rotation.smart_mash_main_s, 24)
   assert.equal(fresh.rotation.smart_mash_sub_s, 5)
   assert.equal(fresh.rotation.low_hp_switch, false)
+  assert.equal(fresh.rotation.ring_action, 'off')
+  const legacy = { ...loop, settings: { ...fresh, rotation: { dodge_ring: true } } }
+  const updated = farmPreferences(legacy)
+  assert.equal(updated.settings.rotation.ring_action, 'dodge')
+  assert.equal('dodge_ring' in updated.settings.rotation, false)
+  updated.settings.rotation.ring_action = 'guard'
+  const guarded = farmPreferences(readFarmLoop(JSON.stringify(updated)))
+  assert.equal(guarded.settings.rotation.ring_action, 'guard')
+  assert.equal(farmPreferences(guarded, 'axis').settings.rotation.ring_action, 'off')
   const reset = farmPreferences(loop, 'general')
   assert.equal(reset.settings.rotation.ranged_pull_char, 0)
   assert.equal(reset.settings.shinyAxis, true)

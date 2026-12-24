@@ -593,7 +593,7 @@ internal static partial class Program
         Check(Math.Abs(arrivedLowZ - 14.0) < 1.0 && Math.Abs(arrivedHighZ - 49.0) < 1.5,
             "ChestFlightMath.ArrivalZ matches both low chest (+4m) and high chest (+4m) viewpoints");
 
-        // Dead-time alignment: planner Stop-mode holds match FlightSpeed.Duration and ChestFlightMath.ArrivalZ.
+        // Dead-time alignment: planner Stop-mode holds match ChestFlightMath.StationaryHoldSeconds and ArrivalZ.
         var deadOpts = new ChestPlannerOptions(
             AscendMetersPerSecond: 9.0,
             DescendMetersPerSecond: 9.0,
@@ -605,11 +605,10 @@ internal static partial class Program
         var deadHandoff = new ChestHandoffOptions { Flight = deadOpts, LaunchLiftMeters = deadOpts.TakeoffInitialLiftMeters };
         double deadLowZ = ChestFlightMath.ArrivalZ(10.0, deadSeg.Route.Points.AsSpan(0, deadLow.Key + 1), deadHandoff);
         double deadHighZ = ChestFlightMath.ArrivalZ(10.0, deadSeg.Route.Points.AsSpan(0, deadHigh.Key + 1), deadHandoff);
-        var speed = new FlightSpeed();
         double descRef = deadSeg.Route.Points[deadLow.Key].AltitudeSeconds;
-        double descHold = speed.Duration(descRef, AltitudeMode.Stop, 0);
+        double descHold = ChestFlightMath.StationaryHoldSeconds(descRef, 0, deadOpts, 900)!.Value;
         Check(Math.Abs(descHold - descRef) < 0.02 && Math.Abs(deadLowZ - 14.0) < 0.25 && Math.Abs(deadHighZ - 49.0) < 0.25,
-            "dead-time aligned planner holds match FlightSpeed.Duration and ChestFlightMath.ArrivalZ");
+            "dead-time aligned planner holds match ChestFlightMath.StationaryHoldSeconds and ArrivalZ");
 
         // Excluded chest IDs are omitted from planned routes while remaining archived in catalog.
         var excludedCfg = lowToHighCfg with { ExcludedChestIds = ["c-low"] };

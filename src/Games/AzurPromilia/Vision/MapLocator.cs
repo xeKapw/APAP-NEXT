@@ -60,8 +60,11 @@ public sealed class MapLocator : IDisposable
 
     public MapFix? LocateMap(Frame frame, Scene scene, CancellationToken token = default)
     {
+        // The tracked marker's panel stays open while the original click is re-registered.
+        bool tracked = scene.Overlay == "ap.marker" && scene.Hits.ContainsKey("pinTracked") &&
+            scene.Hits.ContainsKey("pinDelete") && !scene.Hits.ContainsKey("pinCreate");
         if (scene.FrameId != frame.Sequence || scene.Page is not ("ap.map" or "ap.region" or "ap.unknown") ||
-            scene.Overlay is not (null or "ap.teleport")) return null;
+            scene.Overlay is not (null or "ap.teleport") && !tracked) return null;
         token.ThrowIfCancellationRequested();
 
         // Only the reference index is persistent. Every pan, zoom or map re-open gets a new transform.

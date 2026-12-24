@@ -3,8 +3,14 @@ import { request, useActive } from './bridge'
 import { t } from './text'
 import { Caption, Dialog, Fact, Field, report, useAction } from './ui'
 import { useWorkspace } from './workspace'
+import type { UpdateProxy } from './model'
 
 const mirrorKey = 'apap.update.mirror'
+
+function proxyPort(text: string) {
+  const digits = /^(?:127\.0\.0\.1:)?(\d{1,5})$/.exec(text.trim())?.[1]
+  return digits && +digits > 0 && +digits <= 65535 ? +digits : 0
+}
 
 function validMirror(value: string) {
   try {
@@ -22,6 +28,9 @@ export function UpdatePanel() {
   const [confirm, setConfirm] = useState(false)
   const [mode, setMode] = useState('auto')
   const [mirror, setMirror] = useState('')
+  const [address, setAddress] = useState<string>()
+  const [pendingProxy, setPendingProxy] = useState<UpdateProxy>()
+  const saving = useRef<Promise<boolean>>(Promise.resolve(true))
   const [testing, setTesting] = useState(false)
   const [result, setResult] = useState<{ text: string; failed: boolean }>()
   const [custom, setCustom] = useState(() => {
@@ -35,12 +44,36 @@ export function UpdatePanel() {
   const source = mode === 'custom' ? custom.trim() : mode === 'builtin' ? mirror || mirrors[0] : mode
   const invalid = mode === 'custom' && !validMirror(custom.trim())
   const blocked = active || !!settingsEdits || savingSettings
+  const proxy = pendingProxy ?? status?.proxy ?? { mode: 'system', port: 7890 }
+  const local = proxy.mode === 'http' || proxy.mode === 'socks5'
+  const endpoint = address ?? `127.0.0.1:${proxy.port}`
+  const unknownMode = !['system', 'direct', 'http', 'socks5'].includes(proxy.mode)
+  const badProxy = local && !proxyPort(endpoint) || unknownMode
+
+  function saveProxy(next: UpdateProxy) {
+    setAddress(undefined)
+    if (next.mode === proxy.mode && next.port === proxy.port) return
+    setPendingProxy(next)
+    saving.current = saving.current.then(async () => {
+      try { setStatus(await request('setUpdateProxy', next)); return true }
+      catch (error) { report(error); return false }
+      finally { setPendingProxy(current => current === next ? undefined : current) }
+    })
+  }
+
+  async function saved() {
+    const pending = saving.current
+    const ok = await pending
+    if (pending === saving.current) saving.current = Promise.resolve(true)
+    return ok
+  }
 
   const probeId = useRef(0)
-  useEffect(() => { probeId.current++; setResult(undefined) }, [source, release?.tag])
+  useEffect(() => { probeId.current++; setResult(undefined) }, [source, release?.tag, proxy.mode, endpoint])
 
   function testSource() {
     void run(async () => {
+      if (!await saved()) return
       setTesting(true)
       setResult(undefined)
       try {
@@ -49,7 +82,7 @@ export function UpdatePanel() {
         if (id !== probeId.current) return
         setResult(probe.available ? { failed: false, text: t('update.testOk', {
           n: probe.available, total: probe.total, host: probe.host ?? '', ms: probe.latencyMs ?? 0,
-        }) } : { failed: true, text: t('update.testFailed') })
+        }) } : { failed: true, text: t(probe.error ?? 'update.testFailed') })
       } finally { setTesting(false) }
     })
   }
@@ -57,7 +90,8 @@ export function UpdatePanel() {
   function start(command: 'checkUpdate' | 'downloadUpdate') {
     if (!status) return
     void run(async () => {
-      setStatus({ ...status, bytes: 0, state: command === 'checkUpdate' ? 'checking' : 'downloading' })
+      if (!await saved()) return
+      setStatus({ ...status, proxy, bytes: 0, state: command === 'checkUpdate' ? 'checking' : 'downloading' })
       try { setStatus(command === 'checkUpdate' ? await request(command, {}) : await request(command, { source })) }
       catch (error) { setStatus(await request('updateStatus').catch(() => status)); throw error }
     })
@@ -86,9 +120,23 @@ export function UpdatePanel() {
     </div>
     {state === 'current' && <small>{t(status?.allowPreview ? 'update.currentAll' : 'update.current')}</small>}
     {release?.notes && <div className="update-notes">{release.notes}</div>}
-    {state !== 'downloading' && state !== 'ready' && state !== 'installing' && <div className="update-lines">
+    {state !== 'ready' && state !== 'installing' && <div className="update-lines">
+      <Field label={t('update.proxy')}>
+        <select value={proxy.mode} disabled={locked} onChange={event => {
+          saveProxy({ mode: event.target.value as UpdateProxy['mode'], port: proxyPort(endpoint) || proxyPort(String(proxy.port)) || 7890 })
+        }}>
+          {unknownMode && <option disabled value={proxy.mode}>{t('update.invalidProxy')}</option>}
+          {['system', 'direct', 'http', 'socks5'].map(key => <option key={key} value={key}>{t('update.proxy.' + key)}</option>)}
+        </select>
+      </Field>
+      <Field label={t('update.proxyAddress')}>
+        <input type="text" spellCheck={false} disabled={locked || !local} value={endpoint}
+          aria-invalid={badProxy} placeholder="127.0.0.1:7890" onChange={event => setAddress(event.target.value)}
+          onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }}
+          onBlur={() => { if (!badProxy) saveProxy({ mode: proxy.mode, port: proxyPort(endpoint) }) }} />
+      </Field>
       <Field label={t('update.line')}>
-        <select value={mode} onChange={event => setMode(event.target.value)} disabled={!status?.sources || busy}>
+        <select value={mode} onChange={event => setMode(event.target.value)} disabled={!status?.sources || locked}>
           <option value="auto">{t('update.auto')}</option>
           <option value="github.com">{t('update.official')}</option>
           <option value="builtin">{t('update.builtin')}</option>
@@ -96,11 +144,11 @@ export function UpdatePanel() {
         </select>
       </Field>
       {mode === 'builtin' ? <Field label={t('update.builtinHost')}>
-        <select value={source} disabled={busy} onChange={event => setMirror(event.target.value)}>
+        <select value={source} disabled={locked} onChange={event => setMirror(event.target.value)}>
           {mirrors.map(host => <option value={host} key={host}>{host}</option>)}
         </select>
       </Field> : <Field label={t('update.customHost')}>
-        <input type="url" maxLength={512} spellCheck={false} disabled={busy || mode !== 'custom'}
+        <input type="url" maxLength={512} spellCheck={false} disabled={locked || mode !== 'custom'}
           value={mode === 'custom' ? custom : ''} placeholder={t(mode === 'custom' ? 'update.example' : 'update.enableCustom')}
           aria-invalid={invalid && !!custom} onChange={event => setCustom(event.target.value)} onBlur={() => {
             try {
@@ -109,13 +157,15 @@ export function UpdatePanel() {
             } catch { /* The address still works for this session. */ }
           }} />
       </Field>}
-      <button className="button" disabled={!status?.sources || busy || invalid || !source} onClick={testSource}>
-        {t(testing ? 'update.testing' : 'update.test')}
-      </button>
-      <small role="status" className={(invalid && custom) || result?.failed ? 'update-error' : ''}>
-        {result?.text ?? t(mode === 'auto' ? 'update.autoHelp' : mode !== 'custom' ? 'update.manualHelp' :
+      <div className="update-test">
+      <small role="status" className={badProxy || (invalid && custom) || result?.failed ? 'update-error' : result ? 'update-success' : ''}>
+        {badProxy ? t('update.badProxy') : result?.text ?? t(mode === 'auto' ? local ? 'update.proxyHelp' : 'update.autoHelp' : mode !== 'custom' ? 'update.manualHelp' :
           invalid && custom ? 'update.badMirror' : 'update.customHelp')}
       </small>
+      <button className="button" disabled={!status?.sources || locked || badProxy || invalid || !source} onClick={testSource}>
+        {t(testing ? 'update.testing' : 'update.test')}
+      </button>
+      </div>
     </div>}
     {status?.state === 'downloading' && <small>{!status.source ? t('update.preparing') : <>
       {status.source} · {status.latencyMs == null ? t('update.connecting') : t('update.transfer', {
@@ -124,12 +174,12 @@ export function UpdatePanel() {
       {!!status.switches && t('update.switches', { n: status.switches })}
     </>}</small>}
     <div className="h-stack">
-      {status ? <button className="button" disabled={locked}
+      {status ? <button className="button" disabled={locked || badProxy}
         onClick={() => start('checkUpdate')}>{t(state === 'checking' ? 'update.checking' : 'update.check')}</button>
         : <button className="button" disabled={busy} onClick={() => void run(async () => {
           setStatus(await request('updateStatus'))
         })}>{t('common.retry')}</button>}
-      {state === 'available' && <button className="button primary" disabled={busy || invalid || !source} onClick={() => start('downloadUpdate')}>{t('update.download')}</button>}
+      {state === 'available' && <button className="button primary" disabled={busy || badProxy || invalid || !source} onClick={() => start('downloadUpdate')}>{t('update.download')}</button>}
       {state === 'downloading' && release && <>
         <progress className="fill" aria-label={t('update.download')} value={status.bytes} max={release.size} />
         <span>{Math.floor(100 * status.bytes / release.size)}%</span>

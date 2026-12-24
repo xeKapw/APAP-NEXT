@@ -115,7 +115,7 @@ $withChild = $published -and (Test-Path -LiteralPath (Join-Path $publish $childH
 if ($published) {
     $accounted = @{}
     if ($withChild) {
-        $license = Join-Path $repo '.local/session/LICENSE'
+        $license = Join-Path $repo '.local/session/source/LICENSE'
         if ((Get-FileHash $license).Hash -ne '0D96A4FF68AD6D4B6F1F30F713B18D5184912BA8DD389F86AA7710DB079ABCB0') { throw 'Invalid APAP host license' }
         $accounted[$childHost] = $true
         $accounted['apap_child_session_host.dll'] = $true
@@ -137,10 +137,11 @@ New-NoticeFolder $out
 New-NoticeFolder $cache
 Copy-Notice $web 'web.txt'
 if ($withChild) {
-    Copy-Notice $license 'child-session/LICENSE.txt'
-    Copy-Notice "$repo/tools/ChildHost.patch" 'child-session/ChildHost.patch.txt'
-    Copy-Notice "$repo/src/Windows/SessionCompatibility.cs" 'child-session/SessionCompatibility.cs.txt'
-    Copy-Notice "$repo/tools/build-child.ps1" 'child-session/build-child.ps1.txt'
+    foreach ($line in Get-Content "$repo/tools/ChildHost.sources.sha256") {
+        $name = $line.Substring(66)
+        Copy-Notice "$repo/.local/session/source/$name" "child-session/$name.txt"
+    }
+    Copy-Notice "$repo/tools/ChildHost.sources.sha256" 'child-session/ChildHost.sources.sha256.txt'
     Copy-Notice "$repo/tools/ChildHost.sha256" 'child-session/ChildHost.sha256.txt'
 }
 $inventory = foreach ($key in ($packages.Keys | Sort-Object)) {
@@ -332,7 +333,7 @@ $lines = @(
     if ($withChild) {
         "$childHost + apap_child_session_host.dll (rebuilt for .NET 10; unused UuConsole excluded) - APAP contributors - AGPL-3.0-only (child-session/LICENSE.txt)"
         'https://github.com/xeKapw/Autopilot-AzurPromilia/tree/e0ef8532cfb42d5c50e0d99b64837c2761d1beb2/native/ApapChildSessionHost'
-        'Modified by APAP NEXT: local child-session compatibility checks for Windows Home. Patch, shared source, build script and manifest: child-session/ (remove .txt suffix; see docs/子会话验证.md).'
+        'Modified by APAP NEXT contributors (2026-12-24): standalone host, compatibility checks, diagnostics, cancellation and desktop handoff. Complete corresponding source, version and build instructions: child-session/ (remove one .txt suffix; see Host.csproj and README.md).'
         ''
     }
     'APAP NEXT · Windows x64 · 第三方组件与版权声明'

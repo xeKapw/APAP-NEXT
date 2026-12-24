@@ -7,7 +7,8 @@ internal static class LaunchTiming
     public static (double Ground,double Hover) Timings(int speed,double seconds)
     {
         var model=new FlightSpeed(new(speed,null,false,DateTimeOffset.UtcNow));
-        return (model.SurveyDuration(seconds,AltitudeMode.Stop,0),model.SurveyDuration(seconds,AltitudeMode.Stop,0,3));
+        return (model.Duration(seconds,AltitudeMode.Stop,0),
+            model.Duration(seconds,AltitudeMode.Stop,0,FlightSpeed.HoverLift));
     }
     public static object Launch(int speed,double seconds)
     {

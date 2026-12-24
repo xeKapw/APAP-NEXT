@@ -45,6 +45,9 @@ internal static partial class Program
                 "a small correction near a bend is not a closed lap");
 
         var detour = new PathCursor([new(5, 0), new(25, 0), new(25, 10), new(0, 10)]);
+        var shallow = new PathCursor([new(0, 0), new(10, 0), new(20, 3)]);
+        Check(shallow.Aim(new(6, 0), 9, 1, (_, to) => to.Y == 0) == new WorldPoint(10, 0),
+            "flight lookahead keeps a shallow bend when the shortcut lacks clearance");
         var moving = new FlightProgress();
         for (int i = 0; i <= 10; i++)
         {

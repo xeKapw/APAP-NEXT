@@ -103,6 +103,24 @@ internal sealed class CombatGround(GroundLayers? terrain, GroundLayers? travel)
         (_from, _forward, _heading, _after) = (here, yaw, yaw + 90 * move.Side, until + 100);
     }
 
+    public string? DodgeSide(CombatArea area, WorldPoint here, double yaw, int? starX, out string reason)
+    {
+        reason = "";
+        string left = "", right = "";
+        int preferred = starX < 960 ? -1 : 1;
+        foreach (int side in (ReadOnlySpan<int>)[preferred, -preferred])
+        {
+            var to = Geometry.Offset(here, yaw + 90 * side, 4);
+            string block = area.Origin.DistanceTo(to) > area.Radius ? "range" :
+                !area.Allows(here, to) ? "fence" : !Clear(here, to) ? "terrain" : "";
+            if (block.Length == 0) return side < 0 ? "left" : "right";
+            if (side < 0) left = block;
+            else right = block;
+        }
+        reason = $"path.{left}.{right}";
+        return null;
+    }
+
     public bool Clear(WorldPoint from, WorldPoint to) => terrain?.CanStep(from, to) ?? true;
 
     public CombatMove? Plan(CombatArea area, WorldPoint here, double yaw, CombatMove request, CancellationToken cancel)

@@ -10,6 +10,13 @@ internal static partial class Program
         Check(PatrolRotation.NormalizeKeys("1,1") == "1,2,3", "single slot cannot rotate");
         Check(PatrolRotation.NormalizeSeconds(.1) == 1.8 && PatrolRotation.NormalizeSeconds(20) == 12,
             "rotation interval limits");
+        var travel = new PatrolRotation(true, 3, "1,2");
+        Check(!travel.SprintWindow(100, true, default, 9) &&
+            new PatrolRotation(false, 3, "1,2").SprintWindow(100, true, default, 9), "wait only for enabled rotation");
+        travel.NextFlight(100, 1, 1);
+        travel.ObserveSlot(400, 2);
+        Check(!travel.SprintWindow(950, true, default, 9) && travel.SprintWindow(1200, true, default, 9) &&
+            !travel.SprintWindow(2700, true, default, 9), "avoid both sides of flight switches");
         var rotation = new PatrolRotation(true, 3, "4,2");
         var flight = new PatrolRotation(true, 3, "1,2,3");
         Check(flight.NextFlight(100, 1, 1)?.Key == "2" && flight.ObserveSlot(400, 2) == ChangeResult.Confirmed &&

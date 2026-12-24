@@ -236,7 +236,10 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
             ov?.PreferredTeleport,
             ov?.SoloSegment ?? false,
             ov?.LevelDepartureMapXY,
-            ov?.DescendAtLastTransit ?? false);
+            ov?.DescendAtLastTransit ?? false,
+            ov?.ExitClearMapXY is [var ex, var ey] ? ChestCoordinateTransform.MapUnitsToWorld(atlas, ex, ey) : null,
+            ov?.TransitLiftMeters ?? 0,
+            ov?.CapCruiseToViewpoint ?? false);
     }
 
     private Dictionary<string, (ResolvedTeleport Teleport, double TimeSeconds)> ComputeBestTeleportCosts(
@@ -439,8 +442,8 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
         double descend = Math.Max(0.0, cruiseAlt - toTargetAlt);
         double timeSec =
             hDist / _options.HorizontalCruiseMetersPerSecond +
-            FlightSpeed.Seconds(climb) * _options.ClimbTimePenaltyMultiplier +
-            Math.Abs(FlightSpeed.Seconds(-descend)) * _options.DescendTimePenaltyMultiplier;
+            ChestFlightMath.SecondsForDelta(climb, _options) * _options.ClimbTimePenaltyMultiplier +
+            Math.Abs(ChestFlightMath.SecondsForDelta(-descend, _options)) * _options.DescendTimePenaltyMultiplier;
         return new LegCost(timeSec, hDist, climb, descend);
     }
 
@@ -627,6 +630,14 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
         for (int cIdx = 0; cIdx < orderedChests.Count; cIdx++)
         {
             var chest = orderedChests[cIdx];
+            // Leave the previous chest at its restored height. Attach the next climb to the clear stop.
+            if (cIdx > 0 && orderedChests[cIdx - 1].ExitClearPoint is { } clear)
+            {
+                currentPos = clear;
+                departureWaypointIdx = waypoints.Count;
+                waypoints.Add(new(clear.X, clear.Y, Kind: WaypointKind.Stop, Radius: _options.ViewpointWaypointRadiusMeters,
+                    Travel: Travel.Air, AltitudeSeconds: 0, AltitudeMode: AltitudeMode.Stop));
+            }
             var chest2d = chest.ChestPosition.ToWorld2D();
             var approachOrigin = chest.BeforeTransitPoints.Length > 0 ? chest.BeforeTransitPoints[^1] : currentPos;
             // Keep NodeAnchor unchanged for costing. Only the final approach uses the baked lead.
@@ -650,14 +661,22 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
 
                 if (!levelExit && !insideCanopy)
                 {
-                    double maxCeiling = ChestTerrainSampler.SamplePathMaxObstacleAltitude(
-                        atlas, navMesh, currentPos, legGoal, _options.SampleStepMeters,
-                        fallbackAltitude: Math.Max(currentAlt, chest.ViewpointAltitude),
-                        bossZones: bossZones,
-                        fromAlt: currentAlt,
-                        toAlt: chest.ViewpointAltitude, baked: Baked(atlas, navMesh),
-                        terrainSampled: TerrainSampled, missingTerrain: MissingTerrain);
-                    double safeCruiseAlt = Math.Max(Math.Max(currentAlt, chest.ViewpointAltitude), maxCeiling + _options.SafeObstacleClearanceMeters);
+                    double safeCruiseAlt;
+                    if (chest.CapCruiseToViewpoint)
+                    {
+                        safeCruiseAlt = Math.Max(currentAlt, chest.ViewpointAltitude + _options.SafeObstacleClearanceMeters);
+                    }
+                    else
+                    {
+                        double maxCeiling = ChestTerrainSampler.SamplePathMaxObstacleAltitude(
+                            atlas, navMesh, currentPos, legGoal, _options.SampleStepMeters,
+                            fallbackAltitude: Math.Max(currentAlt, chest.ViewpointAltitude),
+                            bossZones: bossZones,
+                            fromAlt: currentAlt,
+                            toAlt: chest.ViewpointAltitude, baked: Baked(atlas, navMesh),
+                            terrainSampled: TerrainSampled, missingTerrain: MissingTerrain);
+                        safeCruiseAlt = Math.Max(Math.Max(currentAlt, chest.ViewpointAltitude), maxCeiling + _options.SafeObstacleClearanceMeters);
+                    }
 
                     double climbDelta = safeCruiseAlt - currentAlt;
                     double climbSec = ComputeAltitudeSeconds(climbDelta);
@@ -667,9 +686,9 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
                         bool canMergeIntoDeparture = !checkpoints.ContainsKey(departureWaypointIdx) && dep.AltitudeSeconds >= 0;
                         if (canMergeIntoDeparture)
                         {
-                            double combined = FlightSpeed.Meters(dep.AltitudeSeconds, AltitudeMode.Stop) +
-                                FlightSpeed.Meters(climbSec, AltitudeMode.Stop);
-                            double mergedSec = Math.Min(FlightSpeed.Seconds(combined), _options.MaxAltitudeCommandSeconds);
+                            double combined = ChestFlightMath.MetersForHold(dep.AltitudeSeconds, _options) +
+                                ChestFlightMath.MetersForHold(climbSec, _options);
+                            double mergedSec = Math.Min(ChestFlightMath.SecondsForDelta(combined, _options), _options.MaxAltitudeCommandSeconds);
                             waypoints[departureWaypointIdx] = dep with { AltitudeSeconds = Math.Round(mergedSec, 2), AltitudeMode = AltitudeMode.Stop };
                         }
                         else
@@ -691,11 +710,14 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
                 }
 
                 double descendSec = 0;
-                if (!levelExit && (isCanopyEntryDrop || (isFinalViewpoint && !underCanopyEntry)))
+                bool adjustAtView = isFinalViewpoint && (!underCanopyEntry || chest.TransitLiftMeters > 0);
+                if (!levelExit && (isCanopyEntryDrop || adjustAtView))
                 {
-                    double descendDelta = targetViewpointAlt - currentAlt;
-                    descendSec = ComputeAltitudeSeconds(descendDelta);
-                    if (descendSec < 0) currentAlt = Math.Max(targetViewpointAlt, chest.ChestPosition.Z);
+                    double goalAlt = targetViewpointAlt + (isCanopyEntryDrop ? chest.TransitLiftMeters : 0);
+                    double delta = goalAlt - currentAlt;
+                    descendSec = chest.TransitLiftMeters > 0 ? ComputeCaveAltitudeSeconds(delta) : ComputeAltitudeSeconds(delta);
+                    if (descendSec < 0 || (descendSec > 0 && chest.TransitLiftMeters > 0))
+                        currentAlt = Math.Max(goalAlt, chest.ChestPosition.Z);
                 }
 
                 waypoints.Add(new Waypoint(
@@ -731,27 +753,9 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
             }
         }
 
-        var route = new Route(
-            Id: segmentId,
-            Name: segmentId,
-            MapId: atlas.Id,
-            MapVersion: atlas.Version,
-            Revision: 1,
-            Points: [.. waypoints],
-            Flight: true).Checked(atlas);
+        var route = new Route(segmentId, segmentId, atlas.Id, atlas.Version, 1,
+            [.. waypoints], Flight: true).Checked(atlas);
 
         return new PlannedChestSegment(segmentId, route, checkpoints, DepartureLaunchLiftMeters: clearLaunchLift);
     }
-
-    private double ComputeAltitudeSeconds(double deltaMeters)
-    {
-        if (Math.Abs(deltaMeters) < 0.05) return 0;
-        double seconds = FlightSpeed.Seconds(deltaMeters);
-        if (Math.Abs(seconds) < _options.MinAltitudeCommandSeconds) return 0;
-        double total = Math.Clamp(seconds, -_options.MaxAltitudeCommandSeconds, _options.MaxAltitudeCommandSeconds);
-        return Math.Round(total, 2);
-    }
-
-    private static WorldPoint NodeAnchor(ResolvedChestNode node) =>
-        node.ViewpointOverride ?? node.ChestPosition.ToWorld2D();
 }

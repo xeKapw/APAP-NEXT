@@ -25,7 +25,6 @@
     "chest-100-100901",
     "chest-100-100902",
     "chest-100-100909",
-    "chest-100-101005",
     "chest-100-101008"
   ],
   "excluded_chest_ids": [
@@ -39,11 +38,11 @@
       "id": "yjj-under-cave",
       "entry_map_xy": [1982.0, -221.0],
       "entry_elevation_meters": 131.5,
-      "touchdown_reset_hold_ms": 1600,
+      "touchdown_reset_hold_ms": 3200,
       "touchdown_reset_lift_meters": 1.8,
       "steps": [
         { "chest_id": "chest-100-101007", "before_transit_map_xy": [],
-          "viewpoint_map_xy": [2286.0, -395.8], "viewpoint_altitude_above_chest_meters": 2.2 },
+          "viewpoint_map_xy": [2303.7, -388.3], "viewpoint_altitude_above_chest_meters": 2.2 },
         { "chest_id": "chest-100-101008", "before_transit_map_xy": [[2212.9, -166.0], [2403.7, -83.8], [2501.6, -274.9]],
           "viewpoint_map_xy": [2451.4, -345.2], "viewpoint_altitude_above_chest_meters": 2.0 }
       ]
@@ -170,6 +169,16 @@
     }
   ],
   "overrides": [
+    {
+      "chest_id": "chest-100-100901",
+      "viewpoint_override_map_xy": [
+        -2237.1,
+        -462.0
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "SegmentEndTeleport",
+      "preferred_teleport": "tp-boss-02"
+    },
     {
       "chest_id": "chest-100-101102",
       "viewpoint_override_map_xy": [
@@ -332,16 +341,16 @@
     {
       "chest_id": "chest-100-100904",
       "viewpoint_override_map_xy": [
-        -2920.1,
-        331.6
+        -2921.7,
+        304.7
       ],
-      "viewpoint_altitude_above_chest_meters": -10.0,
+      "viewpoint_altitude_above_chest_meters": 1.6,
       "exit_policy": "InPlaceTakeoff",
       "avoid_teleports": [
         "tp-03"
       ],
       "is_review_flagged": false,
-      "review_reason": "manual_f11_wuyemilin_seg07_01_clear_road_force_touchdown"
+      "review_reason": "manual_f9_seg08_01_viewpoint"
     },
     {
       "chest_id": "chest-100-100905",
@@ -352,6 +361,7 @@
       "viewpoint_altitude_above_chest_meters": 1.6,
       "exit_policy": "InPlaceTakeoff",
       "after_chest_id": "chest-100-100906",
+      "before_transit_map_xy": [[-1636.0, 49.7], [-1609.0, -176.2]],
       "is_review_flagged": false,
       "review_reason": "manual_f11_wuyemilin_seg01_01_clear_viewpoint"
     },
@@ -382,13 +392,15 @@
     {
       "chest_id": "chest-100-100909",
       "viewpoint_override_map_xy": [
-        -1202.0,
-        285.0
+        -1229.8,
+        203.3
       ],
       "viewpoint_altitude_above_chest_meters": 1.6,
+      "transit_lift_meters": 1.1,
       "force_approach": false,
       "exit_policy": "SegmentEndTeleport",
-      "before_transit_map_xy": [],
+      "before_transit_map_xy": [[-1202.0, 285.0]],
+      "under_canopy": true,
       "is_review_flagged": false,
       "review_reason": "manual_f11_mushroom_canopy_c"
     },
@@ -413,14 +425,15 @@
       ],
       "viewpoint_altitude_above_chest_meters": 1.6,
       "exit_policy": "InPlaceTakeoff",
+      "preferred_teleport": "tp-boss-04",
       "is_review_flagged": false,
       "review_reason": "manual_f11_seg04_05_cliff_safe_grass_close_viewpoint"
     },
     {
       "chest_id": "chest-100-101007",
       "viewpoint_override_map_xy": [
-        2286.0,
-        -395.8
+        2303.7,
+        -388.3
       ],
       "viewpoint_altitude_above_chest_meters": 1.8,
       "force_approach": false,
@@ -463,11 +476,35 @@
       "review_reason": "f11_watchtower_front_deck_open_viewpoint"
     },
     {
+      "chest_id": "chest-100-101003",
+      "after_chest_id": "chest-100-101005",
+      "preferred_teleport": "tp-boss-04"
+    },
+    {
       "chest_id": "chest-100-101005",
-      "exit_policy": "SegmentEndTeleport",
+      "after_chest_id": "chest-100-101006",
+      "preferred_teleport": "tp-boss-04",
+      "exit_policy": "InPlaceTakeoff",
+      "exit_clear_map_xy": [2428.7, 179.9],
       "under_canopy": true,
       "is_review_flagged": false,
-      "review_reason": "overhead_obstacle_on_takeoff_use_segment_end_teleport"
+      "review_reason": "fly_level_to_clear_point_before_climb"
+    },
+    {
+      "chest_id": "chest-100-101010",
+      "viewpoint_override_map_xy": [1187.8, 553.1],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff",
+      "is_review_flagged": false,
+      "review_reason": "manual_f9_route3_chest2_tent_front_viewpoint"
+    },
+    {
+      "chest_id": "chest-100-101009",
+      "preferred_teleport": "tp-boss-04"
+    },
+    {
+      "chest_id": "chest-100-100702",
+      "preferred_teleport": "tp-06"
     }
   ],
   "teleports": [

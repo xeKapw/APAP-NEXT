@@ -46,15 +46,55 @@ internal partial class WorkbenchDialog : Window
         return dialog.ShowDialog() == true;
     }
 
-    internal static void Notify(Window? owner, string heading, string body)
+    internal static void Notify(Window? owner, string heading, string body, string? report = null)
     {
         var dialog = new WorkbenchDialog(owner, heading, body);
         dialog.Glyph.Data = Geometry.Parse("M12,2 A10,10 0 1 0 12,22 A10,10 0 1 0 12,2 Z M12,10 V17 M12,6 V8");
-        dialog.CancelAction.Visibility = Visibility.Collapsed;
+        if (report == null) dialog.CancelAction.Visibility = Visibility.Collapsed;
+        else
+        {
+            dialog.CancelAction.Content = Program.Text("session.copy");
+            dialog.CancelAction.Click += (_, _) =>
+            {
+                try
+                {
+                    Clipboard.SetText(report);
+                    dialog.CancelAction.Content = Program.Text("session.copied");
+                }
+                catch (System.Runtime.InteropServices.ExternalException)
+                {
+                    dialog.CancelAction.Content = Program.Text("session.copyRetry");
+                }
+            };
+        }
         dialog.AcceptAction.IsDefault = true;
         dialog.AcceptAction.IsCancel = true;
         dialog.AcceptAction.Click += (_, _) => dialog.Close();
         dialog.ShowDialog();
+    }
+
+    private bool _retry;
+
+    internal void BeginCleanup()
+    {
+        ResetRetry("session.retryLogoff");
+        CancelAction.Visibility = Visibility.Collapsed;
+        AcceptAction.Click += (_, _) => { _retry = true; AcceptAction.IsEnabled = false; };
+    }
+
+    internal void ResetRetry(string action)
+    {
+        _retry = false;
+        Actions.Visibility = Visibility.Collapsed;
+        AcceptAction.Content = Program.Text(action);
+    }
+
+    internal bool RetryRequested()
+    {
+        Actions.Visibility = AcceptAction.Visibility = Visibility.Visible;
+        if (!_retry) { AcceptAction.IsEnabled = true; return false; }
+        _retry = false;
+        return true;
     }
 
     internal static WorkbenchDialog Switching(bool connect)

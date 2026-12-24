@@ -8,6 +8,20 @@ internal static partial class Program
 {
     private static void BattleRotations()
     {
+        var controls = GameBindings.Defaults();
+        Check(controls.CombatPress("attack", 45) == new InputAction(InputKind.Press, "LButton", 45) &&
+            controls.CombatPress("counter", 420) == new InputAction(InputKind.Press, "RButton", 420),
+            "default attack and counter use mouse buttons");
+        controls["attack"] = "G";
+        controls["counter"] = "V";
+        controls["interact"] = "H";
+        Check(GameBindings.Normalize(controls).CombatPress("attack", 2400) == new InputAction(InputKind.Tap, "G", 2400) &&
+            GameBindings.Normalize(controls).CombatPress("counter", 420) == new InputAction(InputKind.Tap, "V", 420) &&
+            GameBindings.Normalize(controls)["combo"] == "F", "keyboard attack duration, counter and separate combo");
+        controls.Remove("combo");
+        controls.Remove("counter");
+        Check(GameBindings.Normalize(controls)["combo"] == "H" && GameBindings.Normalize(controls)["counter"] == "RButton",
+            "legacy combo inherits interaction and counter defaults to right mouse");
         static JsonObject Profile(string s) => JsonNode.Parse(s)!.AsObject();
         var atlas = new AtlasInfo("felis", "3", 800, 600, .25);
         ConversionMap Map(string id) => new(atlas, [], [new(102, 70)]);
@@ -26,6 +40,12 @@ internal static partial class Program
             "imported rotations never silently opt S into mixed enhancements");
         var overrides = new FarmOverrides(false, ["E", "attack"], 250, Profile("""{"use_r":false}"""),
             ShinyAxis: true, Scan: false, DeathRetryCount: 2, PauseOnFind: true);
+        var single = mixed with { Points = [new(10, 20, Station: new(30, 0, 0, Mode: "boss", BossCampKills: 1))] };
+        var daily = BattlePlan.Apply(single, new(BossVisit: "dailyVisit"));
+        Check(daily.Points[0].Station is { BossCampKills: 5, BossDailyLimit: 5, BossRespawnS: 60 } &&
+            single.Points[0].Station!.BossCampKills == 1 &&
+            BattlePlan.Apply(daily, new(BossVisit: "oneVisit")).Points[0].Station!.BossCampKills == 1 &&
+            !BattlePlan.Valid(new(StationSeconds: 29)), "daily camping overrides only the execution copy");
         var configured = BattlePlan.Apply(mixed, overrides);
         var configuredPlan = BattlePlan.ShinyOutput(configured);
         Check(configuredPlan is { Smart: false, Delay: 250 } && configuredPlan.Axis.SequenceEqual(["E", "attack"]) &&
@@ -67,7 +87,7 @@ internal static partial class Program
             "batch overrides are confined to mixed ordinary combat");
         Check(BattlePlan.LineParty(mixed) is { Pull: 2, Entry: 1, Main: null },
             "manual line summary exposes pull and entry only");
-        Check(plan.PullSlot == 2 && plan.AfterPull == 1 && !plan.DodgeRing && !converted.Notes.Contains("convert.species"),
+        Check(plan.PullSlot == 2 && plan.AfterPull == 1 && plan.Defense == RingAction.Off && !converted.Notes.Contains("convert.species"),
             "numeric and text pull slots import without unsupported field warning");
         Check(BattlePlan.GroundRefreshMs(mixed) == 7500 && BattlePlan.GroundRefreshMs(original) == 7500,
             "mixed and ordinary imports preserve the v92 scan period");
@@ -84,7 +104,20 @@ internal static partial class Program
             && BattlePlan.GroundRefreshMs(tags.Route!) == 7500, "species remain labels in ordinary imports");
         var edited = new BattlePlan(new Job("farm"), mixed.V92Profile, true,
             Profile("""{"ranged_pull_char":0,"dodge_ring":true}"""));
-        Check(edited.PullSlot == 0 && edited.AfterPull == 1 && edited.DodgeRing, "turn off only the pull slot");
+        Check(edited.PullSlot == 0 && edited.AfterPull == 1 && edited.Defense == RingAction.All, "migrate enabled defense");
+        var guard = overrides with { Rotation = Profile("""{"ring_action":"guard"}""") };
+        var normal = BattlePlan.Apply(original, guard);
+        Check(new BattlePlan(personal, normal.V92Profile, overrides: normal.FarmOptions?.Rotation).Defense == RingAction.All &&
+            new BattlePlan(personal, overrides: Profile("""{"ring_action":"dodge"}""")).Defense == RingAction.All,
+            "ordinary fights accept either ring action through the common rotation");
+        Check(BattlePlan.Valid(guard) && BattlePlan.ShinyOutput(BattlePlan.Apply(mixed, guard))?.Defense == RingAction.All &&
+            BattlePlan.ShinyOutput(BattlePlan.Apply(mixed, guard with { ShinyAxis = false })) == null,
+            "S inherits ring defense only when sharing the rotation");
+        Check(new BattlePlan(personal, Profile("""{"dodge_ring":true}"""), overrides: Profile("""{"ring_action":"off"}"""))
+                .Defense == RingAction.Off && !BattlePlan.Valid(guard with { Rotation = Profile("""{"ring_action":"attack"}""") }),
+            "explicit off replaces legacy dodge and unknown ring actions are rejected");
+        Check(new BattlePlan(personal, overrides: Profile("""{"ring_action":"guard","boss_gold":false,"boss_strip":false}""")).Defense == RingAction.Red &&
+            !BattlePlan.Valid(guard with { Rotation = Profile("""{"boss_strip":"on"}""") }), "independent boss cues and boolean validation");
         var standalone = new BattlePlan(new Job("farm"), overrides: original.FarmOptions?.Rotation);
         Check(standalone.PullSlot == 2 && standalone.AfterPull == 1, "pull settings survive standalone conversion");
         Check(new BattlePlan(new Job("farm"), Profile("""{"ranged_pull_char":"W","ranged_pull_next_char":4}"""))
@@ -340,6 +373,12 @@ internal static partial class Program
                 "never replay a pending " + key + " on a different member");
         }
         var cinematic = new BattlePlan(new Job("farm", Axis: ["R","E"], Delay: 180));
+        axis = new();
+        Check(axis.Next(cinematic, ready, 0)?.Key == "R" && axis.AwaitingHud(400, 400) &&
+            !axis.ConfirmHud(true, 700) && !axis.ConfirmHud(true, 700) &&
+            !axis.ConfirmHud(false, 740) && axis.AwaitingHud(740, 740) &&
+            !axis.ConfirmHud(true, 2100) && axis.ConfirmHud(true, 2140) && axis.HudVisible(2140, 2140),
+            "R ignores isolated flashes and duplicate captures before HUD recovery");
         axis = new();
         Check(axis.Next(cinematic, ready, 0)?.Key == "R" && axis.AwaitingHud(600, 600) &&
             axis.AwaitingHud(6000, 6000) && axis.HudVisible(6030, 6030) && !axis.HudVisible(6031, 6031) &&

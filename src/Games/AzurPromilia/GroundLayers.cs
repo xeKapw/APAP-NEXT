@@ -114,7 +114,8 @@ internal sealed partial class GroundLayers(AtlasInfo atlas, NavMeshPack mesh, La
     }
 
     public WorldPoint[] Find(WorldPoint start, WorldPoint goal, double radius, IReadOnlyList<WorldPoint>? avoid,
-        CancellationToken token, bool live, double? startHeight = null, double? goalHeight = null)
+        CancellationToken token, bool live, double? startHeight = null, double? goalHeight = null,
+        double? spawnRadius = null)
     {
         token.ThrowIfCancellationRequested();
         PlannedHeight = null;
@@ -130,7 +131,21 @@ internal sealed partial class GroundLayers(AtlasInfo atlas, NavMeshPack mesh, La
         }
         var known = live ? _current : startHeight is { } z ? Nearest(a, z) : null;
         var target = goalHeight is { } h ? Nearest(b, h) : null;
-        bool Accept(Node n) => n.Point == b && (!goalHeight.HasValue || n == target);
+        Node? nearby = null;
+        double nearest = spawnRadius ?? 0;
+        bool Accept(Node n)
+        {
+            if (n.Point == b && (!goalHeight.HasValue || n == target)) return true;
+            // During generation, remember the closest reachable bank if the habitat itself
+            // is inaccessible. The first cell inside a large disk can be on its far edge.
+            if (spawnRadius.HasValue && n.Point.Distance(b) <= nearest / atlas.UnitsPerMeter + 1)
+            {
+                var candidate = World(n.Point);
+                double distance = candidate.DistanceTo(goal);
+                if (distance <= nearest && Segment(candidate, goal)) (nearby, nearest) = (n, distance);
+            }
+            return false;
+        }
         bool Edge(Cell x, Cell y) => Segment(x == a ? start : World(x), y == b ? goal : World(y));
         bool Road(Cell x) => road(World(x));
         var starts = new List<Node>();
@@ -185,7 +200,9 @@ internal sealed partial class GroundLayers(AtlasInfo atlas, NavMeshPack mesh, La
         if (best.Length == 0 && radius > 0 && goalHeight == null)
         {
             // With no explicit height, a reachable approach inside the arrival disk is sufficient.
-            bool Approach(Node n) => World(n.Point).DistanceTo(goal) <= Math.Min(radius, 3) && Segment(World(n.Point), goal);
+            bool Approach(Node n) => spawnRadius.HasValue ? n == nearby :
+                World(n.Point).DistanceTo(goal) <= Math.Min(radius, 3) && Segment(World(n.Point), goal);
+            if (spawnRadius.HasValue && nearby == null) return [];
             foreach (var origin in starts)
             {
                 best = grid.Search(origin, b, Approach, Edge, token, out _, Road);

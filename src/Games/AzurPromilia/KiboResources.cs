@@ -26,7 +26,7 @@ public sealed partial class KiboResources
     private sealed record Mark(string Kind, bool InWorld);
     private sealed record Observed(Mark Hit, string Track);
     private sealed record Shot(string File, string MapId, long Run, DateTimeOffset Time,
-        WorldPoint Position, string Reason, string Sha256, Observed[] Hits);
+        WorldPoint Position, string Reason, string Sha256, Observed[] Hits, string[]? Approved, long? ApprovedAfter);
 
     private static bool Missing(Exception ex) => ex is IOException or UnauthorizedAccessException or
         JsonException or ArgumentException or NotSupportedException;
@@ -135,14 +135,25 @@ public sealed partial class KiboResources
             try
             {
                 string day = item.Time.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                string parent = Path.Combine(root, "minimap-review", day);
-                if (Directory.Exists(parent) && Regular(parent))
+                string archive = Path.Combine(root, "minimap-review");
+                if (Directory.Exists(archive) && Regular(root) && Regular(archive))
                 {
+                    // A run keeps the folder it opened on its first capture, even after midnight.
+                    var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint };
+                    var dates = Directory.EnumerateDirectories(archive, "????-??-??", options)
+                        .Where(path => string.CompareOrdinal(Path.GetFileName(path), day) <= 0 &&
+                            DateTime.TryParseExact(Path.GetFileName(path), "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                                DateTimeStyles.None, out _)).OrderDescending(StringComparer.Ordinal).Take(16);
                     string prefix = context.RunId.Value.ToString(CultureInfo.InvariantCulture) + "-";
-                    foreach (var folder in Directory.EnumerateDirectories(parent, prefix + "*").Take(16))
+                    foreach (var parent in dates)
                     {
-                        if (!Guid.TryParseExact(Path.GetFileName(folder)[prefix.Length..], "N", out _)) continue;
-                        ReadEvidence(root, folder, context, evidence);
+                        foreach (var folder in Directory.EnumerateDirectories(parent, prefix + "*", options).Take(16))
+                        {
+                            string name = Path.GetFileName(folder);
+                            if (!name.StartsWith(prefix, StringComparison.Ordinal) || !Guid.TryParseExact(name[prefix.Length..], "N", out _)) continue;
+                            ReadEvidence(root, folder, context, evidence);
+                        }
+                        if (evidence.Count > 0) break;
                     }
                 }
             }
@@ -227,47 +238,132 @@ public sealed partial class KiboResources
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
-    internal bool ExpireReviews(string root, DateTime today, CancellationToken token)
+    public sealed record ReviewFile(string Path, string Hash, long Bytes, DateTimeOffset Time);
+
+    public static HashSet<ReviewFile> ReviewFiles(string root, DateTimeOffset cutoff, CancellationToken token,
+        bool legacy = false)
+    {
+        var files = new HashSet<ReviewFile>();
+        VisitReviews(root, cutoff.Date, token, file => files.Add(file), cutoff, legacy);
+        return files;
+    }
+
+    // Re-read the manifest and verify the image again. Only delete exact preview matches.
+    public (int Count, long Bytes) RemoveReviews(string root, DateTimeOffset cutoff, HashSet<ReviewFile> expected,
+        CancellationToken token, bool legacy = false)
+    {
+        int count = 0;
+        long bytes = 0;
+        VisitReviews(root, cutoff.Date, token, file =>
+        {
+            if (file.Time >= cutoff || !expected.Contains(file)) return;
+            if (!DeleteReview(root, file)) return;
+            count++;
+            bytes += file.Bytes;
+        }, cutoff, legacy, expected);
+        return (count, bytes);
+    }
+
+    private bool DeleteReview(string root, ReviewFile file)
+    {
+        // Manual cleanup and the daily sweep can reach the same verified file.
+        lock (_gate)
+        {
+            if (!Regular(root) || !Allowed(root, file.Path) || Vision.DiscoveryArchive.InUse(Path.GetDirectoryName(file.Path)!))
+                return false;
+            File.Delete(file.Path);
+            if (_evidence.Remove(file.Hash + Path.GetExtension(file.Path), out var old)) _retainedBytes -= old.Length;
+            return true;
+        }
+    }
+
+    internal bool ExpireReviews(string root, DateTime today, CancellationToken token) =>
+        VisitReviews(root, today.AddDays(-1), token, file => DeleteReview(root, file));
+
+    private sealed record ReviewSummary(long RunId, string Id, int Count, int? Rechecked, int? Rejected,
+        JsonElement Results, JsonElement ReviewOnly);
+
+    private static IEnumerable<Shot> ReviewShots(string root, string manifest, long run, DateTime date,
+        bool legacy, CancellationToken token)
+    {
+        // Only the pre-replay PNG format binds evidence exclusively through live hits.
+        // Validate the whole index before offering any sample, including duplicate names.
+        ReviewSummary? summary = null;
+        if (legacy)
+        {
+            string review = Path.Combine(Path.GetDirectoryName(manifest)!, "review.json");
+            if (!Allowed(root, review) || new FileInfo(review).Length > 16 * 1024 * 1024) yield break;
+            summary = JsonSerializer.Deserialize<ReviewSummary>(File.ReadAllBytes(review), JsonSerializerOptions.Web);
+            if (summary == null || summary.RunId != run || !GameLibrary.Supported(summary.Id) ||
+                summary.Count is < 1 or > 512 || summary.Rechecked != summary.Count || summary.Rejected != 0 ||
+                summary.Results.ValueKind != JsonValueKind.Array || summary.ReviewOnly.ValueKind != JsonValueKind.Undefined) yield break;
+        }
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var samples = new List<Shot>();
+        foreach (string line in File.ReadLines(manifest).Take(513))
+        {
+            token.ThrowIfCancellationRequested();
+            var shot = JsonSerializer.Deserialize<Shot>(line, JsonSerializerOptions.Web);
+            if (shot == null || shot.Run != run || shot.Time.Date < date ||
+                shot.File is not { Length: >= 10 } name || name[4] != '-' ||
+                !name.EndsWith(legacy ? ".png" : ".jpg", StringComparison.Ordinal) || !name[..4].All(char.IsAsciiDigit) ||
+                !name[5..^4].All(char.IsAsciiDigit) || !seen.Add(name) || seen.Count > 512) yield break;
+            if (summary == null) samples.Add(shot);
+            else if (shot.MapId != summary.Id || seen.Count > summary.Count) yield break;
+            else if (shot.Reason == "distance" && shot.Hits is [] && shot.Approved is [] && shot.ApprovedAfter == null)
+                samples.Add(shot);
+        }
+        if (summary == null || summary.Count == seen.Count)
+            foreach (var sample in samples) yield return sample;
+    }
+
+    private static bool VisitReviews(string root, DateTime lastDay, CancellationToken token, Action<ReviewFile> visit,
+        DateTimeOffset? cutoff = null, bool legacy = false, HashSet<ReviewFile>? expected = null)
     {
         string parent = Path.Combine(root, "minimap-review");
         if (!Directory.Exists(parent) || !Regular(root) || !Regular(parent)) return true;
         bool complete = true;
+        string extension = legacy ? ".png" : ".jpg";
         var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint };
         foreach (string day in Directory.EnumerateDirectories(parent, "*", options))
         {
             if (!DateTime.TryParseExact(Path.GetFileName(day), "yyyy-MM-dd", CultureInfo.InvariantCulture,
-                DateTimeStyles.None, out var date) || date >= today) continue;
+                DateTimeStyles.None, out var date) || date > lastDay) continue;
             foreach (string session in Directory.EnumerateDirectories(day, "*", options))
             {
                 token.ThrowIfCancellationRequested();
                 if (Path.GetFileName(session).Split('-') is not [var number, var suffix] ||
-                    !long.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out long run) ||
+                    !long.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out long run) || run <= 0 ||
                     !Guid.TryParseExact(suffix, "N", out _)) continue;
-                if (Vision.DiscoveryArchive.InUse(session)) { complete = false; continue; }
-                string manifest = Path.Combine(session, "frames.jsonl");
-                if (!Directory.EnumerateFiles(session, "*.jpg", options).Any() || !Allowed(root, manifest) ||
-                    new FileInfo(manifest).Length > 16 * 1024 * 1024) continue;
-                foreach (string line in File.ReadLines(manifest).Take(512))
+                if (Vision.DiscoveryArchive.InUse(session))
                 {
-                    token.ThrowIfCancellationRequested();
-                    try
-                    {
-                        var shot = JsonSerializer.Deserialize<Shot>(line, JsonSerializerOptions.Web);
-                        if (shot == null || shot.Run != run || shot.Time.Date != date ||
-                            shot.File is not { Length: >= 10 } name || name[4] != '-' ||
-                            !name.EndsWith(".jpg", StringComparison.Ordinal) || !name[..4].All(char.IsAsciiDigit) ||
-                            !name[5..^4].All(char.IsAsciiDigit)) continue;
-                        string file = Path.Combine(session, shot.File);
-                        if (!Allowed(root, file) || ReadPicture(file) is not { } data ||
-                            Convert.ToHexString(SHA256.HashData(data)) != shot.Sha256) continue;
-                        File.Delete(file);
-                        lock (_gate)
-                            if (_evidence.Remove(shot.Sha256 + ".jpg", out var old)) _retainedBytes -= old.Length;
-                    }
-                    catch (JsonException) { /* Leave unverified entries untouched. */ }
-                    catch (IOException) { complete = false; }
-                    catch (UnauthorizedAccessException) { complete = false; }
+                    complete = false;
+                    continue;
                 }
+                string manifest = Path.Combine(session, "frames.jsonl");
+                try
+                {
+                    if (!Directory.EnumerateFiles(session, "*" + extension, options).Any() || !Allowed(root, manifest) ||
+                        new FileInfo(manifest).Length > 16 * 1024 * 1024) continue;
+                    foreach (var shot in ReviewShots(root, manifest, run, date, legacy, token))
+                    {
+                        token.ThrowIfCancellationRequested();
+                        // A session can span midnight. Expire each frame on its own local day.
+                        if (shot.Time.Date > lastDay || shot.Time >= cutoff) continue;
+                        try
+                        {
+                            string file = Path.Combine(session, shot.File);
+                            if (!Allowed(root, file)) continue;
+                            if (expected != null && !expected.Contains(new(file, shot.Sha256, new FileInfo(file).Length, shot.Time))) continue;
+                            if (ReadPicture(file) is not { } data || Convert.ToHexString(SHA256.HashData(data)) != shot.Sha256) continue;
+                            visit(new(file, shot.Sha256, data.LongLength, shot.Time));
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { complete = false; }
+                    }
+                }
+                catch (JsonException) { /* Leave unverified archives untouched. */ }
+                catch (IOException) { complete = false; }
+                catch (UnauthorizedAccessException) { complete = false; }
             }
         }
         return complete;

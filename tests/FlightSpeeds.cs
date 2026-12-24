@@ -8,20 +8,31 @@ internal static partial class Program
     {
         var now = DateTimeOffset.UtcNow;
         var mapping = new Altimetry();
+        var sw = new FlightSpeed(new(800, 800, false, now));
+        Close(sw.Duration(2, AltitudeMode.Stop, 0), .06 + 1.94 * 900 / 800, "legacy timed ascent");
+        Close(sw.ForMeters(18, AltitudeMode.Stop, 0), 2.25, "SW7 explicit ascent");
+        Close(sw.VerticalDelta(0, 0, 10753, VerticalDirection.Up, AltitudeMode.Stop), 86.024, "SW2 climb");
+        Close(sw.VerticalDelta(0, 0, 10725, VerticalDirection.Down, AltitudeMode.Stop), -85.8, "SW3 descent");
+        foreach (int panel in new[] { 900, 1035 })
+        {
+            var chest = new FlightSpeed(new(panel, panel, false, now));
+            Close(chest.ChestHold(8.74, 0, false), .34 + 900d / panel, "chest ascent unchanged");
+            Close(chest.ChestHold(-8.72, 0, false), -.36 - 900d / panel, "chest descent unchanged");
+        }
         var reference = new FlightSpeed(new(900, 900, false, now));
         foreach (var mode in new[] { AltitudeMode.Stop, AltitudeMode.Smooth })
         {
-            double rise = mode == AltitudeMode.Stop ? 3.66 * 8.74 : 3.72 * 6.21;
+            double rise = mode == AltitudeMode.Stop ? 36 : 4.06 * 9 / Math.Sqrt(2);
             Check(Math.Abs(reference.Duration(4, mode, 0) - 4) < 1e-9 &&
                 Math.Abs(reference.Duration(-4, mode, 0) + 4) < 1e-9 &&
                 Math.Abs(reference.VerticalDelta(0, 0, 4000, VerticalDirection.Up, mode) - rise) < 1e-9,
                 "900 panel preserves route seconds and anchors the vertical model");
         }
-        Check(mapping.VerticalSpeed(929, VerticalDirection.Up) is double climb && Math.Abs(climb - 8.74 * 929 / 900) < .0001 &&
-            mapping.VerticalSpeed(1026, VerticalDirection.Down) is double descent && Math.Abs(descent + 8.72 * 1026 / 900) < .0001,
+        Check(mapping.VerticalSpeed(929, VerticalDirection.Up) is double climb && Math.Abs(climb - 9.29) < .0001 &&
+            mapping.VerticalSpeed(1026, VerticalDirection.Down) is double descent && Math.Abs(descent + 10.26) < .0001,
             "stationary panel calibration yields signed metres per second without an altimeter");
-        Check(mapping.VerticalSpeed(900, VerticalDirection.Up, AltitudeMode.Smooth) == 6.21 &&
-            mapping.VerticalSpeed(900, VerticalDirection.Down, AltitudeMode.Smooth) == -6.06,
+        Check(mapping.VerticalSpeed(900, VerticalDirection.Up, AltitudeMode.Smooth) == 9 / Math.Sqrt(2) &&
+            mapping.VerticalSpeed(900, VerticalDirection.Down, AltitudeMode.Smooth) == -9 / Math.Sqrt(2),
             "moving rates use signed scaled forward speed");
         Check(mapping.VerticalSpeed(2501, VerticalDirection.Up) == null &&
             mapping.VerticalSpeed(900, (VerticalDirection)99) == null &&
@@ -54,7 +65,7 @@ internal static partial class Program
                 if (ms > 0) pulse.TrackHold(xyz, at, ms);
                 else xyz.Release(at);
             }
-            Check(Math.Abs(xyz.Z!.Value - 100 - goal) < .01, "XYZ correction pays startup once across speed stages and renewals");
+            Check(Math.Abs(xyz.Z!.Value - 100 - goal) < .01, "XYZ correction integrates continuously across speed stages and renewals");
         }
         Check(Math.Abs(cross - (2 + (4.22 - 1.72 * 1.1) / 1.15)) < .001, "one hold spans a layer boundary");
         foreach (var mode in new[] { AltitudeMode.Stop, AltitudeMode.Smooth })
@@ -68,7 +79,7 @@ internal static partial class Program
             Check(Math.Sign(meters) == sign, "signed net displacement across three stages");
         }
         Check(Math.Abs(speed.VerticalDelta(28000, 28000, 32000, VerticalDirection.Up, AltitudeMode.Smooth)
-            - 6.21 * (1.72 * 1.1 + 2 * 1.15)) < 1e-9, "integrate both sides of the last speed change");
+            - 9 / Math.Sqrt(2) * (2.06 * 1.1 + 2 * 1.15)) < 1e-9, "integrate both sides of the last speed change");
         speed.Observe(32000, 1035, now);
         foreach (var mode in new[] { AltitudeMode.Stop, AltitudeMode.Smooth })
         foreach (double delta in new[] { -38.0, 35.0 })
@@ -82,13 +93,13 @@ internal static partial class Program
         speed.Observe(35000, 1035, now);
         var resumed = new FlightSpeed(speed.Estimate);
         Check(resumed.Effective(120000) == 1035 && speed.Effective(90000) == 1035, "no double boost on reload");
-        Check(Math.Abs(resumed.Duration(0, AltitudeMode.Stop, 1, 3) - (.34 + 3 / (8.74 * 1.15))) < .0001,
-            "hovering launch compensates three metres at effective speed");
-        Check(Math.Abs(resumed.Duration(-2, AltitudeMode.Stop, 1) + .36 + 1.64 / 1.15) < .001,
-            "descent keeps its own dead time");
+        Check(Math.Abs(resumed.Duration(0, AltitudeMode.Stop, 1, FlightSpeed.HoverLift) - 6.3 / (9 * 1.15)) < .0001,
+            "hovering launch uses the effective speed for the shared lift");
+        Check(Math.Abs(resumed.Duration(-2, AltitudeMode.Stop, 1) + .03 + 1.97 / 1.15) < .001,
+            "descent scales without a dead time");
         for (int i = 0; i < 3; i++) resumed.Food(1.2);
         double fed = resumed.VerticalDelta(1000, 1000, 2000, VerticalDirection.Down, AltitudeMode.Stop);
-        Check(Math.Abs(fed + .64 * 8.72 * 1.15 * 1.2) < 1e-9, "confirmed food multiplier applies to displacement");
+        Check(Math.Abs(fed + 9 * 1.15 * 1.2) < 1e-9, "confirmed food multiplier applies to displacement");
         foreach (int panel in new[] { 754, 799, 800, 801, 850, 875, 887, 900, 925, 929, 950, 1026 })
         {
             var flight = new FlightSpeed(new(panel, null, false, now));
@@ -96,19 +107,18 @@ internal static partial class Program
             double down = flight.Duration(-5.36, AltitudeMode.Stop, 1);
             double smooth = flight.Duration(-3.19, AltitudeMode.Smooth, 1);
             Check(mapping.VerticalSpeed(panel, VerticalDirection.Down, AltitudeMode.Smooth) is double rate &&
-                Math.Abs(rate + panel / 900d * 6.06) < 1e-9 &&
+                Math.Abs(rate + panel / 100d / Math.Sqrt(2)) < 1e-9 &&
                 Math.Abs((-smooth - .19) * panel / 900 - 3) < .001,
                 "signed survey rates and authored timing");
             foreach (var mode in new[] { AltitudeMode.Smooth, AltitudeMode.Stop })
             {
-                double expected = panel == 800 ? (mode == AltitudeMode.Stop ? 16 : 11.8) :
-                    (mode == AltitudeMode.Stop ? 1.66 * 8.74 : 1.72 * 6.21) * panel / 900;
+                double expected = (mode == AltitudeMode.Stop ? 2 : 2.06 / Math.Sqrt(2)) * panel / 100;
                 Check(Math.Abs(flight.VerticalDelta(0, 0, 2000, VerticalDirection.Up, mode) - expected) < 1e-9 &&
                     Math.Abs(flight.DurationForDistance(expected, mode, 0)!.Value - 2) < 1e-9,
                     "distance and duration share the same calibration");
             }
-            Check(Math.Abs((up - .34) * panel / 900 - 5) < .001 &&
-                  Math.Abs((-down - .36) * panel / 900 - 5) < .001,
+            Check(Math.Abs((up - .06) * panel / 900 - 5.28) < .001 &&
+                  Math.Abs((-down - .03) * panel / 900 - 5.33) < .001,
                 "stationary climb and descent preserve the reference distance");
             var cold = new FlightSpeed();
             cold.Launch(0);

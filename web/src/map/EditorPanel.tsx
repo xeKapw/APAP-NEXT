@@ -6,28 +6,31 @@ import { routeMeters } from './profileMath'
 import { currentDeparture, departures } from './departures'
 import { useRouteRelief } from './TerrainMap'
 import { verticalHeight } from './relief'
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import {
   AlertCircle, ArrowDown, ArrowUp, Copy, CornerDownRight, Crosshair, Download,
-  Layers, MapPin, MousePointer2, PenLine, Pentagon, Plus, Redo2, RefreshCw, Route,
-  ChartSpline, Settings2, Flag, Save, Signpost, Spline, Trash2, Undo2, X,
+  Footprints, Plane, Layers, MapPin, MousePointer2, PenLine, Plus, Redo2, RefreshCw, Route,
+  ChartSpline, Settings2, Flag, Save, Signpost, Ban, RotateCw, ShieldAlert, Scan, Trash2, Undo2, X,
 } from 'lucide-react'
 import { ImportRoute } from '../Jobs'
 import type { PointKind, Waypoint } from '../model'
 import { metric, pointLabel, t } from '../text'
 import { Blank, Dialog, Field, IconButton, Numeric, Segments, Switch, type Icon } from '../ui'
-import { visibleFeature } from '../visibility'
 import { useWorkspace } from '../workspace'
 import { campLimits, validWaypoint, waypointLimits, type Editor, type Shape, type Tool } from './useEditor'
 import type { Preview } from './usePlan'
 import { MixedFields } from './MixedFields'
+import { EditorHelp } from './EditorHelp'
+import { SpawnPicker } from './SpawnPicker'
 import { FIGHT_LEASH_M } from '../farmShinyRange'
 import { airStop, changeCombat, changePointKind, flightDefaults, flightDraft, hasCircuit, insideAtlas, editorRoutes, searchHint, searchLabel, validDefaults, validVertical } from '../routes'
 
 const tools: [Tool, Icon][] = [
   ['pan', MousePointer2], ['point', MapPin], ['station', Flag], ['insert', CornerDownRight], ['teleport', Signpost],
-  ['roads', Spline], ['fences', Pentagon],
 ]
+const shapes: [Shape, Icon][] = [['roads', Route], ['fences', Ban]]
+const zones = { sweep: RotateCw, inner: Scan, outer: ShieldAlert, boundary: ShieldAlert }
+const stationKeys = ['sweep', 'inner'] as const
 const tabs = [
   { key: 'list', title: t('editor.list'), icon: Route },
   { key: 'features', title: t('editor.features'), icon: Layers },
@@ -35,21 +38,41 @@ const tabs = [
 
 export function EditTools({ ed }: { ed: Editor }) {
   if (!ed.route) return null
+  const basic = tools.filter(([key]) => (key !== 'station' || ed.route?.farmVersion) &&
+    (!ed.route?.spatialVersion || key !== 'teleport' || ed.index === 0))
   return <div className="edit-tools float" role="toolbar" aria-label={t('editor.mapTools')}>
-    {tools.filter(([key]) => (key !== 'station' || ed.route?.farmVersion) && (!ed.route?.spatialVersion || (key !== 'roads' && key !== 'fences' &&
-      (key !== 'teleport' || ed.index === 0)))).map(([tool, icon]) =>
+    {basic.map(([tool, icon]) =>
       <ToolButton key={tool} icon={icon} label={t('editor.' + tool)}
         disabled={ed.busy || !!ed.sketch || (['teleport', 'insert'].includes(tool) && !ed.current)
           || (tool === 'teleport' && !!ed.route?.farmVersion && ed.index !== 0)}
         active={ed.tool === tool} onClick={() => ed.switchTool(tool)} />)}
-    {ed.group === 'shiny' && ed.current?.station && <>
-      <ToolButton icon={Pentagon} label={t('editor.inner')} disabled={ed.busy || !!ed.sketch} onClick={() => ed.drawZone('inner')}/>
-      {ed.current.station.search !== 'rotate' && <ToolButton icon={Spline} label={t('editor.sweep')}
-        disabled={ed.busy || !!ed.sketch} onClick={() => ed.drawZone('sweep')}/>}
+    {ed.group === 'shiny' && <>
+      <span className="divider" />
+      {([...stationKeys, 'boundary'] as const).map(key => key === 'boundary' && !ed.route?.farmVersion && !ed.saved?.farmStations ? null :
+        <ToolButton key={key} icon={zones[key]} className={'tool-' + key} label={t('editor.tool.' + key)}
+          active={ed.sketch?.zone === key} disabled={ed.busy || !!ed.sketch && !ed.sketch.zone} onClick={() => ed.drawZone(key)}/>)}
     </>}
     <span className="divider" />
     <ToolButton icon={Undo2} label={t('editor.undo')} disabled={!ed.canUndo || ed.busy} onClick={ed.undo} />
     <ToolButton icon={Redo2} label={t('editor.redo')} disabled={!ed.canRedo || ed.busy} onClick={ed.redo} />
+    <EditorHelp toolbar label={t('editor.mapTools')}>
+      {basic.map(([key, Glyph]) => <span key={key}><Glyph/>{t(key === 'point' && !ed.route?.farmVersion &&
+        !ed.route?.spatialVersion ? 'map.clickAdd' : 'editor.guide.' + key)}</span>)}
+      {ed.group === 'shiny' && <>
+        <b>{t('editor.guide.stationScope')}</b>
+        {stationKeys.map(key => {
+          const Glyph = zones[key]
+          return <span key={key} className={'tool-' + key}><Glyph/>{t('editor.tool.' + key)}</span>
+        })}
+        <small>{t('editor.guide.zones')}</small>
+      </>}
+      {(ed.route.farmVersion || ed.saved?.farmStations) && <>
+        <b>{t('editor.guide.routeScope')}</b>
+        <span className="tool-boundary"><ShieldAlert/>{t('editor.tool.boundary')}</span>
+      </>}
+      {!ed.route.spatialVersion && <small>{t('editor.guide.preferences')}</small>}
+      <div><Undo2/>{t('editor.undo')}<Redo2/>{t('editor.redo')}</div>
+    </EditorHelp>
   </div>
 }
 function ToolButton({ icon, label, ...props }: React.ComponentProps<typeof IconButton>) {
@@ -60,8 +83,29 @@ function ToolButton({ icon, label, ...props }: React.ComponentProps<typeof IconB
 }
 
 export function EditHint({ ed }: { ed: Editor }) {
+  if (ed.sketch?.zone) {
+    const pending = ed.unfinished
+    const current = pending && pending.index === ed.sketch.index && pending.zone === ed.sketch.zone
+    const count = ed.zoneEdits.length
+    return <div className="edit-hint float">
+      {ed.paused ? <span>{t('editor.chooseStation')}</span> : <>
+        <span>{ed.sketch.zone === 'boundary' ? t('editor.boundary') :
+          t('editor.editZone', { n: ed.index + 1, name: t('editor.' + ed.sketch.zone) })}</span>
+        <small className={ed.deleting ? 'danger' : ''}>{ed.deleting ? t('editor.removingZone') :
+          current ? t('map.minFence') : t('map.featureCount', { n: ed.sketch.points.length }) + ' · ' + t('editor.vertexHelp')}</small>
+      </>}
+      <button className="button compact" onClick={() => ed.switchTool('pan')}>{t(count > 1 ? 'editor.cancelAll' : 'common.cancel')}</button>
+      {pending && !current ? <button className="button primary compact" onClick={() => ed.visitRegion(pending)}>
+        {pending.zone === 'boundary' ? t('editor.continueBoundary') :
+          t('editor.continueZone', { n: pending.index + 1, name: t('editor.' + pending.zone) })}
+      </button> : <button className="button primary compact" disabled={!!pending} onClick={ed.finishSketch}>
+        {count > 1 ? t('editor.finishAll', { n: count }) : t(ed.deleting ? 'editor.confirmRemoveZone' : 'map.finish')}
+      </button>}
+    </div>
+  }
   if (ed.sketch) return <div className="edit-hint float">
-    <span>{t(ed.sketch.zone ? 'editor.vertexHelp' : ed.sketch.type === 'fences' ? 'map.drawFence' : 'map.drawRoad')}</span>
+    <span>{t('editor.tool.' + (ed.sketch.zone ?? ed.sketch.type))}</span>
+    <small>{t('editor.vertexHelp')}</small>
     <small>{t('map.featureCount', { n: ed.sketch.points.length })}</small>
     <button className="button compact" onClick={() => ed.switchTool('pan')}>{t('common.cancel')}</button>
     <button className="button primary compact" disabled={ed.sketch.points.length < ed.minVertices}
@@ -87,6 +131,26 @@ export function PlanInfo({ preview, units }: { preview: Preview; units?: number 
       <strong>{t('editor.gap', { n: gaps.length })}</strong>
       {gaps.map((leg, i) => <div key={i}>{leg.circuit ? t('editor.gapCircuit', { n: leg.from + 1 }) : t('editor.gapBetween', { from: leg.from + 1, to: leg.to + 1 })}</div>)}
     </div>}
+  </div>
+}
+
+function ZoneButtons({ ed, wp }: { ed: Editor; wp: Waypoint }) {
+  const station = wp.station!
+  return <div className="station-values">
+    {([...stationKeys, 'outer'] as const).map(k => {
+      if (k === 'sweep' && station.search === 'rotate') return null
+      if (k === 'outer' && !ed.zoneBase?.points[ed.index]?.station?.outer?.length) return null
+      const Glyph = zones[k]
+      const edit = ed.zoneEdits.find(e => e.index === ed.index && e.zone === k)
+      return <div className={'station-zone tool-' + k} key={k}>
+        <button type="button" title={t('editor.tool.' + k)} aria-pressed={ed.sketch?.zone === k} onClick={() => ed.drawZone(k)}>
+          <Glyph size={14}/>
+          {t('editor.' + k)} <b>{edit ? edit.points.length : station[k]?.length || '+'}</b>
+        </button>
+        {!ed.sketch && !!station[k]?.length && <IconButton icon={X} label={t('farm.remove') + t('editor.' + k)}
+          onClick={() => ed.patch({ station: { ...station, [k]: undefined } })}/>}
+      </div>
+    })}
   </div>
 }
 
@@ -124,6 +188,16 @@ function StationFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
               ...(mixed ? { search: 'sweep', combat: 'normal', closedSweep: true } : {}) } } : { station: null })}/>
         {t(station ? 'farm.base' : 'farm.set')}
       </label>
+      {station && <EditorHelp label={t('editor.stationHelp')}>
+        {mixed && <p>{t(searchHint(station))}</p>}
+        {timedRing && <p>{t('mixed.visitHelp', { sec: Math.max(45, station.seconds) })}</p>}
+        {station.mode !== 'normal' && <p>{t(shiny ? 'mixed.modeHelpS' : 'farm.modeHelp')}</p>}
+        {mixed && <p>{t(shiny ? 'mixed.searchHelp' : 'mixed.normalHelp', { m: FIGHT_LEASH_M })}</p>}
+        <p>{t('mixed.fenceHelp')}</p>
+        {station.search !== 'rotate' && <p>{t('farm.drawHelp')}</p>}
+        {!shiny && station.mode !== 'normal' && <p>{t('farm.campHelp')}</p>}
+        {shiny && boss && <p>{t('mixed.bossS')}</p>}
+      </EditorHelp>}
       {mixed && station && <Segments label={t('mixed.combat')} value={station.combat ?? 'normal'}
         onChange={combat => ed.patch({ station: changeCombat(station, combat) })}
         items={(['normal', 's'] as const).map(key => ({ key, title: t('mixed.' + key) }))}/>}
@@ -139,48 +213,29 @@ function StationFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
           items={[{ key: 'sweep', title: t(shiny ? 'mixed.vertexSearch' : 'mixed.sweep') },
             { key: 'rotate', title: t('mixed.rotate') }] as const}/>
       </div>}
-      {mixed && <small className="station-policy">{t(searchHint(station))}</small>}
+      {mixed && station.search === 'sweep' && !circuit && <small className="station-policy">{t(searchHint(station))}</small>}
       <div className="station-values">
-        {(['seconds', 'soft', 'hard'] as const).map(k => <Field key={k} label={t(k === 'seconds' ? secondsLabel : 'editor.' + k)}>
+        {(['seconds', 'soft', 'hard'] as const).map(k => k === 'hard' && station.hard === 0 ? null :
+          <Field key={k} label={t(k === 'seconds' ? secondsLabel : 'editor.' + k)}>
           <Numeric min={k === 'seconds' && !mixed ? 1 : 0} max={k === 'seconds' ? 600 : 500} step={1}
             value={station[k]} onChange={value => patch({ [k]: value }, 'station-' + k)}/>
         </Field>)}
         {(!!station.sweep?.length || station.laps === 0) && station.search !== 'rotate' && campField('laps')}
       </div>
-      {timedRing && <small>{t('mixed.visitHelp', { sec: Math.max(45, station.seconds) })}</small>}
       {station.hard > 0 && station.soft >= station.hard && <small className="danger">{t('farm.zoneError')}</small>}
-      <div className="station-values">
-        {(['inner', 'outer', 'sweep'] as const).map(k => k === 'sweep' && station.search === 'rotate' ? null :
-          <div className="station-zone" key={k}>
-          <button type="button" title={t('farm.' + k)} onClick={() => ed.drawZone(k)}>
-            {k === 'sweep' ? <Spline size={14}/> : <Pentagon size={14}/>}
-            {t('editor.' + k)} <b>{station[k]?.length || '+'}</b>
-          </button>
-          {!!station[k]?.length && <IconButton icon={X} label={t('farm.remove') + t('editor.' + k)}
-            onClick={() => patch({ [k]: undefined })}/>}
-        </div>)}
-      </div>
+      <ZoneButtons ed={ed} wp={wp}/>
       {station.search !== 'rotate' && <>
-        {(station.inner?.length || station.soft > 0) && <button type="button" className="link"
-          onClick={ed.suggestCircuit} disabled={ed.invalidPoint >= 0 || ed.busy}>{t('editor.autoRing')}</button>}
+        {(station.inner?.length || station.soft > 0 || mixed && !station.outer?.length && !station.hard) && <button type="button" className="link"
+          onClick={ed.suggestCircuit} disabled={ed.invalidPoint >= 0 || ed.busy}>{t(station.sweep?.length ? 'editor.regenerateRing' : station.inner?.length || station.soft ? 'editor.autoRing' : 'editor.localRing')}</button>}
         {!!station.sweep?.length && !station.closedSweep && (station.sweep[0].x !== station.sweep.at(-1)?.x || station.sweep[0].y !== station.sweep.at(-1)?.y) && <small>{t('editor.legacySweep')}</small>}
       </>}
       <div className="station-notes">
-        {shiny && boss && <div className="station-daily">
-          {campField('bossDailyLimit')}<small>{t('mixed.bossS')}</small>
-        </div>}
-        {!shiny && station.mode !== 'normal' && <div className="station-camp">
+        {(shiny ? boss : station.mode !== 'normal') && <div className="station-camp">
           <small>{t('farm.camp')}</small>
           <div className="station-values">
             {campField('bossCampKills')}{campField('bossDailyLimit')}{campField('bossRespawnS')}
           </div>
         </div>}
-        <div className="station-help">
-          {station.mode !== 'normal' && <small>{t(shiny ? 'mixed.modeHelpS' : 'farm.modeHelp')}</small>}
-          {mixed && <small>{t(shiny ? 'mixed.searchHelp' : 'mixed.normalHelp', { m: FIGHT_LEASH_M })}</small>}
-          <small>{t(station.search === 'rotate' ? 'mixed.fenceHelp' : 'farm.drawHelp')}</small>
-          {!shiny && station.mode !== 'normal' && <small>{t('farm.campHelp')}</small>}
-        </div>
       </div>
     </>}
   </section>
@@ -190,7 +245,7 @@ function StartPicker({ ed }: { ed: Editor }) {
   const { home } = useWorkspace()
   const route = ed.route!
   const relief = useRouteRelief(route)
-  const starts = departures(relief?.teleports ?? [], home?.routes ?? [], route.mapId, route.mapVersion)
+  const starts = departures(relief?.starts ?? [], home?.routes ?? [], route.mapId, route.mapVersion)
   const first = route.points[0]
   const selected = currentDeparture(starts, first?.teleport)
   return <Field label={t('editor.origin')}>
@@ -318,24 +373,18 @@ function PointFields({ ed, wp, preview }: { ed: Editor; wp: Waypoint; preview: P
           onChange={e => patch({ height: Number.isFinite(e.target.valueAsNumber) ? e.target.valueAsNumber : null }, 'height')}/>
       </Field>}
     </div>
-    <div className="point-travel">
-      <Field label={t('editor.kind')}>
-        <select value={wp.kind} disabled={mixed && !!wp.station} onChange={e => patch(changePointKind(e.target.value as PointKind))}>
+    <div className={'point-travel' + (mixed && wp.station ? ' station-travel' : '')}>
+      {!(mixed && wp.station) && <Field label={t('editor.kind')}>
+        <select value={wp.kind} onChange={e => patch(changePointKind(e.target.value as PointKind))}>
           {(mixed ? ['stop', 'pass', 'interact'] : xyz ? ed.index === 0 ? ['takeoff'] : ['stop', 'pass'] : ['stop', 'pass', 'interact', 'takeoff', 'land']).map(kind =>
             <option key={kind} value={kind}>{t(xyz && !shiny && kind === 'stop' ? 'editor.pausePoint' : shiny && kind === 'stop' ? 'editor.combat' : 'kind.' + kind)}</option>)}
         </select>
-      </Field>
+      </Field>}
       <Field label={t('editor.radius')}>
         <Numeric value={wp.radius} {...waypointLimits.radius} onChange={radius => patch({ radius }, 'radius')}/>
       </Field>
-      {!xyz && <>{!mixed && <Field label={t('editor.travel')}>
-        <select value={wp.travel} onChange={e => patch({ station: null, travel: e.target.value as Waypoint['travel'] })}>
-          <option value="ground">{t('travel.ground')}</option>
-          <option value="air">{t('travel.air')}</option>
-        </select>
-      </Field>}
-      <Field label={t('editor.layer')}><Numeric value={wp.layer} {...waypointLimits.layer}
-        onChange={layer => patch({ layer }, 'layer')}/></Field></>}
+      {!xyz && <Field label={t('editor.layer')}><Numeric value={wp.layer} {...waypointLimits.layer}
+        onChange={layer => patch({ layer }, 'layer')}/></Field>}
       {xyz && !shiny && airStop(wp, ed.index) && <Field label={t('editor.dwell')}><Numeric value={wp.dwellSeconds ?? 0} min={0} max={600}
         onChange={dwellSeconds => patch({ dwellSeconds }, 'dwell')}/></Field>}
     </div>
@@ -352,11 +401,11 @@ function PointFields({ ed, wp, preview }: { ed: Editor; wp: Waypoint; preview: P
       : (wp.travel === 'air' || wp.kind === 'takeoff' || wp.kind === 'land') && <small>{t('editor.airHelp')}</small>}
     {xyz && !timed && !shiny && ed.index > 0 && <Switch label={t('editor.stationaryAltitude')} checked={!!wp.stationaryAltitude}
       onChange={enabled => patch({ stationaryAltitude: enabled || undefined })}/>}
-    {xyz && !timed && airStop(wp, ed.index) && <>
-      <Switch label={t('editor.calibrateGround')} checked={!!wp.calibrateGround}
+    {xyz && !timed && airStop(wp, ed.index) &&
+      <div className="point-explain"><Switch label={t('editor.calibrateGround')} checked={!!wp.calibrateGround}
         onChange={enabled => patch({ calibrateGround: enabled || undefined })}/>
-      {wp.calibrateGround && <small>{t('editor.calibrateGroundHint')}</small>}
-    </>}
+        <EditorHelp label={t('editor.calibrateGround')}><p>{t('editor.calibrateGroundHint')}</p></EditorHelp>
+      </div>}
     {canCamp && <StationFields ed={ed} wp={wp}/>}
     {(!xyz && !mixed || !ed.index) && <div className="point-transfer">
       <span className="line fill copy" title={wp.teleport ? pointLabel(wp.teleport, relief) : t('editor.tpHint')}>
@@ -369,6 +418,31 @@ function PointFields({ ed, wp, preview }: { ed: Editor; wp: Waypoint; preview: P
     </div>}
   </fieldset>
 }
+function TravelSegment({ ed, to }: { ed: Editor; to: number }) {
+  const route = ed.route!
+  const wp = route.points[to]
+  const fixed = !!route.spatialVersion || (!route.farmVersion && !!wp.station) || (!!route.farmVersion && to === 0)
+  const label = t('editor.segment', { from: to || route.points.length, to: to + 1 })
+  return <li className={'travel-segment ' + wp.travel} aria-label={label}>
+    <div role="group" aria-label={label}>
+      {(['ground', 'air'] as const).map(travel => {
+        const Glyph = travel === 'ground' ? Footprints : Plane
+        if (fixed) return wp.travel === travel && <span key={travel} className={travel}
+          title={t(route.spatialVersion ? 'editor.fixedFlight' : 'editor.fixedStation')}>
+          <Glyph size={13}/>{t('editor.legend.' + travel)}
+        </span>
+        return <button type="button" key={travel} className={travel} aria-pressed={wp.travel === travel}
+          onClick={() => {
+            if (travel === wp.travel) return
+            const points = route.points.slice()
+            points[to] = { ...wp, travel }
+            ed.commit({ ...route, points })
+          }}><Glyph size={13}/>{t('editor.legend.' + travel)}</button>
+      })}
+    </div>
+  </li>
+}
+
 function WaypointList({ ed, revealTick, preview }: { ed: Editor; revealTick: number; preview: Preview }) {
   const relief = useRouteRelief(ed.route)
   const route = ed.route!
@@ -389,9 +463,13 @@ function WaypointList({ ed, revealTick, preview }: { ed: Editor; revealTick: num
     const panel = item?.closest('.panel-scroll')
     if (!item || !panel) return
     const observer = new ResizeObserver(() => {
-      const room = panel.clientHeight - item.offsetHeight
       if (!panel.clientHeight) return
-      const top = item.getBoundingClientRect().top - panel.getBoundingClientRect().top
+      const before = item.previousElementSibling
+      const after = item.nextElementSibling
+      const start = before?.matches('.travel-segment') ? before : item
+      const end = after?.matches('.travel-segment') ? after : item
+      const top = start.getBoundingClientRect().top - panel.getBoundingClientRect().top
+      const room = panel.clientHeight - (end.getBoundingClientRect().bottom - start.getBoundingClientRect().top)
       if (room < 0 && top <= 0 && top >= room) return
       const margin = Math.min(40, Math.max(0, room / 2))
       if (top < margin) panel.scrollTop += top - margin
@@ -418,52 +496,67 @@ function WaypointList({ ed, revealTick, preview }: { ed: Editor; revealTick: num
       const expanded = active && expandedIndex === i
       const valid = validWaypoint(wp) && (!route.spatialVersion || validVertical(wp, i, route.flightReference))
       const coords = Number.isFinite(wp.x) && Number.isFinite(wp.y) ? pointLabel(wp, relief) : t('common.empty')
-      return <li
-        key={wp.pointId ?? i}
-        ref={el => { itemRefs.current[i] = el }}
-        className={'waypoint-item' + (active ? ' active' : '') + (expanded ? ' expanded' : '') + (valid ? '' : ' invalid')}
-      >
-        <div className="waypoint-row">
-          <button type="button" className="waypoint-head" aria-expanded={expanded} disabled={!!ed.sketch}
-            title={[t(expanded ? 'editor.collapsePoint' : 'editor.expandPoint'), wp.interaction, coords].filter(Boolean).join(' · ')}
-            onClick={() => toggle(i)}>
-            <span className="waypoint-index">{i + 1}</span>
-            <span className="waypoint-kind line">{route.farmVersion && wp.interaction ? wp.interaction :
-              ed.group === 'shiny' && wp.station ? t('farm.base') : wp.interaction || t(route.purpose === 'farm_shiny' && wp.kind === 'stop' ? 'editor.combat' : 'kind.' + wp.kind)}</span>
-            <span className="waypoint-coords line">{coords}</span>
-            {wp.teleport && <Signpost size={14} className="waypoint-tp" aria-label={t('map.teleport')}/>}
-            {!valid && <AlertCircle size={15} className="danger" aria-label={t('editor.invalidPoint', { n: i + 1 })}/>}
-            <span className={'waypoint-mode ' + wp.travel}>
-              {route.flightReference && (wp.holdTarget || wp.altitudeSeconds) ? holdLabel(wp) :
-                route.farmVersion && wp.station ? [t(searchLabel(wp.station)), t('mixed.' + wp.station.combat)].join(' · ') :
-                route.farmVersion && wp.actions?.length ? wp.actions.map(a => t('mixed.' + a.kind) +
-                  (a.seconds != null ? ' ' + a.seconds + t('mixed.sec') : '')).join(' · ') :
-                wp.calibrateGround ? t('editor.calibrateGround') : ed.group === 'shiny' && wp.station ? t('farm.mode.' + (wp.station.mode ?? 'auto'))
-                : wp.interaction && (wp.kind === 'takeoff' || wp.kind === 'land' || wp.kind === 'interact')
-                  ? t('kind.' + wp.kind) : t('travel.' + wp.travel)}
-            </span>
-          </button>
-          {expanded && <div className="actions">
-            <IconButton icon={Crosshair} label={t('editor.selection')} disabled={!!ed.sketch} onClick={() => ed.select(i)}/>
-            <IconButton icon={ArrowUp} label={t('common.up')} disabled={!i || (fixedStart && i === 1) || !!ed.sketch} onClick={() => ed.shift(i - 1)}/>
-            <IconButton icon={ArrowDown} label={t('common.down')} disabled={i === last || (fixedStart && !i) || !!ed.sketch} onClick={() => ed.shift(i + 1)}/>
-            <IconButton icon={Trash2} label={t('common.delete')} className="danger" disabled={!!ed.sketch || (fixedStart && !i && last > 0)} onClick={ed.removePoint}/>
-          </div>}
-        </div>
-        {expanded && <PointFields key={route.points.length} ed={ed} wp={wp} preview={preview}/>}
-      </li>
+      const adjacent = active || ed.index === i - 1
+      return <Fragment key={wp.pointId ?? i}>
+        {i > 0 && adjacent && !ed.sketch && <TravelSegment ed={ed} to={i}/>}
+        <li
+          ref={el => { itemRefs.current[i] = el }}
+          className={'waypoint-item' + (active ? ' active' : '') + (expanded ? ' expanded' : '') + (valid ? '' : ' invalid')}
+          data-travel={route.points[i + 1]?.travel}
+        >
+          <div className="waypoint-row">
+            <button type="button" className="waypoint-head" aria-expanded={expanded} disabled={!!ed.sketch && !ed.sketch.zone}
+              title={[t(expanded ? 'editor.collapsePoint' : 'editor.expandPoint'), wp.interaction, coords].filter(Boolean).join(' · ')}
+              onClick={() => toggle(i)}>
+              <span className="waypoint-index">{i + 1}</span>
+              <span className="waypoint-kind line">{route.farmVersion && wp.interaction ? wp.interaction :
+                ed.group === 'shiny' && wp.station ? t('farm.base') : wp.interaction || t(route.purpose === 'farm_shiny' && wp.kind === 'stop' ? 'editor.combat' : 'kind.' + wp.kind)}</span>
+              <span className="waypoint-coords line">{coords}</span>
+              {wp.teleport && <Signpost size={14} className="waypoint-tp" aria-label={t('map.teleport')}/>}
+              {!valid && <AlertCircle size={15} className="danger" aria-label={t('editor.invalidPoint', { n: i + 1 })}/>}
+              <span className={'waypoint-mode ' + wp.travel}>
+                {route.flightReference && (wp.holdTarget || wp.altitudeSeconds) ? holdLabel(wp) :
+                  route.farmVersion && wp.station ? [t(wp.station.mode === 'boss' ? 'farm.mode.boss' : searchLabel(wp.station)), t('mixed.' + wp.station.combat)].join(' · ') :
+                  route.farmVersion && wp.actions?.length ? wp.actions.map(a => t('mixed.' + a.kind) +
+                    (a.seconds != null ? ' ' + Number(a.seconds.toFixed(3)) + t('mixed.sec') : '')).join(' · ') :
+                  wp.calibrateGround ? t('editor.calibrateGround') : ed.group === 'shiny' && wp.station ? t('farm.mode.' + (wp.station.mode ?? 'auto'))
+                  : wp.interaction && (wp.kind === 'takeoff' || wp.kind === 'land' || wp.kind === 'interact')
+                    ? t('kind.' + wp.kind) : t('editor.legend.' + wp.travel)}
+              </span>
+            </button>
+            {expanded && !ed.sketch && <div className="actions">
+              <IconButton icon={Crosshair} label={t('editor.selection')} onClick={() => ed.select(i)}/>
+              <IconButton icon={ArrowUp} label={t('common.up')} disabled={!i || (fixedStart && i === 1)} onClick={() => ed.shift(i - 1)}/>
+              <IconButton icon={ArrowDown} label={t('common.down')} disabled={i === last || (fixedStart && !i)} onClick={() => ed.shift(i + 1)}/>
+              <IconButton icon={Trash2} label={t('common.delete')} className="danger" disabled={fixedStart && !i && last > 0} onClick={ed.removePoint}/>
+            </div>}
+          </div>
+          {expanded && (ed.sketch?.zone ? wp.station && <div className="zone-choices"><ZoneButtons ed={ed} wp={wp}/></div> :
+            <PointFields key={route.points.length} ed={ed} wp={wp} preview={preview}/>)}
+        </li>
+        {i === last && last > 0 && route.loop && (active || ed.index === 0) && !ed.sketch && <TravelSegment ed={ed} to={0}/>}
+      </Fragment>
     })}
   </ul>
 }
 function Shapes({ ed }: { ed: Editor }) {
   const route = ed.route!
-  const options: [Shape, Icon][] = [['roads', Spline], ['fences', Pentagon]]
   return <div className="shapes stack">
+    <small>{t('editor.featureScope')}</small>
+    {(route.farmVersion || ed.saved?.farmStations) && <div className="h-stack">
+      <button className="button compact tool-boundary fill" disabled={!!ed.sketch}
+        onClick={() => ed.drawZone('boundary')}><ShieldAlert size={15}/>{t('editor.boundary')}
+        {route.boundary?.length ? <small>{t('editor.points', { n: route.boundary.length })}</small> : null}</button>
+      {route.boundary?.length ? <IconButton icon={Trash2} label={t('farm.remove') + t('editor.boundary')}
+        disabled={!!ed.sketch} onClick={() => ed.commit({ ...route, boundary: undefined })}/> : null}
+    </div>}
     <div className="two">
-      {options.map(([type, Glyph]) => <button className="button compact" key={type} disabled={!!ed.sketch}
+      {shapes.map(([type, Glyph]) => <button className={'button compact tool-' + type} key={type} disabled={!!ed.sketch}
+        title={t('editor.tool.' + type)}
         onClick={() => ed.switchTool(type)}><Glyph size={15} />{t('editor.' + type)}</button>)}
     </div>
-    {options.map(([type, Glyph]) => !!route[type].length && <ul key={type}>
+    <small>{t('editor.roadHelp')} {t('editor.wallHelp')}</small>
+    {shapes.map(([type, Glyph]) => !!route[type].length && <ul key={type}>
       {route[type].map((shape, index) => <li key={index}>
         <Glyph size={17} />
         <span>{t(type === 'fences' ? 'editor.fence' : 'editor.road', { n: index + 1 })}</span>
@@ -472,7 +565,7 @@ function Shapes({ ed }: { ed: Editor }) {
         <IconButton icon={Trash2} label={t('common.delete')} disabled={!!ed.sketch} onClick={() => ed.removeShape(type, index)} />
       </li>)}
     </ul>)}
-    {!route.fences.length && !route.roads.length && <Blank icon={Layers}
+    {!route.boundary?.length && !route.fences.length && !route.roads.length && <Blank icon={Layers}
       title={t('editor.emptyShape')} text={t('editor.emptyShapeInfo')} />}
   </div>
 }
@@ -490,8 +583,9 @@ export function EditorPanel({ ed, preview }: { ed: Editor; preview: Preview }) {
   const targets = Array.isArray(species)
     ? [...new Set(species.filter((v): v is string => typeof v === 'string').map(v => v.trim()).filter(Boolean))] : []
   const library = editorRoutes(home?.routes, home?.atlas.id, ed.group)
+  if (ed.picker) return <SpawnPicker picker={ed.picker} busy={busy} features={!!(route?.boundary?.length || route?.fences.length || route?.roads.length)}/>
   return <aside className="inspector editor">
-    {(visibleFeature('farm_shiny') || shiny) && <fieldset className="editor-groups" disabled={busy || !home}>
+    <fieldset className="editor-groups" disabled={busy || !home}>
       <Segments<'shiny' | 'patrol'> label={t('editor.routeType')} value={ed.group}
         items={[{ key: 'patrol', title: t('editor.patrolLines') }, { key: 'shiny', title: t('editor.shinyLines') }]}
         onChange={group => {
@@ -500,7 +594,7 @@ export function EditorPanel({ ed, preview }: { ed: Editor; preview: Preview }) {
           const next = rows.find(row => !row.flight || row.spatialVersion || row.purpose === 'farm_mixed')
           ed.selectRoute(next?.id ?? '', group === 'shiny')
         }} />
-    </fieldset>}
+    </fieldset>
     <div className="editor-head">
       <label htmlFor="editor-route">{t('editor.routes')}</label>
       <select id="editor-route" disabled={busy || !home} value={saved?.id || ''} aria-label={t('editor.choose')}
@@ -523,6 +617,7 @@ export function EditorPanel({ ed, preview }: { ed: Editor; preview: Preview }) {
       <fieldset className="editor-actions" disabled={busy || !!ed.sketch}>
         <button onClick={() => show('setup')}><Settings2 size={15}/>{t('editor.setup')}</button>
         <button onClick={() => show('points')}><Crosshair size={15}/>{t('editor.addOptions')}</button>
+        {shiny && <button onClick={ed.startPicking}><MapPin size={15}/>{t('editor.pickSpawns')}</button>}
         {route.spatialVersion && <button disabled={route.points.length < 2} onClick={() => show('profile')}>
           <ChartSpline size={15}/>{t('profile.title')}</button>}
       </fieldset>

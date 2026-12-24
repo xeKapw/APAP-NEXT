@@ -66,6 +66,7 @@ export type Route = {
   revision: number
   points: Waypoint[]
   fences: Point[][]
+  boundary?: Point[]
   roads: Point[][]
   loop: boolean
   flight?: boolean
@@ -128,6 +129,7 @@ export type Settings = {
   developer: boolean
   autoRestart: boolean
   gameExe: string
+  launcherExe: string
   catalogUrl: string
   turnPixelsPerDegree: number
   miniPixelsPerMeter: number
@@ -140,13 +142,15 @@ export type Settings = {
   reviewMeters: number
   patrolRetentionDays: number
   calibrateFlight: boolean
+  healBetweenBosses: boolean
+  travelSprint: boolean
   rejoinFlight: boolean
   switchParty: boolean
   switchSeconds: number
   partyKeys: string
 }
 export type FarmOverrides = Partial<Omit<NonNullable<Route['farmOptions']>, 'rounds'>> & {
-  scan?: boolean; refreshSeconds?: number
+  scan?: boolean; refreshSeconds?: number; bossVisit?: string; stationSeconds?: number
 }
 export type Job = {
   farmSettings?: FarmOverrides
@@ -202,6 +206,7 @@ export type OverlayOptions = {
   enabled: boolean; mini: boolean; large: boolean; locked: boolean; special: boolean; egg: boolean
   size: number; range: number; opacity: number; icon: number
 }
+export type LogLine = { time: string; key: string; detail: string; level?: 'error' | 'warning'; hint?: string }
 export type Snapshot = {
   activeLine?: string
   discoveryRevision?: number
@@ -210,19 +215,17 @@ export type Snapshot = {
   wiki?: { version: string; updated: string; count: number; done: number }
   overlayStatus?: string
   screenshot?: { sequence: number; file?: string; error?: string }
-  feedbackMark?: { sequence: number; file?: string | null; hasImage: boolean; complete: boolean }
+  feedbackMark?: { sequence: number; file?: string | null; complete: boolean; reason?: string | null }
   screenshotKeyReady?: boolean
   learnedTurn?: number
   flightSpeed?: number | null
-  flightStopRate?: number | null
-  flightMovingRate?: number | null
   explore?: ExploreOptions
   coverage?: Point[]
   workflow?: import('./workflowPlan').FlowProgress | null
   hatchVisit?: string | null
   nests?: { number: number; seconds: number[]; ends?: string | null; visit: string }[]
   /** Spots the farm batch cleared lately, with their age, for the rings that show when the mobs are due back. */
-  cleared?: (Point & { mapId: string; remainingMs: number })[]
+  cleared?: (Point & { mapId: string; remainingMs: number; kills?: number; limit?: number })[]
   mapId?: string
   runId: number
   state: 'idle' | 'running' | 'paused' | 'stopped' | 'done' | 'failed'
@@ -239,6 +242,7 @@ export type Snapshot = {
   queue: Job[]
   status: string
   page: string
+  pageCurrent?: boolean
   overlay: string
   frameAgeMs: number
   device: {
@@ -254,6 +258,14 @@ export type Snapshot = {
     heldCount: number
   }
   spatial?: SpatialFix | null
+  heightObservation?: {
+    model: 'chest' | 'timed' | 'fast' | 'precise' | 'flight'; atMs: number; stage?: string | null
+    z?: number | null; targetZ?: number | null; groundZ?: number | null; deltaZ?: number | null
+    verticalSpeed?: number | null; effectivePanel?: number | null; measuredZ?: number | null
+    agl?: number | null; remaining?: number | null
+    actionStartZ?: number | null; actionEndZ?: number | null; actionMs: number
+    speedSource?: 'reference' | 'estimate' | 'fixedLift' | null
+  } | null
   pose?: Point | null
   poseMs: number
   mounted: boolean
@@ -266,9 +278,13 @@ export type Snapshot = {
   measuredCount: number
   prediction: Point[]
   rejoinHeight?: number | null
+  rejoinAreas?: Point[] | null
   rejoin: Point[]
   target?: Point | null
-  logs: { time: string; key: string; detail: string }[]
+  logs: LogLine[]
+  logIssues: LogLine[]
+  logSession: LogLine[]
+  logFocus?: LogLine
   preview?: string | null
 }
 export type Cycles = Record<string, 'reward.received' | 'reward.none'>
@@ -361,7 +377,9 @@ type ById = { id: string }
 type Version = ById & { version: string }
 
 export type CursorItem = { id: string; no: string; name: string; variants: string[] }
+export type UpdateProxy = { mode: 'system' | 'direct' | 'http' | 'socks5'; port: number }
 export interface UpdateStatus {
+  proxy: UpdateProxy
   state: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'installing'
   allowPreview: boolean
   autoCheck: boolean
@@ -380,20 +398,26 @@ export type SessionCheck = {
   canRestore: boolean
   items: { key: string; ok: boolean; detail?: string | null; experimental?: boolean; reason?: string | null }[]
   error?: string | null
+  warning?: string | null
 }
 
+export type GameVolume = { level: number; muted: boolean }
+
 export interface Commands {
+  sessionVolume: [GameVolume | null, GameVolume | null]
   sessionCheck: [void, SessionCheck]
+  sessionElevate: [void, boolean]
   sessionRepair: [void, SessionCheck]
   sessionRestore: [void, SessionCheck]
-  sessionSwitch: [void, boolean]
+  sessionSwitch: [void, SessionCheck | true]
   sessionLaunch: [void, boolean]
   sessionView: [{ x: number; y: number; width: number; height: number; interactive: boolean }, boolean]
   checkUpdate: [{ startup?: boolean }, UpdateStatus]
   setAutoCheck: [{ enabled: boolean }, UpdateStatus]
+  setUpdateProxy: [UpdateProxy, UpdateStatus]
   setPreviewUpdates: [{ enabled: boolean }, UpdateStatus]
   downloadUpdate: [{ source: string }, UpdateStatus]
-  testUpdateSource: [{ source: string }, { available: number; total: number; host?: string; latencyMs?: number }]
+  testUpdateSource: [{ source: string }, { available: number; total: number; host?: string; latencyMs?: number; error?: string }]
   updateStatus: [void, UpdateStatus]
   cancelUpdate: [void, boolean]
   applyUpdate: [void, boolean]
@@ -415,6 +439,7 @@ export interface Commands {
   windows: [void, WindowItem[]]
   settings: [{ settings: Settings }, Settings]
   chooseExe: [void, string | null]
+  chooseLauncher: [void, string | null]
   chooseMap: [Calibration, Atlas | null]
   downloadMap: [{ id: string; source: string }, boolean]
   mapProgress: [void, { phase: string; count: number } | null]
@@ -426,6 +451,8 @@ export interface Commands {
   saveRoute: [{ route: Route; asCopy: boolean }, Route]
   deleteRoute: [ById & { baseHash?: string }, boolean]
   suggestCircuit: [{route:Route; index:number}, Point[]]
+  planSpawns: [{ mapId: string; ids: string[]; nearest: boolean; fences: Point[][]; roads: Point[][]; boundary?: Point[]
+    travel: 'ground'|'air'|'auto'; patrol: boolean; start: string }, Route]
   flightLayers: [{ route: Route }, FlightBand[]]
   planFlight: [{ route: Route; clearance: number; preserve: boolean; flyOver: boolean },
     { route: Route; indices: number[]; moving: number; stops: number; bands: FlightBand[] } | null]
@@ -451,6 +478,16 @@ export interface Commands {
   history: [PageQuery & { plugin?: HistoryGroup }, PageResult<HistoryRow>]
   resetTurn: [void, Snapshot]
   patrolResults: [void, Record<string, boolean>]
+  logHistory: [{ session: string; before: number }, { sessions: string[]; session: string; before: number; lines: string[] }]
+  storageUsage: [void, { partial: boolean; groups: Record<string, { count: number; bytes: number }> }]
+  previewStorage: [{ scope: 'history' | 'images' | 'legacy' | 'logs' | 'exports' | 'shots' | 'cache'; days: number }, {
+    id: string; cutoff: string; count: number; bytes: number
+    history?: {
+      batches: number; runs: number; defaultRuns: number; japaneseRuns: number
+      samples: number; moduleLogs: number; discoveries: number; reviewed: number
+    } | null
+  }]
+  cleanStorage: [{ id: string }, { count: number; bytes: number; skipped: number }]
   patrolEstimates: [{ ids: string[] }, Record<string, PatrolDuration>]
   lastPatrol: [void, HistoryRow | null]
   discoveries: [PageQuery, PageResult<Discovery>]

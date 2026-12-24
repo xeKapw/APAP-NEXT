@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { patrolTotal } from '../src/map/patrolTime.ts'
+import { patrolTotal, scanStart } from '../src/map/patrolTime.ts'
+
+test('discovery pins survive midnight and expire exactly at Beijing 04:00', () => {
+  const reset = Date.parse('2026-12-24T04:00:00+08:00')
+  const pins = ['2026-12-23T23:55:00+08:00', '2026-12-23T19:59:59.999Z', '2026-12-24T05:00:00+09:00'].map(Date.parse)
+  assert.equal(scanStart(reset - 1), scanStart(pins[0]))
+  assert.deepEqual(pins.filter(t => t >= scanStart(reset)), [reset])
+})
 
 const selected = [{ id: 'valley' }, { id: 'city' }]
 const estimates = { valley: { durationMs: 10000, samples: 2 }, city: { durationMs: 20000, samples: 0 } }

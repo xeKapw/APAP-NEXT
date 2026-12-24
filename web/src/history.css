@@ -55,3 +55,9 @@
 .batch-meter .good { background: var(--accent); }
 .batch-meter .bad { background: #d97868; }
 .record-blue::before { content: ""; display: inline-block; width: 15px; height: 3px; border-radius: 2px; background: #67d5ff; margin: 0 6px 3px; }
+.review-map .history-point.offset { transform: translateY(26px); }
+.review-map .history-point.offset.origin { transform: translateY(-26px); }
+.review-map .history-point.offset::after {
+  content: ''; width: 2px; height: 12px; position: absolute; bottom: 100%; background: inherit;
+}
+.review-map .history-point.offset.origin::after { top: 100%; bottom: auto; }

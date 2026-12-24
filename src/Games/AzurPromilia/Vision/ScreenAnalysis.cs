@@ -251,7 +251,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         }
 
         if (page is "ap.map" or "ap.region" || page == "ap.unknown" && overlay is null)
-            hits["mapView"] = Area(overlay == "ap.teleport" ? "detailView" : "viewport");
+            hits["mapView"] = Area(overlay is "ap.teleport" or "ap.marker" ? "detailView" : "viewport");
         if (page is not ("ap.map" or "ap.region") || overlay != "ap.teleport") hits.Remove("teleport");
         if (page is not ("ap.mail" or "ap.daily") || overlay is not null) hits.Remove("claim");
         if (overlay != "ap.reconnect") hits.Remove("reconnect");

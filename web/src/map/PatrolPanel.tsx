@@ -20,28 +20,19 @@ import { routesFor } from '../routes'
 
 const limits = { min: 1, max: 999, step: 1 }
 const shortId = (id: string) => id.length > 14 ? id.slice(0, 5) + '…' + id.slice(-5) : id
-function LiveProgress({ observe }: { observe: boolean }) {
+export function LiveProgress() {
   const data = useSnapshot()
   const { go } = useWorkspace()
   if (!data) return null
-  const fix = data.spatial
-  const measure = (value?: number | null, unit = 'unit.m') =>
-    value == null ? t('common.empty') : t(unit, { n: value.toFixed(1) })
+  const review = data.state === 'paused' && data.status !== 'task.paused'
+  const manual = data.status.startsWith('nav.returnManual')
   return <div className="patrol-live">
     <div className="caption"><StateTag snapshot={data} />
-      <span className="line fill">{data.status !== 'task.' + data.state && t(data.status)}</span>
+      <span className="line fill">{!manual && !review && data.status !== 'task.' + data.state && t(data.status)}</span>
       <button className="link" onClick={() => go('diagnostics')}>{t('nav.logs')}<ChevronRight size={14}/></button>
     </div>
+    {review && !manual && <div role="status">{t(data.status)}</div>}
     <Progress data={data} />
-    {data.rejoinHeight != null && <strong>Z ≈ {measure(data.rejoinHeight)}</strong>}
-    {observe && <div className="two height-observation">
-        <small>{t('kibo.altitude')} {measure(fix?.groundZ)}</small>
-        <small>{t('patrol.estimatedZ')} {measure(fix?.z)}</small>
-        <small>{t('patrol.estimatedAgl')} {measure(fix?.heightAboveGround)}</small>
-        <small>{t('patrol.deltaZ')} {measure(fix?.deltaZ)}</small>
-        <small>{t('patrol.verticalSpeed')} {measure(fix?.verticalSpeed, 'unit.mps')}</small>
-        <small>{t('patrol.altitudeMode')} {fix?.altitudeMode ? t('patrol.' + fix.altitudeMode) : t('common.empty')}</small>
-      </div>}
     <RemainingPatrol data={data} />
     <details><summary>{t('task.currentFrame')}</summary><Frame snapshot={data} /></details>
   </div>
@@ -254,8 +245,7 @@ export function PatrolPanel({ atlas, preview, routeId, hover }: { hover: Hover; 
           </button>)}
       </div>
       {!active && <PatrolReport/>}
-      {active ? <LiveProgress observe={!!home && runningPatrol &&
-        home.routes.some(r => r.id === liveRoute && r.spatialVersion === 1)}/> : <div className="patrol-filter">
+      {active ? <LiveProgress/> : <div className="patrol-filter">
         <label><Search size={14} /><input value={query} aria-label={t('patrol.search')} placeholder={t('patrol.search')}
           onChange={e => search(e.target.value)} />
           {query && <IconButton icon={X} label={t('common.clear')} onClick={() => search('')}/>}</label>

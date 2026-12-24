@@ -7,11 +7,24 @@ namespace Apap.Desktop;
 
 internal sealed partial class Workbench
 {
-    internal string SessionRunState => _engine.View().State.ToString();
-    internal bool HasSessionClient => File.Exists(_settings.GameExe);
+    internal void RecordSession(string detail, bool failure = false) => _log.Add("session.event", detail, failure);
+    internal void RecordExit(string source) => _log.Add("session.stop." + source, "Worker.shutdown");
+    internal (string Game, string Launcher) SessionPaths => (_settings.GameExe, _settings.LauncherExe);
     private int _loginPending = 1;
     private bool _interactive;
     internal volatile bool PreviewRequested;
+
+    private bool SessionIdle => !_closed && !_updating && !_installingOcr && _hatchAlarm.Due == null &&
+        !_engine.Active && _engine.WhenStopped().IsCompleted;
+
+    internal bool CanSwitch
+    {
+        get
+        {
+            lock (_control)
+                return !_maintaining && _commands == 0 && _changes.CurrentCount != 0 && SessionIdle;
+        }
+    }
 
     internal async Task MaintainAsync(CancellationToken token)
     {
@@ -57,26 +70,46 @@ internal sealed partial class SessionRpc
 {
     public static async Task<int> WorkerAsync(string[] args, string root, string content)
     {
-        if (args is not ["--next-child", var name, var parent, var session, "--data", _] ||
+        if (args is not ["--next-child", var name, var parent, var session, "--data", _, "--log-session", var logSession] ||
+            !LogRetention.ValidSession(logSession) ||
             !name.StartsWith("ApapNext-", StringComparison.Ordinal) || !Guid.TryParseExact(name[9..], "N", out _) ||
             !int.TryParse(parent, out int pid) || !int.TryParse(session, out int sid)) return 2;
         try
         {
-            using var host = Process.GetProcessById(pid);
+            using var host = new SessionPeer(pid);
             using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, Options);
             using var urgent = new NamedPipeClientStream(".", name + "-stop", PipeDirection.InOut, Options);
             using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             await Task.WhenAll(pipe.ConnectAsync(lifetime.Token), urgent.ConnectAsync(lifetime.Token));
             SessionPipe.Verify(host, sid, pipe, urgent);
             await ReadReady(pipe, lifetime.Token);
-            using var ownership = LockData(root);
-            await using var w = new Workbench(root, content, Program.Text, child: true);
-            await Serve(w, pipe, urgent, lifetime);
+            // Only the verified peer receives this fixed-size, pre-ready error packet.
+            byte phase = 2;
+            try
+            {
+                using var ownership = LockData(root);
+                phase = 3;
+                Program.LoadText();
+                await using var w = new Workbench(root, content, Program.Text, child: true, logSession: logSession);
+                phase = 1;
+                try { await Serve(w, pipe, urgent, lifetime); }
+                catch (Exception error)
+                {
+                    w.RecordSession($"{Program.Text("session.lost")} | Worker.{error.GetType().Name} CLR=0x{error.HResult:X8}", true);
+                    throw;
+                }
+            }
+            catch (Exception error) when (phase != 1)
+            {
+                byte[] packet = [phase, .. BitConverter.GetBytes(error.HResult)];
+                await pipe.WriteAsync(packet, lifetime.Token);
+                throw;
+            }
             return 0;
         }
         catch (Exception error)
         {
-            Trace.WriteLine(error);
+            Trace.TraceError("Worker: {0} CLR=0x{1:X8}", error.GetType().Name, error.HResult);
             return 1;
         }
     }
@@ -85,29 +118,78 @@ internal sealed partial class SessionRpc
     {
         var token = lifetime.Token;
         using var output = new SemaphoreSlim(1, 1);
+        using var acknowledgements = new SemaphoreSlim(1, 1);
         using var images = new SemaphoreSlim(2, 2);
         var admission = new Lock();
-        int epoch = 0;
+        int epoch = 0, completedEpoch = 0;
+        bool Stale(Request r) => r.Epoch != Volatile.Read(ref epoch) || r.Epoch != completedEpoch || Environment.TickCount64 >= r.Until;
         using var onLoss = token.Register(w.ReleaseSessionInput);
+
+        async Task Acknowledge(long id)
+        {
+            await acknowledgements.WaitAsync(token);
+            try { await Write(urgent, new Header(id, 0, null, null), token); }
+            catch { lifetime.Cancel(); throw; }
+            finally { acknowledgements.Release(); }
+        }
 
         async Task EmergencyLoop()
         {
+            byte[] signal = new byte[1];
+            var replies = new List<Task>();
             try
             {
                 while (true)
                 {
-                    await ReadReady(urgent, token);
+                    await urgent.ReadExactlyAsync(signal, token);
+                    replies.RemoveAll(reply => reply.IsCompletedSuccessfully);
+                    if (signal[0] == MarkSignal)
+                    {
+                        w.MarkAnomaly();
+                        continue;
+                    }
+                    if (signal[0] == PulseSignal)
+                    {
+                        lifetime.CancelAfter(TimeSpan.FromSeconds(30));
+                        // Keep reading stops even while an acknowledgement is pending.
+                        replies.Add(Acknowledge(0));
+                        continue;
+                    }
+                    if (signal[0] is not (StopSignal or ButtonSignal or FeedbackSignal or F11Signal or DisconnectSignal or ExitSignal)) throw new InvalidDataException();
+                    int next = Interlocked.Increment(ref epoch);
                     w.ReleaseSessionInput();
+                    bool feedback = signal[0] is FeedbackSignal or F11Signal;
+                    string source = signal[0] switch
+                    {
+                        StopSignal => "F10", F11Signal => "F11", DisconnectSignal => "disconnect",
+                        ExitSignal => "exit", _ => "button"
+                    };
                     // Advance before admitting another start. Already admitted starts carry
                     // the previous Workbench intent, invalidated by SessionEmergency.
                     lock (admission)
                     {
-                        epoch++;
-                        w.SessionEmergency();
+                        if (signal[0] is DisconnectSignal or ExitSignal)
+                        {
+                            w.BeginShutdown();
+                            w.RecordExit(source);
+                        }
+                        else if (signal[0] == ButtonSignal) w.Stop(source);
+                        else w.SessionEmergency(feedback, source);
+                        completedEpoch = next;
+                    }
+                    if (signal[0] == FeedbackSignal)
+                    {
+                        byte[] id = new byte[sizeof(long)];
+                        await urgent.ReadExactlyAsync(id, token);
+                        replies.Add(Acknowledge(BitConverter.ToInt64(id)));
                     }
                 }
             }
-            finally { lifetime.Cancel(); }
+            finally
+            {
+                lifetime.Cancel();
+                await Task.WhenAll(replies);
+            }
         }
 
         async Task Reply(Request request, Result result, string? error = null)
@@ -134,19 +216,29 @@ internal sealed partial class SessionRpc
             {
                 token.ThrowIfCancellationRequested();
                 if (rejection != null || Environment.TickCount64 >= r.Until) throw new DataError(rejection ?? "error.cancelled");
-                if (r.Op == "launchGame" && r.Epoch != Volatile.Read(ref epoch))
-                    throw new DataError("error.cancelled");
                 switch (r.Op)
                 {
-                    case "ping": result = new(Encoding.UTF8.GetBytes(w.SessionRunState)); break;
+                    case "sessionLog":
+                        w.RecordSession(value.GetProperty("detail").GetString()!, value.GetProperty("failure").GetBoolean());
+                        break;
                     case "preview": await w.PreviewLease(value.GetBoolean(), token); break;
                     case "previewReady": w.ConfirmTakeover(); break;
                     case "launchGame":
-                        w.LaunchSessionGame();
+                        w.LaunchSessionGame(() =>
+                        {
+                            // Commit only after path checks and process enumeration. Once
+                            // admitted, the OS launch must not hold up emergency release.
+                            lock (admission)
+                            {
+                                token.ThrowIfCancellationRequested();
+                                if (Stale(r))
+                                    throw new DataError("error.cancelled");
+                            }
+                        });
                         break;
                     case "tick":
                         if (value.GetProperty("paint").GetBoolean())
-                            result = new(JsonSerializer.SerializeToUtf8Bytes(new { @event = "tick", data = w.Snapshot(true) }, JsonFile.Options));
+                            result = new(JsonSerializer.SerializeToUtf8Bytes(new { @event = "tick", data = w.Snapshot(true, null, out _, value.GetProperty("fullLogs").GetBoolean()) }, JsonFile.Options));
                         break;
                     case "invoke":
                         string command = value.GetProperty("command").GetString()!;
@@ -164,15 +256,20 @@ internal sealed partial class SessionRpc
                             return;
                         }
                         finally { images.Release(); }
-                    case "stop" or "pause" or "resume" or "emergency": break;
+                    case "pause": break;
                     default: throw new InvalidDataException();
                 }
             }
             catch (Exception error)
             {
                 if (token.IsCancellationRequested) return;
-                string key = w.NoteFault(error);
-                if (r.Op == "launchGame") result = new(Encoding.UTF8.GetBytes(key));
+                string key = w.NoteFault(error, r.Op == "invoke" ? value.GetProperty("command").GetString() ?? r.Op : r.Op);
+                if (r.Op == "launchGame")
+                {
+                    if (value.ValueKind == JsonValueKind.True)
+                        w.RecordSession($"{Program.Text("session.launch")} | {Program.Text(key)} | {key} CLR=0x{error.HResult:X8}", true);
+                    result = new(Encoding.UTF8.GetBytes(key));
+                }
                 else if (r.Op == "invoke")
                     result = new(JsonSerializer.SerializeToUtf8Bytes(new { id = value.GetProperty("id"), ok = false, error = key }));
                 else { await Reply(r, result, key); return; }
@@ -181,7 +278,6 @@ internal sealed partial class SessionRpc
         }
 
         var jobs = new List<Task> { Task.Run(EmergencyLoop), w.MaintainAsync(token) };
-        bool stopped = false;
         try
         {
             lifetime.CancelAfter(TimeSpan.FromSeconds(30));
@@ -189,16 +285,13 @@ internal sealed partial class SessionRpc
             while (true)
             {
                 var request = await Read<Request>(pipe, token);
-                if (request.Op == "ping" && request.Until > Environment.TickCount64)
-                    lifetime.CancelAfter(TimeSpan.FromSeconds(30));
                 token.ThrowIfCancellationRequested();
                 if (request.Op == "exit")
                 {
                     w.ReleaseSessionInput();
-                    // Stop before waiting for a potentially backlogged response stream.
-                    w.Stop();
-                    stopped = true;
-                    await Reply(request, new([]));
+                    w.BeginShutdown();
+                    await Acknowledge(request.Id);
+                    w.RecordSession("Worker.exit.ack");
                     return;
                 }
 
@@ -206,14 +299,14 @@ internal sealed partial class SessionRpc
                 int intent = 0;
                 string? rejection = null;
                 if (request.Op == "tick") w.PreviewRequested = request.Value.GetProperty("preview").GetBoolean();
-                if (request.Op is "invoke" or "pause" or "stop" or "resume" or "emergency")
+                if (request.Op is "invoke" or "pause")
                 {
                     string command = request.Op == "invoke" ? request.Value.GetProperty("command").GetString()! : request.Op;
                     lock (admission)
                     {
-                        if (request.Op == "emergency") w.SessionEmergency();
-                        else if (command is "start" or "explore" or "resume" &&
-                            (request.Epoch != epoch || Environment.TickCount64 >= request.Until)) rejection = "error.cancelled";
+                        if (command is "start" or "explore" or "resume" &&
+                            Stale(request)) rejection = "error.cancelled";
+                        else if (command is "feedbackMark" or "stop") rejection = "error.cancelled";
                         else try { intent = w.ReceiveControl(command); }
                         catch (DataError error) { rejection = error.Key; }
                     }
@@ -225,37 +318,29 @@ internal sealed partial class SessionRpc
         finally
         {
             w.ReleaseSessionInput();
-            if (!stopped) w.Stop(); // Includes hatch cancellation; invalidate starts before joining commands.
+            w.BeginShutdown(); // Also fence starts and reservations on pipe loss or heartbeat expiry.
             lifetime.Cancel();
+            long start = Environment.TickCount64;
+            w.RecordSession("Worker.drain.begin");
             try { await Task.WhenAll(jobs); }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            finally { w.RecordSession($"Worker.drain.end ms={Environment.TickCount64 - start}"); }
         }
     }
 
     private static async Task<Result> Render(Workbench w, Uri uri, CancellationToken token)
     {
-        if (uri.Scheme != "https" || uri.Host != "atlas.next.invalid" || !uri.IsDefaultPort) throw new UnauthorizedAccessException();
-        string path = uri.AbsolutePath;
-        var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
-        string? map = query["map"];
-        static Result ImageResult((byte[] Bytes, string ContentType)? image) =>
-            image is { } item ? new(item.Bytes, item.ContentType) : new([]);
-        if (path.StartsWith("/cursors/", StringComparison.Ordinal) && path.EndsWith(".png", StringComparison.Ordinal))
-            return ImageResult(await w.CursorImage(path[9..^4], token));
-        if (path.StartsWith("/kibo/", StringComparison.Ordinal))
-            return w.KiboImage(path) is { } bytes ? new(bytes, path.EndsWith(".jpg", StringComparison.Ordinal) ? "image/jpeg" : "image/png") : new([]);
-        if (path == "/overview.jpg") return ImageResult(w.AtlasOverview(map));
-        if (path == "/tile" && int.TryParse(query["z"], out int z) && int.TryParse(query["x"], out int x) && int.TryParse(query["y"], out int y))
-            return ImageResult(w.AtlasTile(map, z, x, y));
-        string? file = path switch
-        {
-            "/icons/egg.webp" or "/icons/special.webp" or "/icons/cursor-500185.png" or "/icons/cursor-500360.png" => w.IconPath(Path.GetFileName(path)),
-            "/found.jpg" => w.FoundImage(query["name"] ?? ""),
-            "/current.png" => w.AtlasPath(map),
-            _ => null
-        };
+        var image = SessionResource.Parse(uri) ?? throw new UnauthorizedAccessException();
+        if (image.Generated)
+            return await image.Generate(w, token) is { } item && item.Bytes.Length <= MaxPayload
+                ? new(item.Bytes, item.ContentType) : new([]);
+        string? file = image.FilePath(w);
         if (file == null) return new([]);
-        string type = Path.GetExtension(path) switch { ".jpg" => "image/jpeg", ".webp" => "image/webp", _ => "image/png" };
-        return new(await File.ReadAllBytesAsync(file, token), type);
+        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        long length = stream.Length;
+        if (length > MaxPayload) return new([]);
+        byte[] bytes = new byte[length];
+        await stream.ReadExactlyAsync(bytes, token);
+        return new(bytes, image.ContentType);
     }
 }

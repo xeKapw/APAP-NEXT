@@ -6,8 +6,8 @@ internal sealed record Altitude(string Status, double? Height = null, double? Lo
 {
     // Ground launch establishes a datum. A hovering TP already has some clearance
     // and only needs the missing jump, never both terms in the vertical command.
-    internal const double TakeoffHeight = FlightHeight.GroundRise;
-    internal const double HoverCompensation = FlightHeight.HoverLift;
+    internal static double TakeoffHeight => FlightHeight.GroundRise;
+    internal static double HoverCompensation => FlightHeight.HoverLift;
     // A single range is symmetric about the reference. Never infer the sign from the magnitude.
     public static Altitude Estimate(double h, double d, double r, double error, bool above)
     {
@@ -78,12 +78,12 @@ internal sealed record Altitude(string Status, double? Height = null, double? Lo
         for (int i = 0; i < count; i++)
         {
             var point = route.Points[i];
-            z += point.HoldMeters ?? FlightSpeed.Meters(point.AltitudeSeconds, point.AltitudeMode);
+            z += point.HoldMeters ?? FlightSpeed.ReferenceMeters(point.AltitudeSeconds, point.AltitudeMode);
         }
         return z;
     }
 
-    internal static double Hold(FlightSpeed speed, double delta, long now, bool sprinting = false) =>
-        Math.Abs(delta) < 2.5 ? 0 : speed.ForMeters(delta, AltitudeMode.Stop, now,
-            sprinting ? null : speed.MeasuredRate(AltitudeMode.Stop, now));
+    internal static double Hold(FlightSpeed speed, double delta, long now,
+        bool fine = false) =>
+        Math.Abs(delta) < (fine ? 1 : 2.5) ? 0 : speed.ForMeters(delta, AltitudeMode.Stop, now);
 }

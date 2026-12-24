@@ -180,17 +180,24 @@ public sealed partial class KiboResources
         return height is > 0 and <= 512 && width > 0 && width % height == 0 && width / height <= 64;
     }
 
-    private static void CacheSheet(string path, byte[] bytes)
+    private static bool ValidSprite(string id) => id.Length is >= 6 and <= 10 &&
+        SpriteName().IsMatch("Tex_icon_pet_" + id + "_sprite.png");
+
+    private static void CacheSheet(string root, string path, byte[] bytes)
     {
         string folder = Path.GetDirectoryName(path)!;
+        if (!Regular(root) || Directory.Exists(Path.Combine(root, "cache")) && !Regular(Path.Combine(root, "cache"))) return;
         Directory.CreateDirectory(folder);
+        if (!Regular(folder)) return;
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             File.WriteAllBytes(temp, bytes);
             File.Move(temp, path, true);
             long total = 0;
-            foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*.png").OrderByDescending(f => f.LastWriteTimeUtc))
+            foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*.png")
+                .Where(f => !f.Attributes.HasFlag(FileAttributes.ReparsePoint) && ValidSprite(Path.GetFileNameWithoutExtension(f.Name)))
+                .OrderByDescending(f => f.LastWriteTimeUtc))
                 if ((total += file.Length) > 64 * 1024 * 1024) file.Delete();
         }
         finally { File.Delete(temp); }
@@ -198,7 +205,7 @@ public sealed partial class KiboResources
 
     public async Task<byte[]?> CursorSprite(string root, string bundledRoot, string id, CancellationToken cancel)
     {
-        if (id.Length is < 6 or > 10 || !SpriteName().IsMatch("Tex_icon_pet_" + id + "_sprite.png")) return null;
+        if (!ValidSprite(id)) return null;
         string path = Path.Combine(root, "cache", "cursors", id + ".png");
         await _downloads.WaitAsync(cancel);
         try
@@ -214,7 +221,7 @@ public sealed partial class KiboResources
             if (!ImageUrl(link)) return null;
             var bytes = await Fetch(link!, cancel);
             if (!SpriteSheet(bytes)) return null;
-            try { CacheSheet(path, bytes); }
+            try { CacheSheet(root, path, bytes); }
             catch (Exception ex) when (Missing(ex)) { /* A read-only cache need not prevent a preview. */ }
             return bytes;
         }

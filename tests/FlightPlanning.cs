@@ -38,7 +38,7 @@ internal static partial class Program
                 double seconds = p.AltitudeSeconds;
                 if (p.AltitudeMode == AltitudeMode.Smooth)
                     seconds = Math.CopySign(Math.Min(Math.Abs(seconds), (x - p.X) / FlightSpeed.ForwardAtReference), seconds);
-                z += FlightSpeed.Meters(seconds, p.AltitudeMode);
+                z += FlightSpeed.ReferenceMeters(seconds, p.AltitudeMode);
             }
             return z;
         }
@@ -113,7 +113,7 @@ internal static partial class Program
         var manual = Line(0, 100, 200, 300, 400);
         var way = manual.Points;
         way[0] = way[0] with { AltitudeSeconds = .05 };
-        way[1] = way[1] with { HoldMeters = 14.12345678, AltitudeSeconds = FlightSpeed.Seconds(14.12345678) };
+        way[1] = way[1] with { HoldMeters = 14.12345678, AltitudeSeconds = FlightSpeed.ReferenceSeconds(14.12345678) };
         way[2] = way[2] with { AltitudeMode = AltitudeMode.Smooth, HoldTarget = new(1, AboveGround: 10) };
         way[3] = way[3] with { HoldMeters = 0 };
         var kept = FlightPlanner.Generate(manual, atlas, p => 100 + p.X / 20, 35)!;
@@ -133,7 +133,7 @@ internal static partial class Program
         var drop = scaledPlan.Route.Points[1];
         Check(scaledPlan.Route.Points[^1] is { X: 84, Radius: 4.2 } && drop.AltitudeMode == AltitudeMode.Smooth &&
             Math.Abs((84 - drop.X - 4.2 - drop.Radius) / felis.UnitsPerMeter -
-                Math.Abs(FlightSpeed.Seconds(-30, AltitudeMode.Smooth)) * FlightSpeed.ForwardAtReference) < 1e-6,
+                Math.Abs(FlightSpeed.ReferenceSeconds(-30, AltitudeMode.Smooth)) * FlightSpeed.ForwardAtReference) < 1e-6,
             "Felis budgets in scene metres and stores XY and radii in map units");
         var legacy = Line(0, 100) with { FlightReference = null };
         legacy.Points[1] = legacy.Points[1] with { Vertical = new(4, Z: 150) };
@@ -165,6 +165,31 @@ internal static partial class Program
                 new FlightLayers(p => p, Sample), over)!;
         }
         static TerrainColumn Island(int x) => Column(x, 250);
+        static bool ReturnPath(params TerrainColumn[] columns)
+        {
+            var clearance = new ReturnClearance(165, 169);
+            for (int i = 0; i < columns.Length; i++)
+                if (!clearance.Accept(new(i, 0), columns[i])) return false;
+            return true;
+        }
+        var lowerWater = new Layer(1086, 1, 0);
+        TerrainColumn roof = new([lowerWater, new(3026, 3, 0)], 309, 309, null, false, true);
+        var rim = roof with { Layers = [lowerWater] };
+        var waterOnly = rim with { Ground = 108.6f, Obstacle = 109 };
+        Check(ReturnPath(roof, rim, rim, roof, rim, waterOnly, Column(0)) &&
+            ReturnPath(Column(0), Column(0)) && ReturnPath(Island(80), Island(81), Column(0)),
+            "local return follows water beneath a verified high island and exits to open sky");
+        Check(!ReturnPath(rim, waterOnly) && !ReturnPath(waterOnly, roof) &&
+            !ReturnPath(roof, rim, rim, rim, rim, rim, rim) && !ReturnPath(roof, rim with { Layers = [] }) &&
+            !ReturnPath(roof, rim with { Layers = [new(1300, 1, 0)] }) &&
+            !ReturnPath(roof, rim with { FullRange = false }) &&
+            !ReturnPath(Island(80) with { Layers = [new(1000, 3, 0), new(2500, 3, 0)] }, Island(81)),
+            "no unanchored roofs, distant raster edges, missing data or disconnected lower surface on return");
+        Check(!ReturnPath(roof, rim with { Wall = true }) && !ReturnPath(roof, rim with { TreeTop = 165 }) &&
+            !ReturnPath(roof, rim with { Obstacle = 168 }) && !ReturnPath(roof, rim with { Ground = 169 }) &&
+            !ReturnPath(roof with { Layers = [lowerWater, new(1800, 3, 0)] }) &&
+            !ReturnPath(roof with { Layers = [lowerWater, new(1680, 2, 0), new(3026, 3, 0)] }),
+            "a measured vertical return needs clearance throughout the correction and below the first ceiling");
         var island = Crossing(Island);
         Check(Math.Abs(island.Bands.Sum(b => b.End - b.Start) - 36) < 1e-6 && island.Bands.All(b => b.Under && b.Floor == 100) &&
             Math.Abs(At(island, 100, 90) - 130) < 1e-5 && island.Moving == 0, "follow a connected surface below an island");

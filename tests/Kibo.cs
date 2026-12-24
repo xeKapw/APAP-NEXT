@@ -10,6 +10,12 @@ internal static partial class Program
 
     private static void DiscoveryGroups()
     {
+        Check(Apap.Games.AzurPromilia.Vision.PartyEvidence.LowSlots(0, .39, .4) == 2 &&
+            !Apap.Games.AzurPromilia.Vision.PartyEvidence.Restored(2, .8, .35, .9) &&
+            Apap.Games.AzurPromilia.Vision.PartyEvidence.Restored(2, .8, .9, .9), "rest checks only injured slots");
+        var resetDay = new DateTime(2026, 12, 15, 4, 0, 0);
+        Check(GameDay.Of(resetDay.AddMilliseconds(-1)) == new DateOnly(2026, 12, 14) &&
+            GameDay.Of(resetDay) == new DateOnly(2026, 12, 15), "boss reset at 04:00");
         DateTimeOffset noon = new(2026, 12, 15, 12, 0, 0, TimeSpan.Zero);
         DiscoveryMeasurement Sample(long id, double x, int rank = 205, DiscoveryProof? proof = null) =>
             new(new(id, noon, "discovery.special", new(x, 100), "felis", "patrol:7", ""), rank, proof);

@@ -56,11 +56,20 @@ Windows 10 / 11 x64 本地工作台。支持新芽山谷和弗利斯城邦，可
 # 规则检查、前端安装与测试、前端构建、锁定还原、解决方案编译及算法检查
 pwsh -File .\tools\build.ps1 -CheckOnly
 # 发布时改用下列命令，包含上述检查
-pwsh -File .\tools\build.ps1
+pwsh -File .\tools\build.ps1 -LocalOnly
+# 本机版仅用于开发验证，官方更新仍使用完整版。
+# 带子会话的发布目录与 ZIP（独立宿主源码也可从对应完整版 notices/child-session/ 还原，见 docs/子会话验证.md）
+# 首次构建且没有宿主目录时获取 1.0.0-next.3；已有目录时跳过 clone，构建脚本会核验源码和产物摘要。
+git clone --single-branch --branch child-host/1.0.0-next.3 https://github.com/yunhesi-wind/APAP-NEXT.git ..\apap-child-host
+git -C ..\apap-child-host switch --detach 089cb1a2816d8ffeb5b812070e301142178c7b4d
+pwsh -File .\tools\build-child.ps1 -Repository ..\apap-child-host
+pwsh -File .\tools\build.ps1 -WithChild
 # 额外生成中文 Windows 安装包（需 Inno Setup 6.5+ 及 Languages/ChineseSimplified.isl）
 pwsh -File .\tools\build.ps1 -Installer
 ```
 
-首次还原和收集第三方声明需要联网。发布脚本在 `artifacts\<时间>\` 生成独立目录、ZIP 和 SHA-256，并校验目录与压缩包。复查指定产物用 `pwsh -File .\tools\verify.ps1 -Path <目录或ZIP路径>`。
+`build.bat` 固定构建带宿主的完整版。`dev.bat` 及 `start.bat` 找不到已有产物时的自动构建使用本机版。要预览子会话，请先构建完整版，再用 `start.bat` 打开最近一次构建。
+
+首次还原和收集第三方声明需要联网。发布脚本在 `artifacts\<时间>\` 生成独立目录、ZIP 和 SHA-256，并校验目录与压缩包。复查指定产物用 `pwsh -File .\tools\verify.ps1 -Path <目录或ZIP路径>`，完整版加 `-WithChild` 核对宿主是否齐全。
 
 打包前在 `Directory.Build.props` 设置三段 `Version` 和 `ReleaseStage`（`alpha`、`beta`、`rc` 或 `stable`）。发布标签必须与包内 `release-tag.txt` 一致，如 `alpha-v0.1.1` 或 `v0.1.1`。发布时上传原名 `APAP-NEXT-0.1.1-win-x64.zip` 和对应的 `.zip.sha256`。客户端优先使用 Release 资产的 SHA-256 摘要，缺失时读取同名校验文件。

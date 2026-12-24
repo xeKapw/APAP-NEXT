@@ -5,7 +5,12 @@ import { Segments } from './ui'
 import { battleKeys } from './workflowPlan'
 import './farm.css'
 
+function tone(key: string) {
+  return key.startsWith('wait:') ? 'wait' : key
+}
+
 function title(key: string) {
+  if (/^[1-4]$/.test(key)) return t('farm.swapKey', { n: key })
   if (key === 'attack') return t('farm.basic')
   if (key === 'hold') return t('farm.hold')
   return key.startsWith('wait:') ? t('farm.pauseTime', { n: key.slice(5) }) : key
@@ -18,11 +23,11 @@ export function BattleAxis({ axis = ['attack'], onChange, combo = false }: {
   const full = axis.length >= (combo ? 24 : 48)
   const wait = Number(seconds)
   return <>
-    <b>{t(combo ? 'farm.comboAxis' : 'farm.axis')}</b>
-    <div className="farm-strip">{axis.map((key, i) => <button type="button" key={i} disabled={axis.length === 1}
-      title={t('farm.remove')} onClick={() => onChange(axis.filter((_, n) => n !== i))}>{i + 1} · {title(key)} ×</button>)}</div>
+    <b className="axis-caption">{t(combo ? 'farm.comboAxis' : 'farm.axis')} <span>{axis.length} / {combo ? 24 : 48}</span></b>
+    <div className="farm-strip axis-sequence">{axis.map((key, i) => <button type="button" key={i} data-key={tone(key)} disabled={axis.length === 1}
+      title={t('farm.remove')} onClick={() => onChange(axis.filter((_, n) => n !== i))}><span>{i + 1}</span> {title(key)} ×</button>)}</div>
     <div className="farm-strip">{(combo ? ['attack', 'hold'] : battleKeys).map(key =>
-      <button type="button" key={key} disabled={full} onClick={() => onChange([...axis, key])}>+ {title(key)}</button>)}</div>
+      <button type="button" key={key} data-key={tone(key)} disabled={full} onClick={() => onChange([...axis, key])}>+ {title(key)}</button>)}</div>
     <div className="farm-strip axis-wait">
       <label>{t('farm.axisWait')} <input type="number" min={.05} max={10} step={.05} value={seconds}
         onChange={e => change(e.target.value)}/></label>
@@ -86,11 +91,11 @@ export function BattleFields({ preset, options, patch, option, children }: {
     </label>
   }
   function toggle(key: string, on = true) {
-    return <label key={key}><input type="checkbox" checked={Boolean(options[key] ?? on)}
+    return <label key={key} className="axis-skill" data-key={key.slice(-1).toUpperCase()}><input type="checkbox" checked={Boolean(options[key] ?? on)}
       onChange={e => option(key, e.target.checked)}/>{t('farm.' + key)}</label>
   }
   return <div className="farm-options">
-      <div className="station-mode">
+      <div className="axis-mode">
         <Segments label={t('farm.axis')} value={preset.smart ? 'smart' : 'manual'}
           items={(['smart','manual'] as const).map(key => ({ key, title: t('farm.' + key) }))}
           onChange={key => patch({ smart: key === 'smart' })}/>
@@ -133,7 +138,7 @@ export function BattleFields({ preset, options, patch, option, children }: {
           {number('delay', preset.delay, 40, 5000)}
           {number('lmb_hold_s', Number(options.lmb_hold_s ?? .65), .15, 2, .05)}
         </div>
-        <div className="farm-strip">{toggle('use_r')}{toggle('use_e')}{toggle('use_q')}</div>
+        <div className="farm-strip axis-skills">{toggle('use_q')}{toggle('use_e')}{toggle('use_r')}</div>
         {children}
       </section>
     </div>

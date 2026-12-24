@@ -1,35 +1,36 @@
-export const takeoff = 5.7
+import calibration from '../../../src/Games/AzurPromilia/flightCalibration.json' with { type: 'json' }
 
+export const takeoff = calibration.groundRise
 type Mode = 'stop' | 'smooth'
 
-function motion(mode: Mode, up: boolean) {
-  if (mode === 'smooth') return up ? { rate: 6.21, dead: .28 } : { rate: 6.06, dead: .19 }
-  return up ? { rate: 8.74, dead: .34 } : { rate: 8.72, dead: .36 }
+function rate(mode: Mode) {
+  return 900 / calibration.panelPerMeterPerSecond / (mode === 'smooth' ? Math.SQRT2 : 1)
 }
 
-// A route always stores signed 900-speed durations. Never rewrite it when telemetry changes.
 export function flightTime(seconds: number, from: Mode, to: Mode, speed: number, inverse = false) {
   if (!Number.isFinite(seconds) || seconds === 0) return seconds
-  const a = motion(from, seconds > 0), b = motion(to, seconds > 0)
+  if (from !== to) return duration(meters(seconds, from), to)
+  const offset = from === 'smooth'
+    ? seconds > 0 ? calibration.movingUpOffset : calibration.movingDownOffset
+    : seconds > 0 ? calibration.stopUpOffset : calibration.stopDownOffset
+  if (Math.abs(seconds) <= offset) return seconds
   const scale = Math.max(.55, Math.min(1.85, speed / 900))
-  const height = (Math.abs(seconds) - a.dead) * a.rate * (inverse ? scale : 1)
-  if (height <= 0) return seconds
-  return Math.sign(seconds) * (height / b.rate / (inverse ? 1 : scale) + b.dead)
+  return Math.sign(seconds) * (offset + (Math.abs(seconds) - offset) * (inverse ? scale : 1 / scale))
 }
 
-// Fixed-mount calibration applies to distance commands only. Timed inputs retain the reference curve.
-export function distanceTime(delta: number, mode: Mode, speed: number, measured?: number | null) {
-  return measured ? delta / measured : flightTime(duration(delta, mode), mode, mode, speed)
+export function distanceTime(delta: number, mode: Mode, speed: number) {
+  return duration(delta * 900 / speed, mode)
 }
 
 export function meters(seconds: number, mode: Mode) {
-  const { rate, dead } = motion(mode, seconds >= 0)
-  return Math.sign(seconds) * Math.max(0, Math.abs(seconds) - dead) * rate
+  const bonus = mode === 'smooth' ? calibration.movingBonusSeconds : 0
+  return (seconds + bonus * Math.sign(seconds) * Math.min(1, Math.abs(seconds))) * rate(mode)
 }
 
 export function duration(delta: number, mode: Mode) {
-  const { rate, dead } = motion(mode, delta >= 0)
-  return Math.sign(delta) * (Math.abs(delta) / rate + dead)
+  const t = Math.abs(delta) / rate(mode)
+  const bonus = mode === 'smooth' ? calibration.movingBonusSeconds : 0
+  return Math.sign(delta) * (t <= 1 + bonus ? t / (1 + bonus) : t - bonus)
 }
 
 // Mixed actions store positive magnitudes. Choose the signed curve before removing the sign.
@@ -40,5 +41,5 @@ export function mixedDuration(kind: string, amount: number, mode: Mode) {
 
 // Approximate horizontal component during diagonal flight at the shared reference speed.
 export function movingDelta(seconds: number, distance: number) {
-  return meters(Math.sign(seconds) * Math.min(Math.abs(seconds), distance / (9 / Math.SQRT2)), 'smooth')
+  return meters(Math.sign(seconds) * Math.min(Math.abs(seconds), distance / rate('smooth')), 'smooth')
 }

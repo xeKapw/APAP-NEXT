@@ -38,6 +38,8 @@ internal static partial class Program
         OverlayPins();
         OverlayStillnessChecks();
         SessionEditions();
+        StartupDiagnostics();
+        CaptureRecoveryChecks();
         FlightTurnExpiry();
         var course = new MouseCourse();
         Check(!CameraQuality.Allows(CameraQuality.Score(35, 1)) && !CameraQuality.Allows(CameraQuality.Score(18, 0)) &&

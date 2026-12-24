@@ -16,9 +16,11 @@ public sealed class Patrol : IActivity
     private bool _targetSet;
     private bool _continuous;
     private WorldPoint? _hint;
+    private long? _resumeAt;
 
     public string Label => _route.Name;
     public string MapId => _route.MapId;
+    public bool ResumeAfterTakeover => _levelFlight && _game.Settings.RejoinFlight;
     // Manual starts have no known return point. They require the player's positioning.
     public int RetryLimit => _route.Points[0].Teleport != null ? _game.Settings.RouteRetries : 0;
     public int Count => _route.Points.Length + (_route.Loop && _route.Points.Length > 1 ? 1 : 0);
@@ -34,7 +36,17 @@ public sealed class Patrol : IActivity
     public void Reset(long releasedAt)
     {
         _game.Reset();
-        _travel.Resume(releasedAt, _hint, _targetSet);
+        _travel.Resume(releasedAt, _hint, false);
+        _continuous = false;
+    }
+
+    public void Resume(long releasedAt)
+    {
+        _game.Reset();
+        // A pause can fall between committing a pass and assigning its outgoing leg.
+        if (!_targetSet && _levelFlight && _hint != null && _game.Settings.RejoinFlight)
+            _resumeAt ??= releasedAt;
+        else _travel.Resume(releasedAt, _hint, _targetSet);
         _continuous = false;
     }
 
@@ -61,6 +73,11 @@ public sealed class Patrol : IActivity
             }
             _travel.Target(current, _hint, _continuous, _next + 1 == Count);
             _targetSet = true;
+            if (_resumeAt is long releasedAt)
+            {
+                _travel.Resume(releasedAt, _hint, true);
+                _resumeAt = null;
+            }
         }
         var arrival = await _travel.AdvanceAsync(frame, run, cancel).ConfigureAwait(false);
         cancel.ThrowIfCancellationRequested();

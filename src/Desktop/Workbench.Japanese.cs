@@ -15,6 +15,8 @@ internal sealed partial class Workbench
     private static Settings ReadProfile(string path, bool japanese)
     {
         var profile = ReadSettings(JsonFile.Read<Settings>(path));
+        if (profile.LauncherExe.Length == 0 && Path.GetFileName(profile.GameExe).Equals("launcher.exe", StringComparison.OrdinalIgnoreCase))
+            profile = profile with { LauncherExe = profile.GameExe, GameExe = "", AutoRestart = false };
         if ((profile.GameLocale == JapaneseClient.Locale) != japanese) throw new DataError("settings.locale");
         return profile;
     }
@@ -97,6 +99,7 @@ internal sealed partial class Workbench
             _hatchAlarm.Cancel();
             _cleared.Clear();
             _chosenExe = null;
+            _chosenLauncher = null;
             _exploration = null;
             BindIdle();
         }

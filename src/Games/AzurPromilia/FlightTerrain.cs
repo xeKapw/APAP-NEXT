@@ -3,8 +3,10 @@ using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Games.AzurPromilia;
 
-internal sealed class FlightTerrain(AtlasInfo atlas, NavMeshPack mesh, LayerGrid grid)
+internal sealed class FlightTerrain(AtlasInfo atlas, NavMeshPack mesh, LayerGrid grid, KiboSite[]? teleports = null)
 {
+    private readonly PinSurface _pins = PinSurface.For(atlas.Id, teleports);
+    internal double UnitsPerMeter => atlas.UnitsPerMeter;
     internal WorldPoint World(double x, double z) => mesh.SceneToWorld(atlas, new(x, z));
     internal WorldPoint SceneAt(WorldPoint p) => mesh.WorldToScene(atlas, p);
     internal double Distance(WorldPoint a, WorldPoint b) => SceneAt(a).DistanceTo(SceneAt(b));
@@ -78,7 +80,7 @@ internal sealed class FlightTerrain(AtlasInfo atlas, NavMeshPack mesh, LayerGrid
         var cell = CellAt(p);
         if (marker is { } z)
             return grid.At(cell).Any(l => Math.Abs(l.Height - z) <= 2) ? z : null;
-        return Landing(cell)?.Height;
+        return grid.At(cell) is [{ Kind: >= 3 } floor] ? floor.Height : null;
     }
 
     internal bool SeekingPad(WorldPoint obstacle, WorldPoint here, double altitude)
@@ -90,9 +92,10 @@ internal sealed class FlightTerrain(AtlasInfo atlas, NavMeshPack mesh, LayerGrid
     internal bool CanAdjust(WorldPoint p, double from, double to)
     {
         var sample = mesh.TerrainAt(atlas, p, grid);
-        if (!double.IsFinite(from + to) || sample.Layers is not [{ } only] ||
+        if (!double.IsFinite(from + to) || sample.Layers is not [.., { } surface] ||
+            sample.Layers.Length > 1 && sample.LaunchLayer() is not { Kind: 1 } ||
             (!sample.FullRange && sample.Obstacle == null) || sample.FlightTop is not double top) return false;
-        if (from < only.Height - 1 || to < only.Height + 3) return false;
+        if (from < surface.Height - 1 || to < surface.Height + 3) return false;
         // On a verified pad the ground model includes the landing surface itself.
         return top <= Math.Min(from, to) - 2 || to >= from && Landing(CellAt(p)) != null;
     }
@@ -108,38 +111,43 @@ internal sealed class FlightTerrain(AtlasInfo atlas, NavMeshPack mesh, LayerGrid
         return mesh.SegmentWalkable(atlas, from, to);
     }
 
-    // Only take a new approach over a known single surface. Do not flatten a stack to its roof.
-    internal bool Approach(WorldPoint from, WorldPoint to, double height)
+    // Start at the interrupted flight position. Only that end can anchor a lower passage.
+    internal bool Approach(WorldPoint from, WorldPoint to, double height, double? measured = null)
     {
-        int count = Math.Max(1, (int)Math.Ceiling(from.DistanceTo(to)));
+        int count = Math.Max(1, (int)Math.Ceiling(Distance(from, to) * 2));
+        var clearance = new ReturnClearance(Math.Min(height, measured ?? height), Math.Max(height, measured ?? height));
         for (int i = 0; i <= count; i++)
         {
-            var p = Geometry.Lerp(from, to, (double)i / count);
-            var sample = mesh.TerrainAt(atlas, p, grid);
-            if (sample.Layers is not [{ Kind: >= 3 }] || (!sample.FullRange && sample.Obstacle == null) ||
-                sample.FlightTop is not double top || top > height - 3) return false;
+            var p = Geometry.Lerp(to, from, (double)i / count);
+            if (!clearance.Accept(CellAt(p), mesh.TerrainAt(atlas, p, grid))) return false;
         }
         return true;
     }
 
     // Screen only the footprint. Neither the approach nor the sky is certified clear.
-    internal record Pad(int X, int Z, double Height, double Spread);
-    internal Pad? Landing(Cell center)
+    internal record Pad(int X, int Z, double Height, double Spread, bool Water = false);
+    internal Pad? Landing(Cell center) => Footprint(center, false);
+    internal Pad? PinAt(Cell center) => Footprint(center, true);
+
+    private Pad? Footprint(Cell center, bool pin)
     {
         int min = int.MaxValue, max = int.MinValue;
+        double height = 0;
+        bool? water = null;
         for (int z = -2; z <= 2; z++)
             for (int x = -2; x <= 2; x++)
             {
                 var p = center + new Cell(x, z);
                 var w = World(p.X, p.Z);
                 var sample = mesh.TerrainAt(atlas, w, grid);
-                if (sample.TreeTop != null || sample.Layers is not [{ Kind: >= 3, Links: 0x11111111 } l]
-                    || sample.Ground is not float ground || Math.Abs(ground - l.Height) > 1
-                    || (!sample.FullRange && sample.Obstacle == null) || sample.FlightTop is not double top || top - l.Height > 2) return null;
+                if ((pin ? _pins.At(sample) : sample.LaunchLayer()) is not { } l) return null;
+                water ??= l.Kind == 1;
+                if (water != (l.Kind == 1)) return null;
+                if (p == center) height = l.Height;
                 min = Math.Min(min, l.Dm); max = Math.Max(max, l.Dm);
-                if (max - min > 6) return null;
+                if (max - min > (water.Value ? 2 : 6)) return null;
             }
-        return new(center.X, center.Z, grid.At(center)[0].Height, (max - min) / 10d);
+        return new(center.X, center.Z, height, (max - min) / 10d, water == true);
     }
 
     // Opening the map usually centres the player, but a panned or edge-clamped map may not.
@@ -156,16 +164,29 @@ internal sealed class FlightTerrain(AtlasInfo atlas, NavMeshPack mesh, LayerGrid
     internal IEnumerable<(WorldPoint Point, Pad Pad, bool InPlace)> PinCandidates(WorldPoint player, double? desired)
     {
         if (Floor(player) is not { } floor) yield break;
-        // Preserve the fractional player position. A rounded cell centre adds avoidable horizontal error.
-        if (Landing(CellAt(player)) is { } underfoot) yield return (player, underfoot, true);
+        // A high flag has two possible solutions. Use the plan only to order sites,
+        // never to choose the sign of a measured height difference.
+        bool Raised(double height) => height > floor + 3 &&
+            (desired is not double z || 2 * height - z >= floor - 1);
+        var direct = PinAt(CellAt(player));
+        if (direct != null && !Raised(direct.Height)) yield return (player, direct, true);
         var s = SceneAt(player);
-        foreach (var pad in Candidates(s.X, s.Y, 24, 6)
-            .OrderBy(p => p.Height > (desired ?? floor) - 5)
-            .ThenBy(p => p.Height > floor - 8))
+        // Rank before spacing and truncation so a roof cannot crowd out a
+        // lower reference at the far side of the search area.
+        var nearby = Nearby(s.X, s.Y, 24, 6, PinAt,
+            p => _pins.Level(grid.At(p)) is not { } l || Raised(l.Height));
+        foreach (var pad in nearby.Where(p => !Raised(p.Height)).OrderBy(p => p.Height > floor - 8))
+            yield return (World(pad.X, pad.Z), pad, false);
+        if (direct != null && Raised(direct.Height)) yield return (player, direct, true);
+        foreach (var pad in nearby.Where(p => Raised(p.Height)))
             yield return (World(pad.X, pad.Z), pad, false);
     }
 
-    internal List<Pad> Candidates(double x, double z, int limit = 3, double minimum = 0)
+    internal List<Pad> Candidates(double x, double z, int limit = 3, double minimum = 0) =>
+        Nearby(x, z, limit, minimum, Landing);
+
+    private static List<Pad> Nearby(double x, double z, int limit, double minimum, Func<Cell, Pad?> select,
+        Func<Cell, bool>? defer = null)
     {
         List<Pad> result = [];
         double Distance(Cell c) => Math.Pow(x - c.X, 2) + Math.Pow(z - c.Z, 2);
@@ -173,12 +194,12 @@ internal sealed class FlightTerrain(AtlasInfo atlas, NavMeshPack mesh, LayerGrid
                      from j in Enumerable.Range((int)Math.Round(z) - 35, 71)
                      let p = new Cell(i, j)
                      where Distance(p) <= 35 * 35 && Distance(p) >= minimum * minimum
-                     orderby Distance(p)
+                     orderby defer?.Invoke(p) == true, Distance(p)
                      select p;
         foreach (var p in nearby)
         {
             if (result.Any(a => p.Distance(new(a.X, a.Z)) < 6)) continue;
-            if (Landing(p) is { } pad) result.Add(pad);
+            if (select(p) is { } pad) result.Add(pad);
             if (result.Count >= limit) break;
         }
         return result;
