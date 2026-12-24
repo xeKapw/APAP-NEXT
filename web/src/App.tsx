@@ -2,14 +2,15 @@ import { utilityKinds } from './workflowPlan'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   Activity, Archive, BookMarked, Boxes, ChevronRight, CircleAlert, CirclePause, Compass, Download, Ellipsis, House, ListOrdered, MapPin,
-  Egg, LayoutGrid, Monitor, Moon, Package, Palette, PanelLeftClose, PanelLeftOpen, Play, Puzzle, Settings2, Square, Sun, Swords, Waypoints,
+  Egg, LayoutGrid, Monitor, Package, Palette, PanelLeftClose, PanelLeftOpen, Play, Puzzle, Settings2, Square, Swords, Waypoints,
 } from 'lucide-react'
 import { desktop, receive, request, syncDialogTheme, useActive, useRunningPlugin, useRunningMap, useSnapshot } from './bridge'
 import { mapName, t } from './text'
 import { emergencyStop, useWorkspace, useWorkspaceState, Workspace, type Page } from './workspace'
 import { IconButton, Loading, Notices, notify, report, ViewBoundary, type Icon } from './ui'
 import Dashboard from './Dashboard'
-import { appearanceKey, currentIcon, iconUrl, readAppearance } from './appearance'
+import { appearanceKey, currentIcon, iconUrl, readAppearance, readColorMode, resolveTheme } from './appearance'
+import { QuickAppearance, type AppearanceProps } from './AppearancePanel'
 import { OcrDialog } from './Readiness'
 import { SessionSwitch, SessionWindow } from './Session'
 
@@ -117,7 +118,7 @@ function MapPicker() {
   </label>
 }
 
-function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
+function Header({ appearance }: { appearance: AppearanceProps }) {
   const { page, configure, home, starting, historyTab } = useWorkspace()
   const data = useSnapshot()
   const shot = data?.screenshot
@@ -163,12 +164,15 @@ function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
     {data?.hatchVisit && <small className="line" title={t('home.autoVisitHint')}>{t('home.visitAt', {
       time: new Date(data.hatchVisit).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
     })}</small>}
-    {page === 'home' && <><SessionSwitch /><IconButton icon={Palette} label={t('settings.appearance')} onClick={() => configure('appearance')} /></>}
+    {page === 'home' && <SessionSwitch />}
     {page === 'home' ? <MapPicker /> : <button className="device-link" onClick={() => configure('device')} title={`${t(status)} · ${t('settings.device')}`}>
       <Monitor size={16} /><i className={'dot ' + indicator} />
       <span>{t(status)}</span><ChevronRight size={14} />
     </button>}
-    <IconButton icon={dark ? Sun : Moon} label={t(dark ? 'shell.light' : 'shell.dark')} onClick={toggle} />
+    {/* The native session viewer would cover a web popover. */}
+    {page === 'session'
+      ? <IconButton icon={Palette} label={t('settings.appearance')} onClick={() => configure('appearance')} />
+      : <QuickAppearance key={page} {...appearance} settings={() => configure('appearance')} />}
     {(page !== 'home' || active || starting || data?.hatchVisit) && <>
     <div className="divider" />
     {page !== 'session' && <button className="button compact" disabled={!active} onClick={() => {
@@ -201,21 +205,29 @@ function Shell() {
   const { page, mapDialog, home, failure, retry, historyTab } = useWorkspace()
   const [appearance, setAppearance] = useState(() => readAppearance(appearancePreference(appearanceKey)))
   const icon = currentIcon(appearance)
-  const [dark, setDark] = useState(() => appearancePreference('appearance') === 'dark')
+  const [mode, setMode] = useState(() => readColorMode(appearancePreference('appearance')))
+  const controls = { value: appearance, change: setAppearance, mode, setMode }
   const [folded, setFolded] = useState(() => {
     const setting = appearancePreference('rail')
     return setting ? setting === 'small' : window.innerWidth < 1160
   })
   useLayoutEffect(() => {
     const { dataset } = document.documentElement
-    dataset.theme = dark ? 'dark' : 'light'
+    const media = window.matchMedia('(prefers-color-scheme: dark)')
+    function applyTheme() {
+      dataset.theme = resolveTheme(mode, media.matches)
+      syncDialogTheme(icon)
+    }
     dataset.palette = appearance.palette
     const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
     if (favicon) favicon.href = './brand/' + icon + '.ico'
-    syncDialogTheme(icon)
-    rememberAppearance('appearance', dataset.theme)
+    applyTheme()
+    rememberAppearance('appearance', mode)
     rememberAppearance(appearanceKey, JSON.stringify(appearance))
-  }, [dark, appearance, icon])
+    if (mode !== 'system') return
+    media.addEventListener('change', applyTheme)
+    return () => media.removeEventListener('change', applyTheme)
+  }, [mode, appearance, icon])
   function fold() {
     rememberAppearance('rail', !folded ? 'small' : 'wide')
     setFolded(!folded)
@@ -225,7 +237,7 @@ function Shell() {
   return <div className={'shell' + (folded ? ' folded' : '')}>
     <Rail folded={folded} toggle={fold} logo={iconUrl(icon)} />
     <main className={'screen-' + page}>
-      <Header dark={dark} toggle={() => setDark(value => !value)} />
+      <Header appearance={controls} />
       <div className="page-body">
       {failure ? <div role="alert" className="problem"><CircleAlert size={20} />{failure}
         <button className="button" onClick={retry}>{t('common.retry')}</button></div>
@@ -244,7 +256,7 @@ function Shell() {
             {page === 'tools' && <Tools />}
             {page === 'plugins' && <Plugins />}
             {page === 'workshop' && <Workshop />}
-            {page === 'settings' && <Preferences appearance={{ value: appearance, change: setAppearance, dark, setDark }} />}
+            {page === 'settings' && <Preferences appearance={controls} />}
             {page === 'diagnostics' && <Diagnostics />}
           </Suspense></ViewBoundary>}
           {mapDialog && <ViewBoundary><Suspense fallback={<Ellipsis className="spin" />}>
