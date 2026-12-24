@@ -23,6 +23,7 @@ const Workflow = lazy(() => import('./Workflow'))
 const DiscoveryMap = lazy(() => import('./map/DiscoveryMap'))
 const Preferences = lazy(() => import('./Preferences'))
 const Workshop = lazy(() => import('./Workshop'))
+const ResourceHub = lazy(() => import('./ResourceHub'))
 const Diagnostics = lazy(() => import('./Diagnostics'))
 const AtlasDialog = lazy(() => import('./map/AtlasDialog'))
 
@@ -74,7 +75,8 @@ function Rail({ folded, toggle, logo }: { folded: boolean; toggle: () => void; l
       </div>
       <div className="rail-group"><span className="group-label">{t('nav.creative')}</span>
         {item('editor', 'lines', Waypoints)}
-        {item('workshop', 'catalog', Boxes)}
+        {item('resources', 'catalog', Boxes)}
+        {item('workshop', 'workshop', Package)}
         {item('plugins', 'plugins', Puzzle)}
       </div>
     </nav>
@@ -170,7 +172,7 @@ function Header({ appearance }: { appearance: AppearanceProps }) {
       <span>{t(status)}</span><ChevronRight size={14} />
     </button>}
     {/* The native session viewer would cover a web popover. */}
-    {page === 'session'
+    {page === 'session' || page === 'resources'
       ? <IconButton icon={Palette} label={t('settings.appearance')} onClick={() => configure('appearance')} />
       : <QuickAppearance key={page} {...appearance} settings={() => configure('appearance')} />}
     {(page !== 'home' || active || starting || data?.hatchVisit) && <>
@@ -256,6 +258,7 @@ function Shell() {
             {page === 'tools' && <Tools />}
             {page === 'plugins' && <Plugins />}
             {page === 'workshop' && <Workshop />}
+            {page === 'resources' && <ResourceHub />}
             {page === 'settings' && <Preferences appearance={controls} />}
             {page === 'diagnostics' && <Diagnostics />}
           </Suspense></ViewBoundary>}

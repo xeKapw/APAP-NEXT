@@ -447,6 +447,8 @@ export interface Commands {
   cancelUpdate: [void, boolean]
   applyUpdate: [void, boolean]
   confirmUpdate: [void, boolean]
+  hubView: [{ action: 'hide' | 'close' } | { action: 'send'; message: unknown } |
+    { action: 'show'; x: number; y: number; width: number; height: number; theme: object }, boolean]
   desktopShortcut: [void, boolean]
   openReleases: [void, boolean]
   eggPlan: [{ mapId: string; targets?: string[] }, EggPreview]
@@ -478,6 +480,8 @@ export interface Commands {
   calibrate: [Calibration, Atlas]
   routes: [void, Summary[]]
   route: [ById, Route]
+  importShared: [{ route: Route }, Route]
+  shareRoute: [ById, Route]
   saveRoute: [{ route: Route; asCopy: boolean }, Route]
   deleteRoute: [ById & { baseHash?: string }, boolean]
   suggestCircuit: [{route:Route; index:number}, Point[]]

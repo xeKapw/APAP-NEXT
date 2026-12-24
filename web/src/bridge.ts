@@ -109,7 +109,9 @@ export function useTaskActive() {
 }
 function handleMessage({ data }: MessageEvent) {
   if (!data || typeof data !== 'object') return
-  if (data.event === 'controlEpoch') {
+  if (data.event === 'hub') {
+    window.dispatchEvent(new CustomEvent('apap-hub', { detail: data.value }))
+  } else if (data.event === 'controlEpoch') {
     if (Number.isInteger(data.epoch) && (controlEpoch === undefined || data.epoch > controlEpoch)) controlEpoch = data.epoch
   } else if (data.event === 'tick') receive(data.data)
   else pending.get(data.id)?.(data)
@@ -128,7 +130,7 @@ window.addEventListener('pagehide', event => {
 // 原生文件选择、控制及写入命令等待宿主回执，避免界面超时后操作仍被执行。
 const timedReads = new Set<keyof Commands>([
   'patrolEstimates', 'sessionCheck', 'planFlight', 'flightLayers', 'planSpawns', 'wikiRestorePreview',
-  'init', 'convertRoutes', 'relief', 'kiboCatalog', 'kiboDetail', 'cursorCatalog', 'readiness', 'windows', 'route', 'suggestCircuit', 'preview', 'ping', 'patrolResults', 'lastPatrol', 'batches', 'batchPlan', 'lineEvents', 'history', 'discoveries', 'track', 'playlist', 'cycles',
+  'init', 'shareRoute', 'convertRoutes', 'relief', 'kiboCatalog', 'kiboDetail', 'cursorCatalog', 'readiness', 'windows', 'route', 'suggestCircuit', 'preview', 'ping', 'patrolResults', 'lastPatrol', 'batches', 'batchPlan', 'lineEvents', 'history', 'discoveries', 'track', 'playlist', 'cycles',
 ])
 export function request<K extends keyof Commands>(
   command: K,

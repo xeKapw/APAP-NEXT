@@ -177,7 +177,7 @@ internal sealed partial class Workbench
             "workshop" when body.ValueKind == JsonValueKind.Object && body.TryGetProperty("refresh", out var refresh)
                 && refresh.ValueKind == JsonValueKind.True => "workshop",
             "install" or "activate" or "unsubscribe" or "rollback" or "importPack" or "exportPack" or "playlist" => "workshop",
-            "importRoute" or "exportRoute" => "route",
+            "importRoute" or "importShared" or "exportRoute" or "shareRoute" => "route",
             "exportWorkflow" or "exportPlaylist" => "workflow",
             "mapOverlay" or "combatOverlay" or "updateWiki" or "wikiRestore" => "overlay",
             _ => null
@@ -548,6 +548,24 @@ internal sealed partial class Workbench
                     return estimates;
                 }
                 case "route": return _library.Get(Id(), editing: true);
+                case "shareRoute":
+                    var shared = _library.Get(Id());
+                    return shared with
+                    {
+                        Id = "", BaseHash = null, Revision = 1, SourceId = null, FarmOptions = null,
+                        FarmOrigin = null, V92Profile = null,
+                        Points = shared.Points.Select(point => point with { V92Options = null }).ToArray()
+                    };
+                case "importShared":
+                    var received = Body<Route>(body.GetProperty("route"));
+                    if (received.Points == null || received.Points.Any(point => point == null))
+                        throw new DataError("route.invalid");
+                    return _library.Save(received with
+                    {
+                        Id = "", BaseHash = null, SourceId = null, Revision = 1, FarmOptions = null,
+                        FarmOrigin = null, V92Profile = null,
+                        Points = received.Points.Select(point => point with { V92Options = null }).ToArray()
+                    }, asCopy: true);
                 case "saveRoute":
                     var route = Body<Route>(body.GetProperty("route"));
                     bool asCopy = body.GetProperty("asCopy").GetBoolean();
