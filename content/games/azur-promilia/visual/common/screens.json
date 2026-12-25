@@ -99,6 +99,7 @@
     }
   ],
   "areas": {
+    "teleportCrest":{"anchor":"center","x":852,"y":850,"w":216,"h":150},
     "monthLeft":{"anchor":"center","x":726,"y":467,"w":128,"h":128},
     "monthMiddle":{"anchor":"center","x":896,"y":467,"w":128,"h":128},
     "monthRight":{"anchor":"center","x":1066,"y":467,"w":128,"h":128},
@@ -117,6 +118,7 @@
     "centerPanel": {"anchor":"center","x":611,"y":265,"w":698,"h":537}
   },
   "shapes": {
+    "teleportCrest":{"area":"teleportCrest","minScore":0.65,"file":"teleport-crest.png","eitherPolarity":true},
     "monthGem":{"area":"monthLeft","minScore":0.78,"file":"month-gem.png"},
     "monthDrop":{"area":"monthMiddle","minScore":0.78,"file":"month-drop.png"},
     "monthCoins":{"area":"monthRight","minScore":0.78,"file":"month-coins.png"},

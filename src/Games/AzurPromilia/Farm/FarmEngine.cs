@@ -179,8 +179,7 @@ public sealed partial class FarmEngine : IDisposable
         }
         // The teleport panel of the line's start is expected here: without accepting it the session would close it.
         int revivals = _game.Revivals;
-        var scene = await _game.ObserveAsync(frame, run, token, seekMap: _position.InMap, acceptTeleport: _position.AwaitingDetail,
-            inTransit: _position.InTransit(run.NowMs), position: _position, fighting: _mode == Mode.Fight,
+        var scene = await _game.ObserveAsync(frame, run, token, position: _position, fighting: _mode == Mode.Fight,
             checkParty: Mixed && _mode is (Mode.Land or Mode.Exit)).ConfigureAwait(false);
         if (PartyResult(run, revivals) is { } recovery) return recovery;
         if (_game.CombatViewMissing) return WaitForCombatView(run, run.Live.Page);
@@ -384,7 +383,7 @@ public sealed partial class FarmEngine : IDisposable
 
     private FarmStep Origin(RunContext run, Scene scene, long now)
     {
-        if (!_located || scene.Page != "ap.world" || _position.InMap || _position.InTransit(now)) return FarmStep.Running;
+        if (!_located || scene.Page != "ap.world" || _position.InMap || _position.InTransit) return FarmStep.Running;
         var origin = _route.Points[0];
         if (_here.DistanceTo(origin.Position) > origin.Radius) return Failed(run, "nav.originFar");
         if (_probe > 0) return Probe(run);
