@@ -7,7 +7,7 @@ import { message, t, time } from './text'
 import { Loading } from './ui'
 
 function isDiagnostic(key: string) {
-  return key === 'session.event' || key === 'session.stop.disconnect' || key.startsWith('device.capture') || key.startsWith('diagnostics.blocked') || key === 'session.blocked'
+  return key === 'session.event' || key === 'session.stop.disconnect' || key.startsWith('device.capture') || key.startsWith('diagnostics.blocked') || key === 'session.blocked' || key === 'session.blackTimeout' || key === 'session.unknownTimeout'
 }
 
 const moduleNames = new Map(Object.entries({

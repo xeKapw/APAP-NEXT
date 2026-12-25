@@ -35,20 +35,10 @@ internal sealed record BossDepartures(string MapId, string Revision, double Mete
 /// <summary>A free transport button is actionable only on the intended map detail.</summary>
 internal static class DepartureCheck
 {
-    internal static bool Matches(Scene scene, MapFix? view, Pixel center, WorldPoint marker,
-        string? bossName, bool selected)
-    {
-        if (scene.Overlay != "ap.teleport" || scene.Page is not ("ap.map" or "ap.region") ||
-            scene.Hits.ContainsKey("danger") || scene.Hits.ContainsKey("transportCost") ||
-            view == null || view.Unproject(center).DistanceTo(marker) > 3)
-            return false;
-        if (string.IsNullOrWhiteSpace(bossName)) return scene.Hits.ContainsKey("teleportTitle");
-        // A boss panel doesn't carry a normal node title. Require a fresh pin selection,
-        // the destination name, and the actual transport button, never a challenge/track action.
-        // OCR may misread one character (e.g. first char) or fuse the portrait icon into the first character at 4K.
-        return selected && scene.Hits.ContainsKey("teleport") &&
-            LabelMatches(scene.PanelLabels, bossName);
-    }
+    internal static bool Matches(string page, string? overlay, IReadOnlyDictionary<string, PixelRect> hits, bool selected) =>
+        selected && overlay == "ap.teleport" && page is "ap.map" or "ap.region" &&
+        hits.ContainsKey("teleport") && !hits.ContainsKey("danger") &&
+        !hits.ContainsKey("transportCost") && !hits.ContainsKey("customMarker");
 
     internal static bool LabelMatches(IReadOnlyList<string> labels, string bossName)
     {

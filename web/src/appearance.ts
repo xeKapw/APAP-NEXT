@@ -1,3 +1,13 @@
+export type ColorMode = 'system' | 'dark' | 'light'
+
+export function readColorMode(value: string | null): ColorMode {
+  return value === 'dark' || value === 'light' ? value : 'system'
+}
+
+export function resolveTheme(mode: ColorMode, systemDark: boolean) {
+  return mode === 'system' ? (systemDark ? 'dark' : 'light') : mode
+}
+
 export const palettes = ['star', 'sakura', 'classic', 'chick'] as const
 export type Palette = typeof palettes[number]
 export type Appearance = { palette: Palette; icon: Palette | null }

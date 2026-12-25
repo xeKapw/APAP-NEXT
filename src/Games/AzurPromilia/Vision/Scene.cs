@@ -40,6 +40,7 @@ public sealed class MapFix
     }
 
     public PixelRect Viewport { get; }
+    internal double WorldUnitsPerPixel => Math.Sqrt(det);
     public WorldPoint? Position { get; }
     public double Score { get; }
     public int Inliers { get; }

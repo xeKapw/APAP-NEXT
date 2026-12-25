@@ -1,6 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { currentIcon, palettes, readAppearance } from '../src/appearance.ts'
+import { currentIcon, palettes, readAppearance, readColorMode, resolveTheme } from '../src/appearance.ts'
+
+test('new, system and invalid preferences follow the active system color scheme', () => {
+  for (const saved of [null, 'system', '', 'invalid']) {
+    const mode = readColorMode(saved)
+    assert.equal(mode, 'system')
+    assert.equal(resolveTheme(mode, false), 'light')
+    assert.equal(resolveTheme(mode, true), 'dark')
+  }
+})
+
+test('explicit light and dark choices survive system changes and upgrades', () => {
+  for (const saved of ['dark', 'light']) {
+    assert.equal(resolveTheme(readColorMode(saved), true), saved)
+    assert.equal(resolveTheme(readColorMode(saved), false), saved)
+  }
+})
 
 test('fresh, legacy and damaged preferences start on Star with matching icon', () => {
   for (const value of [null, '', 'classic', 'chick', 'null', '{}', '{', '{"palette":"unknown","icon":"classic"}'])

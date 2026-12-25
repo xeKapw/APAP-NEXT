@@ -50,10 +50,13 @@ public static class SessionEnvironment
         bool term = Read(() => Running(Term)), schedule = Read(() => Running(Schedule));
         bool gpu = Read(() => Value(Policy, Gpu) is 1);
         bool host = Read(ValidHost), runtime = Read(DesktopRuntime);
+        bool location = !host || Read(() => SessionLocation.Allowed(AppContext.BaseDirectory));
         // The connected host can legitimately hold the startup lease for three minutes.
         bool startup = connected || Read(StartupRestored);
         List<SessionEnvironmentItem> items = [system, new("admin", admin, Reason: "session.adminRequired"), new("child", child), new("term", term),
             new("schedule", schedule), new("gpu", gpu), new("host", host), new("runtime", runtime)];
+        if (host) items.Add(new("location", location, Reason: location ? null :
+            error == null ? "session.locationLow" : "session.locationUnknown"));
         if (!connected) items.Add(new("startup", startup, Reason: startup ? null : "session.startupPending"));
         SessionEnvironmentItem? slot = null;
         if (!connected && admin && term && system.Ok)
@@ -70,7 +73,7 @@ public static class SessionEnvironment
         });
         bool fix = system.Ok && !(child && term && schedule && gpu && startup);
         if (fix && !term && !Read(LocalOnly)) error ??= "session.remotePolicy";
-        bool canChange = admin && slot == null && warning == null && (startup || (host && runtime));
+        bool canChange = location && admin && slot == null && warning == null && (startup || (host && runtime));
         return new(canChange && fix && error == null,
             canChange && (restore || (!startup && error == null)), items, error, warning);
     }

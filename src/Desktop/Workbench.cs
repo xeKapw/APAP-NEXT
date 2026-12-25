@@ -139,7 +139,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         _shots = new(root);
         _log = new RecentLog(Path.Combine(_root, "records", "logs"), logSession) {
             Classify = Diagnostics.Classify,
-            SessionFilter = key => key is "session.event" or "session.stop.disconnect" or "session.blocked" || key.StartsWith("device.capture", StringComparison.Ordinal)
+            SessionFilter = key => key is "session.event" or "session.stop.disconnect" or "session.blocked" or "session.blackTimeout" or "session.unknownTimeout" || key.StartsWith("device.capture", StringComparison.Ordinal)
                 || key.StartsWith("diagnostics.blocked", StringComparison.Ordinal)
         };
         _log.Add("diagnostics.started", $"{VersionText} session={_log.SessionId} child={child} backend={_log.BackendId}");
@@ -270,14 +270,6 @@ internal sealed partial class Workbench : IAsyncDisposable
             return (rows.FirstOrDefault(r => r.AttemptId == runId && (markedAt == null || r.Time <= markedAt)),
                 _unsavedEggs.Contains(file));
         }
-    }
-
-    private void CaptureBlockedFrame(RunContext run, Frame frame, AtlasInfo atlas)
-    {
-        var state = _engine.View(false, false);
-        if (state.RunId == run.Id)
-            _diagnostics.QueueBlockedFrame(frame, ResolveMark(state with { Live = run.Live with { Status = "session.blocked" } }).State,
-                atlas, ShotFolder);
     }
 
     private void UnbindIdle()

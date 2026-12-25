@@ -54,6 +54,19 @@ internal sealed partial class Workbench
     private Task _quickCaptureWriter = Task.CompletedTask;
     private Task _anomalyMarkWriter = Task.CompletedTask;
     internal static string ScreenshotsAt(string root) => Path.Combine(root, "screenshots");
+    private void CaptureBlockedFrame(RunContext run, Frame frame, AtlasInfo atlas)
+    {
+        var state = _engine.View(false, false);
+        if (state.RunId == run.Id)
+            _diagnostics.QueueBlockedFrame(frame, ResolveMark(state with { Live = run.Live with { Status = run.Live.Status switch
+            {
+                "session.waitBlack" => "session.blackTimeout",
+                "session.waitPage" => "session.unknownTimeout",
+                _ => "session.blocked"
+            } } }).State,
+                atlas, ShotFolder);
+    }
+
     private string ShotFolder => ScreenshotsAt(_root);
     private string QuickCaptureRoot => ResolveQuickCaptureRoot();
 

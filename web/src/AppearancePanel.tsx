@@ -1,22 +1,53 @@
-import { Check, Monitor, Moon, Sun } from 'lucide-react'
-import { currentIcon, iconUrl, palettes, type Appearance } from './appearance'
+import { useId, useRef } from 'react'
+import { Check, ChevronRight, Monitor, Moon, Palette, Settings2, Sun } from 'lucide-react'
+import { currentIcon, iconUrl, palettes, type Appearance, type ColorMode } from './appearance'
 import { desktop, request } from './bridge'
 import { t } from './text'
-import { notify, Segments, Switch, useAction } from './ui'
+import { IconButton, notify, Segments, Switch, useAction } from './ui'
 
 export type AppearanceProps = {
   value: Appearance
   change: (next: Appearance) => void
-  dark: boolean
-  setDark: (dark: boolean) => void
+  mode: ColorMode
+  setMode: (mode: ColorMode) => void
 }
 
 const modes = [
-  { key: 'light', title: t('appearance.light'), icon: Sun },
+  { key: 'system', title: t('appearance.system'), icon: Monitor },
   { key: 'dark', title: t('appearance.dark'), icon: Moon },
+  { key: 'light', title: t('appearance.light'), icon: Sun },
 ] as const
 
-export default function AppearancePanel({ value, change, dark, setDark }: AppearanceProps) {
+function ColorModes({ mode, setMode }: Pick<AppearanceProps, 'mode' | 'setMode'>) {
+  return <Segments label={t('appearance.mode')} value={mode} items={modes} onChange={setMode} />
+}
+
+export function QuickAppearance({ value, change, mode, setMode, settings }: AppearanceProps & { settings: () => void }) {
+  const id = useId()
+  const popup = useRef<HTMLDivElement>(null)
+  return <>
+    <IconButton icon={Palette} label={t('settings.appearance')} className="appearance-trigger"
+      popoverTarget={id} aria-haspopup="dialog" />
+    <div id={id} ref={popup} className="appearance-popup" popover="auto" role="dialog" aria-label={t('settings.appearance')}>
+      <header>
+        <h3>{t('palette.title')}</h3>
+        <button className="appearance-link" onClick={() => { popup.current?.hidePopover(); settings() }}>
+          <Settings2 size={14} />{t('appearance.settings')}<ChevronRight size={13} />
+        </button>
+      </header>
+      <div className="quick-palettes" role="group" aria-label={t('palette.title')}>
+        {palettes.map(key => <button key={key} aria-pressed={key === value.palette}
+          onClick={() => change({ ...value, palette: key })}>
+          <img src={iconUrl(key)} alt="" width="36" height="36" />{t('palette.' + key)}
+          {key === value.palette && <span className="skin-check"><Check size={10} strokeWidth={3} /></span>}
+        </button>)}
+      </div>
+      <ColorModes mode={mode} setMode={setMode} />
+    </div>
+  </>
+}
+
+export default function AppearancePanel({ value, change, mode, setMode }: AppearanceProps) {
   const { busy, run } = useAction()
   const { palette, icon } = value
   const current = currentIcon(value)
@@ -24,8 +55,7 @@ export default function AppearancePanel({ value, change, dark, setDark }: Appear
     <section className="panel panel-section">
       <header>
         <div><h2>{t('palette.title')}</h2><small>{t('appearance.autoSave')}</small></div>
-        <Segments label={t('appearance.mode')} value={dark ? 'dark' : 'light'} items={modes}
-          onChange={mode => setDark(mode === 'dark')} />
+        <ColorModes mode={mode} setMode={setMode} />
       </header>
       <div className="skin-options" role="group" aria-label={t('palette.title')}>
         {palettes.map(key => <button key={key} className={'skin-option skin-' + key}

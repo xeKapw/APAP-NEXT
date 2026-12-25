@@ -38,6 +38,16 @@
 .rail-group button small { margin-left: auto; color: var(--green-text); background: var(--active); padding: 1px 6px; border-radius: 7px; }
 .rail-group button i, .rail-tools button i { margin-left: auto; width: 6px; height: 6px; border-radius: 50%; background: var(--bright); }
 .topbar-spacer { flex: 1; }
+.topbar .hub-tabs { flex: none; }
+.screen-resources, .screen-workshop { container-type: inline-size; }
+@container (max-width: 920px) {
+  .topbar:has(.hub-tabs) :is(kbd, .device-link span, small) { display: none; }
+  .topbar .hub-tabs > button { padding-inline: 8px; }
+}
+@container (max-width: 680px) {
+  .topbar:has(.hub-tabs) { height: auto; min-height: 48px; padding-block: 5px; flex-wrap: wrap; }
+  .topbar:has(.hub-tabs) > h1 { display: none; }
+}
 .topbar > h1 { flex: none; white-space: nowrap; }
 .topbar > small { max-width: 18%; }
 .rail-footer { display: grid; gap: 10px; padding: 6px 9px; text-align: center; color: var(--dim); font-size: 11px; }

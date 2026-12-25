@@ -60,6 +60,7 @@ internal sealed partial class Shell
 
     private void DisposeWeb()
     {
+        CloseHub();
         var browser = _web;
         if (browser == null) return;
         _web = null;
@@ -80,7 +81,7 @@ internal sealed partial class Shell
                 new CoreWebView2EnvironmentOptions("--disk-cache-size=67108864"));
             if (_closing.IsCancellationRequested) return;
             var browser = _web = new WebView2 { AllowExternalDrop = false };
-            _frame.Body.Content = browser;
+            _frame.Body.Content = new System.Windows.Controls.Grid { Children = { browser } };
             await browser.EnsureCoreWebView2Async(environment);
             if (browser != _web || _closing.IsCancellationRequested) return;
             var core = browser.CoreWebView2;
@@ -97,7 +98,7 @@ internal sealed partial class Shell
             core.NavigationStarting += (_, e) =>
             {
                 e.Cancel = _closing.IsCancellationRequested || !Trusted(e.Uri);
-                if (!e.Cancel && _ready) ResetView();
+                if (!e.Cancel && _ready) { CloseHub(); ResetView(); }
             };
             core.FrameNavigationStarting += (_, e) => e.Cancel = true;
             core.NewWindowRequested += (_, e) => e.Handled = true;
@@ -342,7 +343,7 @@ internal sealed partial class Shell
 
     private async void Receive(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
-        if (_closing.IsCancellationRequested || !IsEnabled || !Trusted(args.Source) || sender != _web?.CoreWebView2) return;
+        if (_closing.IsCancellationRequested || _sessionBlocked || !IsEnabled || !Trusted(args.Source) || sender != _web?.CoreWebView2) return;
         string? id = null;
         string command = "";
         string json = args.WebMessageAsJson;
@@ -396,7 +397,12 @@ internal sealed partial class Shell
                 ? null : await Dispatcher.InvokeAsync(() => _closing.IsCancellationRequested ? null : Dialog(command, body), DispatcherPriority.Normal);
             var cancel = _closing.Token;
             cancel.ThrowIfCancellationRequested();
-            if (command == "desktopShortcut")
+            if (command == "hubView")
+            {
+                await HubView(body);
+                reply = JsonSerializer.Serialize(new { id, ok = true, data = true });
+            }
+            else if (command == "desktopShortcut")
             {
                 await UpdateShortcutAsync(create: true);
                 reply = JsonSerializer.Serialize(new { id, ok = true, data = true }, JsonFile.Options);

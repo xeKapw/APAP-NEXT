@@ -7,6 +7,15 @@ internal static partial class Program
 {
     private static void StartupDiagnostics()
     {
+        Check(ChildDialogRule.Title("kmenureg.exe - Application Error") &&
+            !ChildDialogRule.Title("game.exe - Application Error") && !ChildDialogRule.Title("kmenureg.exe"),
+            "only exact known dialog titles qualify");
+        Check(ChildDialogRule.Title("kmenureg.exe - 应用程序错误") && ChildDialogRule.Title("kmenureg.exe - 應用程式錯誤") &&
+            ChildDialogRule.Button("OK") && ChildDialogRule.Button("确定") && ChildDialogRule.Button("確定") &&
+            !ChildDialogRule.Button("Cancel"), "only known dialog translations qualify");
+        Check(ChildDialogRule.Accept(1, true, true) && !ChildDialogRule.Accept(2, true, true) &&
+            !ChildDialogRule.Accept(1, false, true) && !ChildDialogRule.Accept(1, true, false),
+            "require a single enabled OK button and the known error");
         var native = new System.ComponentModel.Win32Exception(1400, "private window title");
         string detail = Apap.Core.RecentLog.ExceptionDetail(new AggregateException(native));
         Check(detail.Contains("win32=1400") && !detail.Contains("private window title"),

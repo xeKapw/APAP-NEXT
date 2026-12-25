@@ -3,7 +3,7 @@ import { ChevronDown, CircleCheck, Monitor, Volume1, Volume2, VolumeX } from 'lu
 import { currentControlEpoch, receive, request, useActive, useSnapshot } from './bridge'
 import type { GameVolume, SessionCheck } from './model'
 import { t, windowsDetail } from './text'
-import { Dialog, notify, report } from './ui'
+import { Dialog, notify, report, Switch } from './ui'
 import { useWorkspace } from './workspace'
 
 export async function copySession(text: string) {
@@ -72,6 +72,7 @@ export function SessionSwitch() {
   const [busy, setBusy] = useState(false)
   const close = () => setCheck(undefined)
   const needsAdmin = check?.items.some(item => item.key === 'admin' && !item.ok)
+  const restricted = check?.items.some(item => item.reason === 'session.locationLow')
   async function elevate() {
     setBusy(true)
     try { await request('sessionElevate') }
@@ -97,11 +98,14 @@ export function SessionSwitch() {
     {check && <Dialog title={t('session.check')} busy={busy} close={close} footer={<>
       <button className="button" disabled={busy} onClick={close}>{t('common.cancel')}</button>
       <button className="button" disabled={busy} onClick={() => void start('sessionSwitch')}>{t('ready.recheck')}</button>
-      {needsAdmin ? <button className="button primary" disabled={busy} onClick={() => void elevate()}>{t('session.elevate')}</button> :
+      {restricted ? <button className="button primary" disabled={busy} onClick={() => void request('openReleases').catch(report)}>{t('session.getInstaller')}</button> :
+        needsAdmin ? <button className="button primary" disabled={busy} onClick={() => void elevate()}>{t('session.elevate')}</button> :
         <button className="button primary" disabled={busy || !check.canRepair}
           onClick={() => void start('sessionRepair')}>{t('session.repair')}</button>}
     </>}>
       <div><CheckItems check={check} /></div>
+      {restricted && <p>{t('session.locationHelp')} <button className="link" disabled={busy}
+        onClick={() => void request('sessionPrograms').catch(report)}>{t('session.openPrograms')}</button></p>}
       <button className="link" onClick={() => void copySession([...check.items.map(i =>
         [t('session.item.' + i.key), i.detail, t(i.ok ? i.experimental ? 'session.experimental' : 'ready.pass' : 'session.missing'),
           !i.ok && i.reason ? t(i.reason) : ''].filter(Boolean).join(' · ')),
@@ -115,7 +119,7 @@ export function SessionSwitch() {
   </>
 }
 
-export function SessionRestore() {
+export function SessionRestore({ clean, change }: { clean: boolean; change: (value: boolean) => void }) {
   const { home, resources, starting } = useWorkspace()
   const active = useActive()
   const { check, setCheck } = useSessionCheck(!!home && !home.sessionChild)
@@ -137,6 +141,7 @@ export function SessionRestore() {
   }
   return <section className="panel panel-section stack">
     <strong>{t('session.check')}</strong>
+    <Switch label={t('session.clean')} help={t('session.cleanHelp')} checked={clean} onChange={change} />
     <div className="h-stack">
       <button className="button" disabled={!check?.canRestore || active || starting || busy}
         onClick={() => setConfirm(true)}>{t('session.restore')}</button>
