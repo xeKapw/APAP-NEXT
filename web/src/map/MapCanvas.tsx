@@ -97,7 +97,7 @@ export function MapCanvas({ station, records, atlas, visible, reviewing, reviewM
   const liveVisible = !liveMap || liveMap === atlas?.id
   const switching = useAction()
   const otherMap = atlas?.id === 'felis' ? 'sprout-valley' : 'felis'
-  const [menu, setMenu] = useState<'atlas' | 'layers' | 'cursor' | 'explore'>()
+  const [menu, setMenu] = useState<'atlas' | 'layers' | 'cursor' | 'explore' | 'overlay'>()
   const shiny = page === 'farm_shiny'
   const sharedLayers = useState(defaults)
   const shinyLayers = useState(defaults)
@@ -209,7 +209,7 @@ export function MapCanvas({ station, records, atlas, visible, reviewing, reviewM
   useEffect(() => {
     if (!active) return
     function keyboard(event: KeyboardEvent) {
-      if (event.key === 'Escape' && event.target instanceof HTMLElement && event.target.closest('.cursor-pop')) {
+      if (event.key === 'Escape' && event.target instanceof HTMLElement && event.target.closest('.cursor-pop, .overlay-pop')) {
         setMenu(undefined)
         return
       }

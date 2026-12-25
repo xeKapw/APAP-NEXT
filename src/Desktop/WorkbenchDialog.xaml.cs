@@ -9,17 +9,25 @@ internal static class DesktopTheme
 {
     private static readonly string[] Keys = ["Panel", "Ink", "Sub", "Stroke", "Muted", "Accent", "Green", "Active", "Primary", "OnPrimary", "Base"];
     private static string[] _colors = ["#fff", "#222749", "#505a7e", "#e1e5f5", "#f2f4fc", "#525ec3", "#4553b7", "#e2e6ff", "#525ec3", "#fff", "#f0f2fc"];
+    private static readonly Dictionary<string, SolidColorBrush> Brushes = [];
 
     internal static void Read(JsonElement theme)
     {
         if (theme.ValueKind != JsonValueKind.Array || theme.GetArrayLength() != Keys.Length) return;
         var colors = theme.EnumerateArray().Select(v => v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "").ToArray();
         if (colors[8] == "") { colors[8] = colors[5]; colors[9] = "#fff"; }
-        if (colors.All(s => s.Length is 4 or 7 && s[0] == '#' && s.Skip(1).All(char.IsAsciiHexDigit))) _colors = colors;
+        if (colors.SequenceEqual(_colors) || !colors.All(s => s.Length is 4 or 7 && s[0] == '#' && s.Skip(1).All(char.IsAsciiHexDigit))) return;
+        _colors = colors;
+        Brushes.Clear();
     }
 
-    internal static SolidColorBrush Brush(string name) =>
-        new((Color)ColorConverter.ConvertFromString(_colors[Array.IndexOf(Keys, name)]));
+    internal static SolidColorBrush Brush(string name)
+    {
+        if (Brushes.TryGetValue(name, out var brush)) return brush;
+        brush = new((Color)ColorConverter.ConvertFromString(_colors[Array.IndexOf(Keys, name)]));
+        brush.Freeze();
+        return Brushes[name] = brush;
+    }
 
     internal static void ApplyTo(ResourceDictionary resources)
     {
