@@ -12,18 +12,15 @@ import { useSnapshot } from '../bridge'
 import { pointLabel, t } from '../text'
 import type { Highlight } from '../workspace'
 import { plannedColor, travelColors } from '../routeSketch'
+import { coverZoom } from './tileMath'
 import { departures } from './departures'
 import { useWorkspace } from '../workspace'
 import { sweepPath } from '../routes'
 import { circuitFill, editableZones, incomplete } from './zoneSketch'
 import { validWaypoint, type Editor } from './useEditor'
 
-export const defaults = {
-  image: true, path: true, features: true, points: true,
-  egg: true, special: true, suspect: true, farmShiny: true, manual: true, otherRoutes: true,
-  measured: true, coverage: true, prediction: true, rejoin: true, target: true, history: true, cooldown: true,
-}
-export type Layers = typeof defaults
+import type { Layers } from './mapLayers'
+export type { Layers } from './mapLayers'
 export const mapPanes = {
   coverage: 'coveragePane',
   features: 'featuresPane',
@@ -42,7 +39,8 @@ export const latLng = ({ x, y }: Point) => L.latLng(-y, x)
 export const toPoint = (p: L.LatLng): Point => ({ x: +p.lng.toFixed(2), y: +(-p.lat).toFixed(2) })
 export const boundsOf = (a: Atlas) => L.latLngBounds([0, 0], [-a.height * a.metersPerPixel, a.width * a.metersPerPixel])
 export function fitAtlas(map: L.Map, atlas: Atlas) {
-  map.setView(boundsOf(atlas).getCenter(), map.getMinZoom(), { animate: false })
+  const size = map.getSize()
+  map.setView(boundsOf(atlas).getCenter(), coverZoom(atlas, size.x, size.y), { animate: false })
 }
 export function fitPoints(map: L.Map, ...batches: Point[][]) {
   const bounds = L.latLngBounds([])
@@ -98,8 +96,6 @@ const paint = {
   air: { color: travelColors.air, weight: 3 },
   sweep: { color: '#8648c6', weight: 1.8, dashArray: '3 4', fillOpacity: .065 },
   inner: { color: '#00a69c', weight: 1.5, dashArray: '7 5', fillOpacity: .05 },
-  outer: { color: '#d65432', weight: 1.6, dashArray: '9 4', fillOpacity: .04 },
-  boundary: { color: '#d65432', weight: 2, fillOpacity: .035 },
   roads: { color: '#b77a14', weight: 2, dashArray: '8 4 2 4' },
   fences: { color: '#be274c', weight: 1.6, dashArray: '4 3', fillOpacity: .1 },
 }
@@ -113,11 +109,9 @@ export function RouteLegend({ route, shiny }: { route?: Route; shiny: boolean })
         const s = p.station
         if (s?.sweep?.length && s.laps !== 0 && s.search !== 'rotate') found.add('sweep')
         if (s?.soft || s?.inner?.length) found.add('inner')
-        if (s?.hard || s?.outer?.length) found.add('outer')
       })
     }
-    if (route?.boundary?.length) found.add('boundary')
-    return (['ground', 'air', 'sweep', 'inner', 'outer', 'boundary'] as const).filter(k => found.has(k))
+    return (['ground', 'air', 'sweep', 'inner'] as const).filter(k => found.has(k))
   }, [route, shiny])
   if (!keys.length) return null
   return <span className="route-legend">{keys.map(k => <b key={k}>
@@ -141,21 +135,23 @@ export function routeShape(group: L.LayerGroup, points: Point[], key: Shape, dra
 }
 
 export function drawLimits(group: L.LayerGroup, point: Waypoint, skip?: string) {
-  if (!point.station) return
-  for (const key of ['inner', 'outer'] as const) {
-    if (skip === key) continue
-    const polygon = point.station[key]
-    if (polygon?.length) routeShape(group, polygon, key)
-    else {
-      const radius = point.station[key === 'inner' ? 'soft' : 'hard']
-      if (radius > 0 && Number.isFinite(radius)) L.circle(latLng(point), {
-        ...paint[key], radius, pane: mapPanes.features, interactive: false,
-      }).addTo(group)
-    }
+  if (!point.station || skip === 'inner') return
+  const { inner, soft } = point.station
+  if (inner?.length) routeShape(group, inner, 'inner')
+  else if (soft > 0 && Number.isFinite(soft)) L.circle(latLng(point), {
+    ...paint.inner, radius: soft, pane: mapPanes.features, interactive: false,
+  }).addTo(group)
+}
+
+type PlanStyle = { sweep?: boolean; path?: boolean; mixed?: boolean; tip?: string }
+export function planStroke(key: 'air' | 'ground' | 'sweep', highlight: boolean) {
+  const base = paint[key]
+  return {
+    pane: highlight ? mapPanes.highlight : mapPanes.route, interactive: false, dashArray: dash(key),
+    weight: base.weight + (highlight ? 1.5 : 0), color: highlight ? '#fff' : base.color,
   }
 }
 
-type PlanStyle = { mixed?: boolean; tip?: string }
 export function drawPlan(group: L.LayerGroup, route: Pick<Route, 'points'|'farmVersion'>, plan: Plan,
   highlight = false, layer?: number, style: PlanStyle = {}) {
   const pane = highlight ? mapPanes.highlight : mapPanes.route
@@ -163,6 +159,7 @@ export function drawPlan(group: L.LayerGroup, route: Pick<Route, 'points'|'farmV
   const planned = new Map<number, Plan['legs']>()
   for (const leg of plan.legs.concat(plan.circuits ?? [])) {
     if (layer != null && leg.layer !== layer) continue
+    if (leg.circuit ? style.sweep === false : style.path === false) continue
     if (leg.circuit) {
       const sections = planned.get(leg.from) ?? []
       sections.push(leg)
@@ -173,7 +170,7 @@ export function drawPlan(group: L.LayerGroup, route: Pick<Route, 'points'|'farmV
       if (a && b) line(group, leg.circuit ? leg.path : [a, b], colors.gap, 2.5, '4 8', pane)
     } else if (leg.path.length) paths[leg.circuit ? 'sweep' : leg.travel === 'air' ? 'air' : 'ground'].push(leg.path.map(latLng))
   }
-  for (const [index, point] of route.points.entries()) {
+  if (style.sweep !== false) for (const [index, point] of route.points.entries()) {
     if (layer != null && point.layer !== layer) continue
     const sweep = sweepPath(point)
     if (!sweep.length) continue
@@ -187,12 +184,10 @@ export function drawPlan(group: L.LayerGroup, route: Pick<Route, 'points'|'farmV
     const lines = paths[key]
     if (!lines.length) continue
     const mixed = route.farmVersion || style.mixed
-    const base = paint[key]
-    const weight = highlight ? base.weight + 1.5 : base.weight
-    const stroke = { pane, interactive: false, dashArray: dash(key) }
+    const stroke = planStroke(key, highlight)
     if (mixed && !highlight) L.polyline(lines, { ...stroke, color: key === 'sweep' ? '#fff' : '#133849',
-      opacity: key === 'sweep' ? .52 : .38, weight: weight + 1.5 }).addTo(group)
-    L.polyline(lines, { ...stroke, weight, color: highlight ? '#fff' : base.color }).addTo(group)
+      opacity: key === 'sweep' ? .52 : .38, weight: stroke.weight + 1.5 }).addTo(group)
+    L.polyline(lines, stroke).addTo(group)
     if (style.tip) {
       const tip = document.createElement('span')
       tip.textContent = style.tip
@@ -288,7 +283,7 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
 
   useEffect(() => {
     if (!points || !layers.path) return
-    if (!spatialDraft && savedPlan) drawPlan(paths, { points }, savedPlan, false, visibleLayer, { mixed })
+    if (!spatialDraft && savedPlan) drawPlan(paths, { points }, savedPlan, false, visibleLayer, { mixed, sweep: layers.sweep || sketch?.zone === 'sweep' })
     if (!spatialDraft && !canInsert) return () => { paths.clearLayers() }
 
     const legs: L.LatLng[][] = []
@@ -325,14 +320,14 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
       }
     }
     return () => { paths.clearLayers() }
-  }, [points, shiny, savedPlan, paths, layers.path, visibleLayer, spatialDraft, canInsert, atlas, map, mixed])
+  }, [points, shiny, savedPlan, paths, layers.path, layers.sweep, sketch?.zone, visibleLayer, spatialDraft, canInsert, atlas, map, mixed])
 
   useEffect(() => {
     if (!points || (!layers.points && !draftMode)) return
     const limit = boundsOf(atlas)
     points.forEach((point, i) => {
       if (!validWaypoint(point) || (visibleLayer != null && point.layer !== visibleLayer)) return
-      drawLimits(markers, point, i === skipLimit ? sketch?.zone : undefined)
+      if (layers.limits || editingZone || !mixed && !draftMode) drawLimits(markers, point, i === skipLimit ? sketch?.zone : undefined)
       if (point.teleport) {
         const tp = pin(markers, point.teleport, symbol(point.bossName ? 'site-symbol boss elite' : 'site-symbol tp'), (point.bossName ?? t('map.teleport')) + ' · ' + pointLabel(point.teleport, relief), { draggable: canEdit && (!spatialDraft || i === 0) })
         tp.on('dragend', () => {
@@ -341,7 +336,9 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
         })
       }
     })
-    const pins: L.Layer[] = []
+    const pins: (L.Layer | undefined)[] = []
+    const dense = draftMode && points.length > 180
+    let visible = dense ? map.getBounds().pad(.15) : undefined
     const title = (point: Waypoint, i: number) => t('editor.number', { n: i + 1 }) + ' · ' +
       t(point.station ? 'farm.base' : 'kind.' + point.kind) + ' · ' + pointLabel(point, relief)
     let labeled = latestPoints.current ?? points
@@ -349,17 +346,20 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
       const point = points[i]
       if (!point || !validWaypoint(point) || (visibleLayer != null && point.layer !== visibleLayer)) return
       if (pins[i]) markers.removeLayer(pins[i])
-      if (!point.station && !selected && i > 0 && i < points.length - 1 && points.length > 180) {
-        // 密集点保留 Canvas 命中区。点选后才创建可拖动的 DOM 标记。
-        const dot = L.circleMarker(latLng(point), {
-          pane: spatialDraft ? 'overlayPane' : mapPanes.route, radius: 4, color: '#fff', fillColor: travelColors[point.travel], fillOpacity: 1, weight: 1.5, interactive: canEdit, bubblingMouseEvents: false,
-        }).addTo(markers)
-        pins[i] = dot
-        if (canEdit) dot.on('click', () => edits.current?.select(i, false))
+      if (visible && !selected && !visible.contains(latLng(point))) {
+        pins[i] = undefined
         return
       }
-      const transit = mixed && !point.station && !point.teleport && !selected && point.kind !== 'interact'
-      const selectable = canEdit || editingZone && sketch?.zone !== 'boundary' && !!point.station
+      if (!draftMode && !point.station && !selected && i > 0 && i < points.length - 1 && points.length > 180) {
+        // 运行页密集点简绘，编辑页保留可见范围内的编号。
+        const dot = L.circleMarker(latLng(point), {
+          pane: mapPanes.route, radius: 4, color: '#fff', fillColor: travelColors[point.travel], fillOpacity: 1, weight: 1.5, interactive: false,
+        }).addTo(markers)
+        pins[i] = dot
+        return
+      }
+      const transit = !draftMode && mixed && !point.station && !point.teleport && !selected && point.kind !== 'interact'
+      const selectable = canEdit || editingZone && !!point.station
       const marker = pin(markers, point, symbol('wp ' + (point.station ? 'station' : point.kind) +
         (point.station?.mode === 'boss' ? ' boss' : '') + (selected ? ' selected' : transit ? ' transit ' + point.travel : ''), String(i + 1)), title(labeled[i], i),
         { draggable: canEdit, interactive: selectable, keyboard: selectable, bubblingMouseEvents: false,
@@ -397,13 +397,24 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
       }).addTo(markers)
     }
     highlightPoint.current(selected)
-    return () => { highlightPoint.current = undefined; markers.clearLayers() }
-  }, [points, markers, layers.points, shiny, draftMode, spatialDraft, canEdit, editingZone, atlas, visibleLayer, relief, skipLimit, sketch?.zone, mixed])
+    function refreshVisible() {
+      visible = map.getBounds().pad(.15)
+      points?.forEach((p, i) => {
+        if (previous === i || !validWaypoint(p) || (visibleLayer != null && p.layer !== visibleLayer)) return
+        if (!!pins[i] !== visible!.contains(latLng(p))) draw(i, false)
+      })
+    }
+    if (dense) map.on('moveend', refreshVisible)
+    return () => {
+      if (dense) map.off('moveend', refreshVisible)
+      highlightPoint.current = undefined
+      markers.clearLayers()
+    }
+  }, [points, markers, layers.points, layers.limits, shiny, draftMode, map, canEdit, editingZone, atlas, visibleLayer, relief, skipLimit, sketch?.zone, mixed])
   useEffect(() => { highlightPoint.current?.(active) }, [active, route?.points])
 
   useEffect(() => {
-    if (layers.features || draftMode) {
-      if (route?.boundary && sketch?.zone !== 'boundary') routeShape(feature, route.boundary, 'boundary')
+    if (layers.features || sketch && !sketch.zone) {
       for (const [type, shapes] of [['roads', roads], ['fences', fences]] as const) {
         shapes?.forEach((points, i) => {
           if (sketch?.zone || sketch?.type !== type || sketch.index !== i) routeShape(feature, points, type)
@@ -431,7 +442,7 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
       if (!routed) routeShape(feature, sketch.points, sketch.zone ?? sketch.type, true)
     }
     return () => { feature.clearLayers() }
-  }, [feature, layers.features, layers.path, roads, fences, route?.boundary, draftMode, sketch, ed?.zoneEdits, active, points, visibleLayer, savedPlan])
+  }, [feature, layers.features, layers.limits, layers.path, roads, fences, draftMode, sketch, ed?.zoneEdits, active, points, visibleLayer, savedPlan])
 
   // A preview response must not remove a handle in the middle of a drag.
   useEffect(() => {
@@ -526,22 +537,22 @@ function HistoryTrack({ map, focus, layers }: { map: L.Map; focus: Highlight; la
   const group = useGroup(map)
   useEffect(() => {
     for (const { route, plan } of focus.plans) {
-      drawPlan(group, route, plan)
-      route.points.forEach((point, index) => {
+      if (layers.path) drawPlan(group, route, plan)
+      if (layers.points) route.points.forEach((point, index) => {
         if (!validWaypoint(point)) return
         const kind = point.station ? 'station' : point.kind
         pin(group, point, symbol('wp ' + kind, String(index + 1)), t('editor.number', { n: index + 1 }), {}, 20)
       })
     }
     const first = focus.track[0]?.points[0], last = focus.track.at(-1)?.points.at(-1)
-    if (first && last && layers.history) {
+    if (first && last && layers.measured) {
       if (first !== last) pin(group, first, symbol(focus.plans.length ? 'history-point origin offset' : 'history-point origin', t('history.origin')), t('history.origin'))
       pin(group, last, symbol(focus.plans.length ? 'history-point offset' : 'history-point', t('history.end')), t('history.end'), { zIndexOffset: 1 })
     }
     return () => { group.clearLayers() }
-  }, [group, focus, layers.history])
+  }, [group, focus, layers.path, layers.points, layers.measured])
   return <>{focus.track.map(({ points }, i) => <MeasuredTrack key={i} map={map} points={points}
-    stroke={layers.history} cover={layers.coverage} color={colors.history}/>)}</>
+    stroke={layers.measured} cover={layers.coverage} color={colors.history}/>)}</>
 }
 
 export function RouteTrack({ map, layers, mapId, plugin }: {
@@ -566,7 +577,7 @@ export function LiveDrawing({ map, layers, follow, adaptive = false }: {
   const snapshot = useSnapshot()
   const { range } = usePlayer()
   const radius = range === 'off' ? 0 : Number(range)
-  const trail = snapshot?.explore?.scan && layers.coverage && radius ? snapshot.coverage : undefined
+  const trail = snapshot?.explore?.scan && radius ? snapshot.coverage : undefined
   const group = useGroup(map)
   const lines = useMemo(() => ({
     areas: L.polygon([], { pane: mapPanes.track, interactive: false, stroke: false, fillColor: '#fff',
@@ -576,7 +587,7 @@ export function LiveDrawing({ map, layers, follow, adaptive = false }: {
   }), [group])
   const overlay = useGroup(map)
   const coverage = useMemo(() => L.polyline([], {
-    interactive: false, weight: 0, color: '#00a782', opacity: coverageOpacity, lineCap: 'round',
+    pane: mapPanes.coverage, interactive: false, weight: 0, color: '#00a782', lineCap: 'round',
     lineJoin: 'round', noClip: true, smoothFactor: 0,
   }), [])
   useEffect(() => {
@@ -621,14 +632,14 @@ export function LiveDrawing({ map, layers, follow, adaptive = false }: {
     return () => { overlay.clearLayers() }
   }, [tx, ty, overlay, layers.target])
   useEffect(() => {
-    if (x == null || y == null) { marker.remove(); return }
+    if (!layers.player || x == null || y == null) { marker.remove(); return }
     const point = latLng({ x, y })
     marker.setLatLng(point)
     if (!map.hasLayer(marker)) marker.addTo(map)
-  }, [map, marker, x, y])
+  }, [map, marker, x, y, layers.player])
   useEffect(() => { view.current = undefined }, [map, follow, adaptive, snapshot?.runId])
   useEffect(() => {
-    if (!follow || x == null || y == null || timestamp == null) return
+    if (!layers.player || !follow || x == null || y == null || timestamp == null) return
     const point = latLng({ x, y })
     if (!adaptive) {
       map.panTo(point, { animate: false })
@@ -646,7 +657,7 @@ export function LiveDrawing({ map, layers, follow, adaptive = false }: {
     center()
     map.on('resize', center)
     return () => { map.off('resize', center) }
-  }, [map, x, y, timestamp, mode, follow, adaptive, snapshot?.runId])
+  }, [map, x, y, timestamp, mode, follow, layers.player, adaptive, snapshot?.runId])
   return <>
     {snapshot?.explore && layers.measured && <MeasuredTrack map={map} points={snapshot.measured}
       stroke cover={false} color={colors.measured}/>}

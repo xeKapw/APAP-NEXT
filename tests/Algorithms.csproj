@@ -45,6 +45,7 @@
     <Compile Include="../src/Games/AzurPromilia/KiboAssociations.cs" Link="KiboAssociations.cs"/>
     <Compile Include="../src/Games/AzurPromilia/DiscoveryIndex.cs" Link="DiscoveryIndex.cs"/>
     <Compile Include="../src/Games/AzurPromilia/WikiMap.cs" Link="WikiMap.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/PatrolSurvey.cs" Link="PatrolSurvey.cs"/>
     <Compile Include="../src/Games/AzurPromilia/PatrolTrail.cs" Link="PatrolTrail.cs"/>
     <Compile Include="../src/Games/AzurPromilia/BossDepartures.cs" Link="BossDepartures.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/HatchCard.cs" Link="HatchCard.cs"/>
@@ -59,12 +60,14 @@
     <Compile Include="../src/Games/AzurPromilia/MouseCourse.cs" Link="MouseCourse.cs"/>
     <Compile Include="../src/Games/AzurPromilia/PositionContinuity.cs" Link="PositionContinuity.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Geometry.cs" Link="Geometry.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/TeleportWindow.cs" Link="TeleportWindow.cs"/>
     <Compile Include="../src/Games/AzurPromilia/FlightProgress.cs" Link="FlightProgress.cs"/>
     <Compile Include="../src/Games/AzurPromilia/NavMeshPack.Binary.cs" Link="NavMeshPack.Binary.cs"/>
     <Compile Include="../src/Games/AzurPromilia/NavMeshPack.cs" Link="NavMeshPack.cs"/>
     <Compile Include="../src/Games/AzurPromilia/LayerGrid.cs" Link="LayerGrid.cs"/>
     <Compile Include="../src/Games/AzurPromilia/CombatGround.cs" Link="CombatGround.cs"/>
     <Compile Include="../src/Games/AzurPromilia/GroundLayers.cs" Link="GroundLayers.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/GroundLayers.Recovery.cs" Link="GroundLayers.Recovery.cs"/>
     <Compile Include="../src/Games/AzurPromilia/GroundPlanner.cs" Link="GroundPlanner.cs"/>
     <Compile Include="../src/Games/AzurPromilia/TeleportNode.cs" Link="TeleportNode.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Farm/SpawnRoute.cs" Link="Farm/SpawnRoute.cs"/>

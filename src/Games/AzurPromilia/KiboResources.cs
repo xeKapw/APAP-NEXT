@@ -134,7 +134,8 @@ public sealed partial class KiboResources
         {
             try
             {
-                string day = item.Time.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                // Older clients used the local calendar date, which can be one day ahead.
+                string day = GameDay.Of(item.Time).AddDays(1).ToString("O");
                 string archive = Path.Combine(root, "minimap-review");
                 if (Directory.Exists(archive) && Regular(root) && Regular(archive))
                 {
@@ -163,7 +164,9 @@ public sealed partial class KiboResources
         // A mark whose source names a farm batch comes from that task, not from a person.
         string source = item.Source.StartsWith("farm_shiny:", StringComparison.Ordinal) ? "kibo.farmSource"
             : FarmSource(item) ? "find.farm" : exploring ? "kibo.exploring" : context.RunId.HasValue ? "kibo.automatic" : "kibo.manualSource";
-        return new(references, evidence.OrderByDescending(x => x.World)
+        bool moving = item.Detail.StartsWith("discovery.moving|", StringComparison.Ordinal);
+        return new(references, evidence.OrderByDescending(x => moving &&
+                x.Time.ToUnixTimeMilliseconds() == item.Time.ToUnixTimeMilliseconds()).ThenByDescending(x => x.World)
             .ThenByDescending(x => x.Reason is "kibo.passed" or "kibo.detected").ThenBy(x => x.Time).Take(12)
             .OrderBy(x => x.Time).ToArray(), exploring ? "" : context.RouteName, source, context.RunId, evidence.Count);
     }
@@ -180,14 +183,17 @@ public sealed partial class KiboResources
             {
                 var shot = JsonSerializer.Deserialize<Shot>(line, JsonSerializerOptions.Web);
                 if (shot == null || shot.MapId != context.Item.MapId || shot.Run != context.RunId ||
-                    shot.Time.Date != context.Item.Time.Date || shot.Hits == null ||
+                    GameDay.Of(shot.Time) != GameDay.Of(context.Item.Time) || shot.Hits == null ||
                     shot.Sha256 is not { Length: 64 } || !shot.Sha256.All(char.IsAsciiHexDigit) ||
                     string.IsNullOrEmpty(shot.File) || Path.GetExtension(shot.File) is not (".png" or ".jpg") ||
                     !shot.File[..^4].All(c => c == '-' || char.IsAsciiDigit(c))) continue;
-                var hit = shot.Hits.FirstOrDefault(h => h?.Track == context.Track && h?.Hit?.Kind == context.Item.Kind);
+                string expected = ConfirmedKind(context.Item.Kind) ?? context.Item.Kind;
+                var hit = shot.Hits.FirstOrDefault(h => h?.Hit?.Kind == expected &&
+                    (h.Track == context.Track || context.Aliases?.Contains(h.Track) == true));
                 // A replay-only target was absent from the live hit list. Bind it to
                 // the original shot by run, map, millisecond and verified content hash.
-                bool replay = ConfirmedKind(context.Item.Kind) != null;
+                bool replay = ConfirmedKind(context.Item.Kind) != null &&
+                    context.Track?.StartsWith("review-", StringComparison.Ordinal) == true;
                 if (replay ? shot.Time.ToUnixTimeMilliseconds() != context.Item.Time.ToUnixTimeMilliseconds() ||
                     context.Track?.StartsWith($"review-{shot.Sha256}-", StringComparison.Ordinal) != true : hit == null) continue;
                 string path = Path.Combine(folder, shot.File);
@@ -207,7 +213,7 @@ public sealed partial class KiboResources
                 string why = replay ? "kibo.reviewOnly" : shot.Reason switch
                 {
                     "encounter" => "find.encounterPose", "unlocated" => "find.encounterUnknown",
-                    "Started" => "kibo.detected", "Passed" => "kibo.passed", "Rejected" => "kibo.rejected",
+                    "Started" or "minimap" => "kibo.detected", "Passed" => "kibo.passed", "Rejected" => "kibo.rejected",
                     "review" => "kibo.review", "confirmation" => "kibo.confirmation", _ => "kibo.distance"
                 };
                 evidence.Add(new(Host + "evidence/" + key, shot.Time, why,
@@ -220,20 +226,19 @@ public sealed partial class KiboResources
     // Retain the journal, indexes and older PNG evidence. Never recurse or follow links.
     public async Task ExpireReviewsAsync(string root, RecentLog log, CancellationToken token)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
-        DateTime cleaned = default;
         try
         {
-            do
+            while (!token.IsCancellationRequested)
             {
-                var today = DateTime.Today;
-                if (cleaned == today) continue;
-                try
-                {
-                    if (ExpireReviews(root, today, token)) cleaned = today;
-                }
+                var today = GameDay.Today;
+                bool finished = false;
+                try { finished = ExpireReviews(root, today.ToDateTime(TimeOnly.MinValue), token); }
                 catch (Exception ex) when (Missing(ex)) { log.Add("discovery.cleanupFailed", ex.GetType().Name); }
-            } while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false));
+                var untilReset = GameDay.Start(today.AddDays(1)) - DateTimeOffset.UtcNow;
+                if (untilReset <= TimeSpan.Zero) continue;
+                await Task.Delay(finished || untilReset < TimeSpan.FromMinutes(1)
+                    ? untilReset : TimeSpan.FromMinutes(1), token).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
@@ -304,7 +309,8 @@ public sealed partial class KiboResources
         {
             token.ThrowIfCancellationRequested();
             var shot = JsonSerializer.Deserialize<Shot>(line, JsonSerializerOptions.Web);
-            if (shot == null || shot.Run != run || shot.Time.Date < date ||
+            if (shot == null || shot.Run != run || shot.Time == default ||
+                shot.Time.Date < date && DiscoverySnapshot.ScanDay(shot.Time) < date ||
                 shot.File is not { Length: >= 10 } name || name[4] != '-' ||
                 !name.EndsWith(legacy ? ".png" : ".jpg", StringComparison.Ordinal) || !name[..4].All(char.IsAsciiDigit) ||
                 !name[5..^4].All(char.IsAsciiDigit) || !seen.Add(name) || seen.Count > 512) yield break;
@@ -315,6 +321,33 @@ public sealed partial class KiboResources
         }
         if (summary == null || summary.Count == seen.Count)
             foreach (var sample in samples) yield return sample;
+    }
+
+    // The route data and JPEGs have separate lifetimes on disk. A previously removed JPEG
+    // must not keep the much larger observation file alive. Never delete an unverified path.
+    private static void ExpireObservations(string root, string session, long run, DateTime date, DateTime lastDay)
+    {
+        string path = Path.Combine(session, "observations.json");
+        if (!Allowed(root, path) || new FileInfo(path).Length > 96 * 1024 * 1024) return;
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        using var document = JsonDocument.Parse(stream);
+        var data = document.RootElement;
+        if (data.ValueKind != JsonValueKind.Object ||
+            !data.TryGetProperty("runId", out var id) || id.ValueKind != JsonValueKind.Number ||
+            !id.TryGetInt64(out var saved) || saved != run ||
+            !data.TryGetProperty("id", out var map) || map.ValueKind != JsonValueKind.String ||
+            !GameLibrary.Supported(map.GetString()!) ||
+            !data.TryGetProperty("samples", out var samples) || samples.ValueKind != JsonValueKind.Array ||
+            samples.GetArrayLength() == 0 || !data.TryGetProperty("results", out var results) ||
+            results.ValueKind != JsonValueKind.Array) return;
+        foreach (var sample in samples.EnumerateArray())
+        {
+            if (sample.ValueKind != JsonValueKind.Object || !sample.TryGetProperty("time", out var time) ||
+                time.ValueKind != JsonValueKind.String || !time.TryGetDateTimeOffset(out var at) ||
+                at == default || DiscoverySnapshot.ScanDay(at) > lastDay ||
+                (DiscoverySnapshot.ScanDay(at) != date && at.Date != date)) return;
+        }
+        if (!Vision.DiscoveryArchive.InUse(session) && Allowed(root, path)) File.Delete(path);
     }
 
     private static bool VisitReviews(string root, DateTime lastDay, CancellationToken token, Action<ReviewFile> visit,
@@ -328,7 +361,7 @@ public sealed partial class KiboResources
         foreach (string day in Directory.EnumerateDirectories(parent, "*", options))
         {
             if (!DateTime.TryParseExact(Path.GetFileName(day), "yyyy-MM-dd", CultureInfo.InvariantCulture,
-                DateTimeStyles.None, out var date) || date > lastDay) continue;
+                DateTimeStyles.None, out var date) || date > lastDay.AddDays(1)) continue;
             foreach (string session in Directory.EnumerateDirectories(day, "*", options))
             {
                 token.ThrowIfCancellationRequested();
@@ -337,19 +370,25 @@ public sealed partial class KiboResources
                     !Guid.TryParseExact(suffix, "N", out _)) continue;
                 if (Vision.DiscoveryArchive.InUse(session))
                 {
-                    complete = false;
+                    if (date <= lastDay) complete = false;
                     continue;
                 }
                 string manifest = Path.Combine(session, "frames.jsonl");
                 try
                 {
+                    if (!legacy && cutoff == null)
+                    {
+                        try { ExpireObservations(root, session, run, date, lastDay); }
+                        catch (JsonException) { /* Preserve an incomplete or foreign cache. */ }
+                    }
                     if (!Directory.EnumerateFiles(session, "*" + extension, options).Any() || !Allowed(root, manifest) ||
                         new FileInfo(manifest).Length > 16 * 1024 * 1024) continue;
                     foreach (var shot in ReviewShots(root, manifest, run, date, legacy, token))
                     {
                         token.ThrowIfCancellationRequested();
-                        // A session can span midnight. Expire each frame on its own local day.
-                        if (shot.Time.Date > lastDay || shot.Time >= cutoff) continue;
+                        // Manual previews use an absolute cutoff. Automatic expiry uses the reset
+                        // boundary, even in folders written under the old local-calendar naming.
+                        if (cutoff is { } before ? shot.Time >= before : DiscoverySnapshot.ScanDay(shot.Time) > lastDay) continue;
                         try
                         {
                             string file = Path.Combine(session, shot.File);

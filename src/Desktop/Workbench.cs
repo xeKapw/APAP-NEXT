@@ -16,7 +16,7 @@ namespace Apap.Desktop;
 internal sealed partial class Workbench : IAsyncDisposable
 {
     private static readonly Version Build = typeof(Workbench).Assembly.GetName().Version!;
-    private static readonly string VersionText = Build.ToString(3);
+    internal static readonly string VersionText = Build.ToString(3);
     private readonly string _root;
     private readonly bool _child;
     private readonly HomeSchedule _homeSchedule = new();
@@ -311,7 +311,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             _cleared.RemoveAll(spot => spot.Until <= now);
             var pins = _cleared.Select(spot => (object)new { spot.At.X, spot.At.Y, spot.MapId, RemainingMs = spot.Until - now }).ToList();
             var local = DateTimeOffset.Now;
-            var day = GameDay.Of(local.LocalDateTime);
+            var day = GameDay.Of(local);
             foreach (var (subject, pin) in _bossPins)
             {
                 var progress = _journal.Completions(subject, day);
@@ -694,7 +694,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                 if (job.Plugin == Farm.Spec.Id) return new Farm(session, target.Atlas, routes[job.RouteId], job,
                     KiboCatalog(target.Atlas.Id).Sites.Where(s => s.Kind == "boss").ToArray());
                 return patrol ? new Patrol(session, target.Atlas, routes[job.RouteId],
-                                  levelFlight: routes[job.RouteId].Flight)
+                                  levelFlight: routes[job.RouteId].Flight, catalog: KiboCatalog(target.Atlas.Id))
                               : job.Plugin == Rewards.Spec.Id ? new Rewards(session, job.Category)
                               : job.Plugin == Harvest.Spec.Id ? new Harvest(session, buildings, _homeSchedule)
                               : job.Plugin == Smelt.Spec.Id ? new Smelt(session, job.Orders!, buildings, _homeSchedule)
@@ -702,16 +702,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             }
             catch { session.Dispose(); throw; }
         }
-        var queue = jobs.Select(job =>
-        {
-            if (job.StartError != null) return job;
-            if (job.Plugin == EggActivity.Spec.Id) return job with { ReadsJournal = true };
-            bool patrol = job.Plugin == Patrol.Spec.Id;
-            if ((!patrol && job.Plugin != Farm.Spec.Id) || !routes.TryGetValue(job.RouteId, out var route)) return job;
-            var plan = new JobPlan(route.Name, route.MapId, () => JsonSerializer.Serialize(route, JsonFile.Options),
-                patrol, patrol ? PatrolDuration.Key(route) : null);
-            return job with { Plan = plan };
-        }).ToArray();
+        var queue = jobs.Select(job => PrepareHistory(job, routes)).ToArray();
         lock (_control)
         {
             if (_interactive) throw new DataError("session.hideFirst");

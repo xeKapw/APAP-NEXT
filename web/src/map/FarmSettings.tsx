@@ -20,7 +20,8 @@ export function readGround(): Ground {
   return row('farm')
 }
 
-type Flags = 'scan' | 'shinyAxis' | 'patrolLanding' | 'pauseOnFind' | 'requireWorld'
+type Flags = 'scan' | 'shinyAxis' | 'patrolLanding' | 'requireWorld'
+const findActions = ['off', 'skip', 'pause'] as const
 type Preset = NonNullable<Route['farmOptions']>
 type Props = { axis: boolean; ground: Ground; close: () => void; saveGround: (r: Ground) => void; locked: boolean }
 
@@ -29,8 +30,10 @@ export function FarmSettings({ axis, ground, close, saveGround, locked }: Props)
   const [draft, set] = useState<FarmLoop>(farmShiny.loop)
   const [local, change] = useState(ground)
   const [revision, reset] = useState(0)
+  const dirty = draft !== farmShiny.loop || local !== ground
   const batch = page === 'farm_shiny'
   const settings = draft.settings ?? {}
+  const findAction = settings.findAction ?? 'skip'
   const [specified, specify] = useState(draft.rounds > 1)
   const [count, setCount] = useState(draft.rounds > 1 ? draft.rounds : 2)
   const scores = { standard: 0, strict: .8, strictest: .9 }
@@ -70,12 +73,11 @@ export function FarmSettings({ axis, ground, close, saveGround, locked }: Props)
     setCount(2)
     reset(n => n + 1)
   }
-  const invalidZone = !batch && !axis && !!local.hard && (local.soft ?? 0) >= local.hard
-  const invalid = invalidZone || !validNumber(draft.rounds, { ...farmLoopLimits.rounds, min: specified ? 2 : 0, step: 1 }) ||
+  const invalid = !validNumber(draft.rounds, { ...farmLoopLimits.rounds, min: specified ? 2 : 0, step: 1 }) ||
     draft.multi && !validNumber(draft.cooldownMin, farmLoopLimits.cooldownMin) ||
     !validNumber((settings.stationSeconds ?? 600) / 60, farmLoopLimits.cooldownMin) ||
     settings.scan && !validNumber(settings.refreshSeconds ?? 15, { min: 0, max: 180 }) ||
-    !validNumber(settings.minimapScore ?? 0, { min: 0, max: 1 }) ||
+    findAction !== 'off' && !validNumber(settings.minimapScore ?? 0, { min: 0, max: 1 }) ||
     !validNumber(settings.delay ?? 140, { min: 40, max: 5000, step: 1 })
   function apply() {
     farmShiny.setLoop({ ...draft, settings: readFarmSettings(settings) })
@@ -84,7 +86,7 @@ export function FarmSettings({ axis, ground, close, saveGround, locked }: Props)
   }
   return <Dialog title={t(axis ? 'farm.sharedAxis' : 'farm.general')} close={close} footer={<>
     <button className="link" disabled={locked} onClick={restore}>{t('farm.sharedReset')}</button>
-    <span className="fill" />
+    <small className="fill" role="status">{dirty && t('settings.unsaved')}</small>
     <button className="button" onClick={close}>{t('common.cancel')}</button>
     <button className="button primary" disabled={locked || invalid} onClick={apply}>{t('common.apply')}</button>
   </>}>
@@ -142,7 +144,6 @@ export function FarmSettings({ axis, ground, close, saveGround, locked }: Props)
             ...(edit.rounds != null && { overrideRounds: true }) })} direct /></div>
           <Switch label={t('farm.overrideRounds')} checked={!!local.overrideRounds}
             onChange={overrideRounds => change({ ...local, overrideRounds })}/>
-          {invalidZone && <small className="danger">{t('farm.zoneError')}</small>}
         </>}
         <h3>{t('farm.walkAndRecover')}</h3>
         {choices('farm.revive', ['dead1','dead2','deadAll'], ['deadAll','dead1','dead2'][settings.deathRetryCount ?? 0],
@@ -156,18 +157,23 @@ export function FarmSettings({ axis, ground, close, saveGround, locked }: Props)
         </Field>}
         {batch && <>
           <h3>{t('farm.encounter')}</h3>
-          <div className="farm-pair">
-            {flag('pauseOnFind', 'farm.pauseOnFind', 'farm.pauseOnFindHint')}
-            {flag('requireWorld', 'farm.requireWorld', 'farm.requireWorldHint')}
+          <div className="farm-setting farm-encounter">
+            <span>{t('farm.findAction')}</span>
+            <Segments label={t('farm.findAction')} value={findAction} onChange={findAction => patch({ findAction })}
+              items={findActions.map(key => ({ key, title: t('farm.' + key) }))}/>
+            <small aria-live="polite">{t('farm.findHint.' + findAction)}</small>
           </div>
-          {choices('farm.minimapScore', [...Object.keys(scores),'custom'],
-            custom ? 'custom' : Object.keys(scores).find(k => scores[k as keyof typeof scores] === score) ?? 'standard', key => {
-              setCustom(key === 'custom')
-              if (key !== 'custom') patch({ minimapScore: scores[key as keyof typeof scores] })
-            }, 'farm.minimapScoreHint')}
-          {custom && <Field label={t('farm.percent')}>
-            <Numeric value={score * 100} min={0} max={100} step={.1} onChange={n => patch({ minimapScore: n / 100 })}/>
-          </Field>}
+          {findAction !== 'off' && <>
+            {flag('requireWorld', 'farm.requireWorld', 'farm.requireWorldHint')}
+            {choices('farm.minimapScore', [...Object.keys(scores),'custom'],
+              custom ? 'custom' : Object.keys(scores).find(k => scores[k as keyof typeof scores] === score) ?? 'standard', key => {
+                setCustom(key === 'custom')
+                if (key !== 'custom') patch({ minimapScore: scores[key as keyof typeof scores] })
+              }, 'farm.minimapScoreHint')}
+            {custom && <Field label={t('farm.percent')}>
+              <Numeric value={score * 100} min={0} max={100} step={.1} onChange={n => patch({ minimapScore: n / 100 })}/>
+            </Field>}
+          </>}
         </>}
       </>}
     </fieldset>

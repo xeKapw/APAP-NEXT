@@ -121,7 +121,7 @@ public sealed class RunContext
     public int CompleteAction(int goal, string subject, DateTimeOffset at)
     {
         int today = Journal.Complete(Id, goal, subject, at);
-        var key = (Live.ActiveLine, goal, subject, GameDay.Of(at.LocalDateTime));
+        var key = (Live.ActiveLine, goal, subject, GameDay.Of(at));
         _actions[key] = _actions.GetValueOrDefault(key) + 1;
         Update(Live with { CompletedActions = Live.CompletedActions + 1 });
         return today;
@@ -477,8 +477,8 @@ public sealed partial class Engine : IAsyncDisposable
         _log.Add(key, RecentLog.ExceptionDetail(error), failure: key != "task.failed");
     }
 
-    private async Task<bool> ExecuteQueue(Job[] jobs, CancellationToken lifetime, Func<Job, IActivity> create,
-        int first = 0, int? count = null, FlowProgress? flow = null, Action<ModuleLog, bool>? report = null)
+    private async Task<(bool Done, int? Restart)> ExecuteBatch(DateOnly day, Job[] jobs, CancellationToken lifetime, Func<Job, IActivity> create,
+        int first, int? count, FlowProgress? flow, Action<ModuleLog, bool>? report)
     {
         lifetime.ThrowIfCancellationRequested();
         long batch = Interlocked.Increment(ref _id);
@@ -519,6 +519,9 @@ public sealed partial class Engine : IAsyncDisposable
                     {
                         lifetime.ThrowIfCancellationRequested();
                         while (Paused(lifetime)) await Task.Delay(70, lifetime).ConfigureAwait(false);
+                        var now = DateTimeOffset.UtcNow;
+                        if (JobPlan.RestartIndex(jobs, first, index, day, now) is int restart)
+                            return (false, restart);
                         RunContext run;
                         var slot = new RunSlot(batch, firstSlot + index - startIndex, round, retry);
                         lock (_gate)
@@ -537,7 +540,7 @@ public sealed partial class Engine : IAsyncDisposable
                             _label = "";
                             _count = 0;
                         }
-                        var attempt = new HistoryRow(run.Id, DateTimeOffset.UtcNow, job.Plugin, job.Plan?.Name ?? job.RouteId,
+                        var attempt = new HistoryRow(run.Id, now, job.Plugin, job.Plan?.Name ?? job.RouteId,
                             "task.running", 0, 0, 0, job.RouteId, run.MapId);
                         long start = run.NowMs;
                         string result = "task.stopped";
@@ -619,7 +622,7 @@ public sealed partial class Engine : IAsyncDisposable
                             if (retry >= limit)
                             {
                                 partial = true;
-                                if (count != null) return false;
+                                if (count != null) return (false, null);
                                 pending.Remove(index);
                                 if (limit > 0) run.Stage("task.exhausted", attempt.RouteName);
                                 break;
@@ -630,7 +633,7 @@ public sealed partial class Engine : IAsyncDisposable
                             continue;
                         }
                         completed = true;
-                        if (count != null && result == "task.partial") return false;
+                        if (count != null && result == "task.partial") return (false, null);
                         partial |= result == "task.partial";
                         if (clock?.FirstEndedMs == null) clock = run;
                         break;
@@ -650,13 +653,13 @@ public sealed partial class Engine : IAsyncDisposable
                 if (leader.IntervalSec > 0) await RoundInterval(clock, leader.IntervalSec, lifetime).ConfigureAwait(false);
             }
         }
-        if (count != null) return true;
+        if (count != null) return (true, null);
         lock (_gate)
         {
             lifetime.ThrowIfCancellationRequested();
             _state = completed ? RunState.Done : RunState.Failed;
             if (partial) _run?.Status("task.partial");
-            return completed;
+            return (completed, null);
         }
     }
 
@@ -666,20 +669,6 @@ public sealed partial class Engine : IAsyncDisposable
         {
             lifetime.ThrowIfCancellationRequested();
             return _state == RunState.Paused;
-        }
-    }
-
-    // The interval of a task that loops on its own. Whatever is already past is not waited for.
-    private async Task RoundInterval(RunContext run, int seconds, CancellationToken lifetime)
-    {
-        long deadline = (run.FirstEndedMs ?? run.NowMs) + seconds * 1000L;
-        run.Stage("task.interval", seconds.ToString());
-        long left;
-        while ((left = deadline - Environment.TickCount64) > 0)
-        {
-            while (Paused(lifetime)) await Task.Delay(70, lifetime).ConfigureAwait(false);
-            run.Status("task.interval");
-            await Task.Delay((int)Math.Min(left, 200), lifetime).ConfigureAwait(false);
         }
     }
 

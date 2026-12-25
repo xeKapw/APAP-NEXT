@@ -29,10 +29,13 @@ export default function ResourceHub({ installed }: { installed: boolean }) {
         fail('')
         setReady(true)
         if (!share.current) return
-        select([share.current])
+        const id = share.current
         share.current = ''
         setShareId('')
-        setMode('choose')
+        void request('shareRoute', { id }).then(route => {
+          if (!active) return
+          return request('hubView', { action: 'send', message: { type: 'publish', routes: [route] } })
+        }).catch(e => { if (active) report(e) })
       } else if (!modal.current && value?.type === 'choose') {
         select([])
         setMode('choose')
@@ -43,8 +46,10 @@ export default function ResourceHub({ installed }: { installed: boolean }) {
         setMode('import')
       }
     }
+    let active = true
     window.addEventListener('apap-hub', receive)
     return () => {
+      active = false
       window.removeEventListener('apap-hub', receive)
       void request('hubView', { action: 'close' }).catch(report)
     }
@@ -54,21 +59,27 @@ export default function ResourceHub({ installed }: { installed: boolean }) {
     modal.current = !!mode
     if (!desktop) return
     const element = slot.current!
+    const panel = element.closest('main')!
     let active = true
     function position() {
       const rect = element.getBoundingClientRect()
-      const { innerWidth, innerHeight } = window
+      const root = document.documentElement.getBoundingClientRect()
+      const style = getComputedStyle(panel)
+      const radius = parseFloat(style.borderBottomLeftRadius) - parseFloat(style.borderBottomWidth)
+      // Round margins inward in device pixels. Never rescale them by the last reported viewport.
+      const inset = (css: number) => Math.ceil(css * devicePixelRatio)
       const { palette, theme } = document.documentElement.dataset
-      const hidden = installed || !innerWidth || !innerHeight || mode || error || document.querySelector('.shade, :popover-open')
+      const hidden = installed || !rect.width || !rect.height || mode || error || document.querySelector('.shade, :popover-open')
       void request('hubView', hidden ? { action: 'hide' } :
-        { action: 'show', left: rect.left / innerWidth, top: rect.top / innerHeight,
-          right: rect.right / innerWidth, bottom: rect.bottom / innerHeight,
+        { action: 'show', leftPx: inset(rect.left), topPx: inset(rect.top),
+          rightPx: inset(root.right - rect.right), bottomPx: inset(root.bottom - rect.bottom),
+          radiusPx: inset(radius),
           theme: { type: 'theme', palette, theme } })
         .catch(() => { if (active) fail(t('hub.unavailable')) })
     }
     const sizes = new ResizeObserver(position)
     sizes.observe(element)
-    sizes.observe(document.documentElement)
+    sizes.observe(document.documentElement, { box: 'device-pixel-content-box' })
     const observer = new MutationObserver(position)
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme','data-palette'] })
     const dialogs = new MutationObserver(changes => {
@@ -117,7 +128,7 @@ export default function ResourceHub({ installed }: { installed: boolean }) {
   const choosing = mode === 'choose'
   return <>
     {installed && <Workshop />}
-    <section style={{ height: '100%', display: installed ? 'none' : 'flex', paddingBottom: 14 }}>
+    <section style={{ height: '100%', display: installed ? 'none' : 'flex', background: 'color-mix(in srgb, var(--base) 58%, var(--panel))' }}>
       <div ref={slot} style={{ flex:1, minHeight:0, display:'grid', placeItems:'center' }}>
         {!desktop ? <a href="https://ap.88480721.xyz/next/" target="_blank" rel="noreferrer">{t('hub.open')}</a>
           : error ? <div>{error} <button className="button" onClick={() => { fail(''); setReady(false); reload(n=>n+1) }}>{t('common.retry')}</button></div>

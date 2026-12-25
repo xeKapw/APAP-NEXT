@@ -8,11 +8,9 @@ public enum OverlaySource { Both, Patrol, Shiny }
 public sealed record DiscoverySnapshot(IReadOnlyList<Discovery> Rows,
     IReadOnlyDictionary<long, DiscoveryMeasurement> Measurements)
 {
-    private static readonly TimeSpan Beijing = TimeSpan.FromHours(8);
-    public static DateTime ScanDay(DateTimeOffset time) => time.ToOffset(Beijing).AddHours(-4).Date;
+    public static DateTime ScanDay(DateTimeOffset time) => GameDay.Of(time).ToDateTime(TimeOnly.MinValue);
 
-    public static long ScanStartMs(DateTimeOffset time) =>
-        new DateTimeOffset(ScanDay(time).AddHours(4), Beijing).ToUnixTimeMilliseconds();
+    public static long ScanStartMs(DateTimeOffset time) => GameDay.Start(GameDay.Of(time)).ToUnixTimeMilliseconds();
 
     public bool Unlocated(Discovery item) => Measurements.GetValueOrDefault(item.Id)?.Proof?.Unlocated == true ||
         item.Detail.StartsWith("encounter|", StringComparison.Ordinal) &&
@@ -94,7 +92,9 @@ public sealed partial class KiboResources
         foreach (var prior in group)
         {
             if (item.Proof is not { } a || prior.Proof is not { } b) continue;
-            if (a.Peers?.Contains(b.Track) == true || b.Peers?.Contains(a.Track) == true) return false;
+            if (a.Peers?.Contains(b.Track) == true || b.Peers?.Contains(a.Track) == true ||
+                a.Aliases?.Any(id => b.Peers?.Contains(id) == true) == true ||
+                b.Aliases?.Any(id => a.Peers?.Contains(id) == true) == true) return false;
         }
         if (unresolved.Contains(item.Item.Id) || unresolved.Contains(anchor.Item.Id))
         {
@@ -102,7 +102,9 @@ public sealed partial class KiboResources
             // infer identity from two intersecting bearings or a common midpoint.
             if (suspect && item.Item.Source == anchor.Item.Source &&
                 item.Proof is { Estimate: { } one } x && anchor.Proof is { } y &&
-                x.FirstMs - y.FirstMs is >= -8000 and <= 8000)
+                // Compare the distance between observation intervals. A replay frame in the
+                // middle of a 22-second track is concurrent, even if both endpoints are far away.
+                Math.Max(x.FirstMs, y.FirstMs) - Math.Min(x.LastMs, y.LastMs) <= 8000)
             {
                 if (unresolved.Contains(item.Item.Id) && unresolved.Contains(anchor.Item.Id))
                     return y.Estimate is { } two && one.Start.DistanceTo(two.Start) <= 4 && one.End.DistanceTo(two.End) <= 4;
@@ -173,6 +175,10 @@ public sealed partial class KiboResources
             return index;
         }
         string? Site(DiscoveryMeasurement obs) => Index(obs.Item.MapId)?.Match(obs).Habitat?.Id;
+        // Superseded patrol previews remain recoverable. Scope aliases to one attempt and scan day.
+        var superseded = ranked.Where(r => r.Proof?.Aliases is { Length: > 0 })
+            .SelectMany(r => r.Proof!.Aliases!.Select(id =>
+                (r.Item.Source, r.Item.MapId, DiscoverySnapshot.ScanDay(r.Item.Time), id))).ToHashSet();
         var estimates = ranked.Where(r => r.Proof is { Estimate: not null, Unlocated: false })
             .ToLookup(r => (DiscoverySnapshot.ScanDay(r.Item.Time), r.Item.MapId, r.Item.Source, r.Item.Kind), r => r.Proof!);
         var unresolved = new HashSet<long>();
@@ -193,6 +199,8 @@ public sealed partial class KiboResources
                 continue;
             }
             var day = DiscoverySnapshot.ScanDay(d.Time);
+            if (d.Review == null && d.Detail.StartsWith("discovery.patrolPreview|", StringComparison.Ordinal) &&
+                obs.Proof is { } provisional && superseded.Contains((d.Source, d.MapId, day, provisional.Track))) continue;
             if (obs.Proof is { Image: { Length: > 0 } image, Origin: { } origin })
             {
                 var view = (day, d.MapId, image, FarmSource(d));
@@ -202,7 +210,8 @@ public sealed partial class KiboResources
             var key = (day, d.MapId, d.Kind, FarmSource(d));
             if (obs.Proof is { Estimate: { } span, Unlocated: false } preview)
             {
-                if (d.Kind is ("discovery.special" or SuspectSpecial) &&
+                if (span.Start != span.End && d.Kind is ("discovery.special" or SuspectSpecial) &&
+                    !d.Detail.StartsWith("discovery.patrol", StringComparison.Ordinal) &&
                     Index(d.MapId)?.UniqueSite(preview, estimates[(day, d.MapId, d.Source, d.Kind)]) is { } site)
                     obs = obs with { Item = d with { Position = site } };
                 else if (span.Start != span.End) unresolved.Add(d.Id);
@@ -241,7 +250,8 @@ public sealed partial class KiboResources
             if (ConfirmedKind(kind) is { } confirmed)
             {
                 if (days.TryGetValue((day, map, confirmed, farm), out var known) &&
-                    known.Any(g => g.Count > 0 && group.All(m => Compatible(m, g, Site, unresolved)))) continue;
+                    known.Where(g => g.Count > 0 && group.All(m => Compatible(m, g, Site, unresolved)))
+                        .Take(2).Count() == 1) continue;
             }
             else first.Add(group.Min(m => m.Item.Id));
             // Preserve the review target (including an explicit undo) when a better fix arrives.

@@ -26,7 +26,11 @@ public static class RouteConversion
     internal static Route ReadLocal(Stream stream)
     {
         using var doc = JsonDocument.Parse(stream, new() { MaxDepth = JsonFile.Options.MaxDepth });
-        var root = doc.RootElement;
+        return ReadLocal(doc.RootElement);
+    }
+
+    public static Route ReadLocal(JsonElement root)
+    {
         var source = root.Deserialize<Route>(JsonFile.Options) ?? throw new DataError("route.invalid");
         if (!root.TryGetProperty("routePlugin", out var owner) || owner.ValueKind != JsonValueKind.String ||
             !owner.ValueEquals("farm")) return source;
@@ -380,7 +384,7 @@ public static class RouteConversion
                 Text(p["farm_mode"]) == "spot") notes.Add("convert.local");
             if (!mixed && laps == 0 && sweep != null) notes.Add("convert.laps");
             string mode = Text(p["boss_zone_mode"]);
-            var station = new FarmStation(Math.Max(mixed ? 0 : 1, Integer(duration)), Integer(radius), 0, mode == "" ? "auto" : mode,
+            var station = new FarmStation(Math.Max(mixed ? 0 : 1, Integer(duration)), Integer(radius), mode == "" ? "auto" : mode,
                 Inner: Line(p["soft_fence"]), Sweep: sweep, Laps: !mixed && laps == 0 ? 1 : laps,
                 Search: mixed ? "sweep" : null, Combat: mixed ? "normal" : null, ClosedSweep: mixed && sweep != null,
                 BossCampKills: Integer(Number(p["boss_camp_kills"], 5)), BossRespawnS: Number(p["boss_respawn_s"], 60),

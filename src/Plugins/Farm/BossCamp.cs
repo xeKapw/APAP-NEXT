@@ -36,7 +36,7 @@ internal sealed class BossCamp(Waypoint anchor, WorldPoint site, string subject,
 
     public Waypoint ReturnPoint()
     {
-        bool inside = !OutsideSoft(site) && !Area.OutsideHard(anchor.Position, site);
+        bool inside = !OutsideSoft(site);
         return inside ? new(site.X, site.Y, Radius: 6, Layer: anchor.Layer)
             : new(anchor.X, anchor.Y, Radius: anchor.Radius, Layer: anchor.Layer);
     }

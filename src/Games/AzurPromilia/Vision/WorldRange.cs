@@ -12,12 +12,16 @@ internal sealed class WorldRange(ReadText read, string locale)
 
     public void Reset() => _capture = null;
 
-    public void Collect(DiscoverySurvey survey, Frame frame)
+    public void Collect(DiscoverySurvey survey, Frame frame, PatrolSurvey? patrol)
     {
         if (_pending is not { IsCompleted: true } task) return;
         _pending = null;
         if (_capture != frame.CaptureId || frame.CapturedMs - _at >= 1600 || !task.IsCompletedSuccessfully) return;
-        foreach (var (track, meters) in task.Result) survey.AttachRange(track, _at, meters);
+        foreach (var (track, meters) in task.Result)
+        {
+            if (patrol != null) patrol.AttachRange(track, _at, meters);
+            else survey.AttachRange(track, _at, meters);
+        }
     }
 
     public void Schedule(Frame frame, TrackedIcon[] seen)

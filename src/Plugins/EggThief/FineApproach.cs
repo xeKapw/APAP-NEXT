@@ -7,6 +7,18 @@ namespace Apap.Plugins.EggThief;
 // defines the movement axes. Do not carry the acceleration estimate across a dismount.
 public sealed class FineApproach(AtlasInfo atlas, bool airborne)
 {
+    private const double DismountShift = .52;
+
+    // A surveyed landing is on the ground. Release a little farther out, facing the nest.
+    public static WorldPoint ReleasePoint(AtlasInfo map, WorldPoint nest, double[]? landingOffsetPx)
+    {
+        if (landingOffsetPx is not [var x, var y]) return nest;
+        var landing = new WorldPoint(nest.X + x * map.MetersPerPixel, nest.Y + y * map.MetersPerPixel);
+        double distance = map.DistanceMeters(nest, landing);
+        if (distance <= 0) return nest;
+        return Geometry.Lerp(nest, landing, 1 + DismountShift / distance);
+    }
+
     private readonly Queue<(WorldPoint At, long Time)> _window = [];
     private WorldPoint? _last;
     private WorldPoint? _probeStart;
@@ -57,7 +69,7 @@ public sealed class FineApproach(AtlasInfo atlas, bool airborne)
             Math.Abs(Geometry.Turn(view, bearing)) > 30 || distance < .45 ||
             distance > (narrow ? .84 : 1.0)) return false;
         double angle = Geometry.Turn(forward, bearing) * Math.PI / 180;
-        double across = distance * Math.Sin(angle), ahead = distance * Math.Cos(angle) - .52;
+        double across = distance * Math.Sin(angle), ahead = distance * Math.Cos(angle) - DismountShift;
         double limit = narrow ? .32 : .52;
         return ahead >= -.10 && across * across + ahead * ahead <= limit * limit;
     }

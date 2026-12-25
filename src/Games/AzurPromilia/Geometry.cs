@@ -148,6 +148,38 @@ public static class Geometry
         return false;
     }
 
+    // A concave zone may intersect the same ray several times. Check each open
+    // interval, including when the measured start lies exactly on a vertex.
+    internal static bool LeavesOnly(WorldPoint a, WorldPoint b, ReadOnlySpan<WorldPoint> polygon)
+    {
+        if (!Inside(a, polygon)) return false;
+        List<double> cuts = [0, 1];
+        var prev = polygon[^1];
+        foreach (var p in polygon)
+        {
+            if (Intersects(a, b, prev, p))
+            {
+                double x = Cross(prev, p, a), y = Cross(prev, p, b);
+                if (x != y) cuts.Add(x / (x - y));
+                else
+                {
+                    cuts.Add(Project(prev, a, b));
+                    cuts.Add(Project(p, a, b));
+                }
+            }
+            prev = p;
+        }
+        cuts.Sort();
+        bool left = false;
+        for (int i = 1; i < cuts.Count; i++)
+        {
+            if (cuts[i] - cuts[i - 1] <= 1e-9) continue;
+            if (!Inside(Lerp(a, b, (cuts[i - 1] + cuts[i]) / 2), polygon)) left = true;
+            else if (left) return false;
+        }
+        return !left || !Inside(b, polygon);
+    }
+
     public static bool Inside(WorldPoint p, ReadOnlySpan<WorldPoint> polygon)
     {
         bool inside = false;

@@ -49,7 +49,7 @@ internal sealed class TerrainCache
     }
 }
 
-internal sealed record OverlaySample(long Window, long Capture, int Width, int Height, CaptureMode Source,
+internal sealed record OverlaySample(long Window, long Capture, int Width, int Height, PixelRect Content, CaptureMode Source,
     OverlayView View, System.Windows.Media.Imaging.BitmapSource? Terrain, OverlayPin[] Pins, OverlayOptions Options,
     RoutePlan? Plan = null, WorldPoint[]? Trail = null, WorldPoint? Target = null,
     IReadOnlyDictionary<string, System.Windows.Media.Imaging.BitmapSource>? Icons = null, WorldPoint? TerrainCenter = null,
@@ -523,7 +523,7 @@ internal sealed partial class Workbench
                     var nearest = view is { Large: false, Player: { } position, Located: true, Dim: false }
                         ? OverlayPin.Nearest(capturePins, position, options.TargetMode) : null;
                     var next = view == null ? null : new OverlaySample(frame.WindowId, capture, frame.Width, frame.Height,
-                        frame.Source, view, terrain, pins, options, show && options.Planned ? plan : null, show ? path : null,
+                        frame.Content, frame.Source, view, terrain, pins, options, show && options.Planned ? plan : null, show ? path : null,
                         show && options.Planned ? run.Live.Target : null, icons, terrain == null ? null : terrainCache.Center,
                         show && shiny && options.Planned ? combatStops : null, capturePins, nearest,
                         nearest != null && nearest.PreferTeleport(view!.Player!.Value, display.Teleports, display.Atlas.MetersPerPixel), display.Atlas.Id, gesture, display.Atlas.Id == id ? areas : null, done, japanese, receiptScope);

@@ -47,7 +47,7 @@
 .dashboard .metric.lilac,.dashboard .metric.amber { --metric:var(--amber) }
 }
 .dashboard .overview-hero { box-shadow:inset 0 0 0 1px var(--stroke) }
-.shell main,.shade .dialog { border-radius:24px }
+.shade .dialog { border-radius:24px }
 .rail-group button,.shell .button,.shell .icon-button,.shell select,
 .shell input:not([type=checkbox],[type=radio]),.shell textarea,.shell .segments>button,
 .shell .overview-row,.wf .wf-main button:not(.drag-handle),.wf .wf-tabs button { border-radius:var(--control) }
@@ -63,11 +63,25 @@
 .overview-top { display:grid; grid-template-columns:minmax(0,1fr) clamp(260px,26%,305px); gap:16px }
 
 .dashboard .overview-hero {
-  --hero-inset:18px;
+  --hero-inset:18px; --hero-left:32px;
   display:grid; grid-template-columns:minmax(0,1fr); gap:20px; isolation:isolate;
   position:relative; overflow:hidden; border:0; border-radius:24px; min-height:222px;
-  background:var(--hero); align-content:center; padding:var(--hero-inset) var(--hero-inset) var(--hero-inset) 32px;
+  background:var(--hero); align-content:center; padding:var(--hero-inset) var(--hero-inset) var(--hero-inset) var(--hero-left);
 }
+.dashboard .overview-hero:has(> .run-progress) { align-content:stretch; grid-template-rows:1fr auto auto; gap:14px }
+.overview-hero > .run-progress {
+  align-self:end; min-width:0; gap:5px; border-radius:0;
+  margin:2px calc(-1 * var(--hero-inset)) calc(-1 * var(--hero-inset)) calc(-1 * var(--hero-left));
+  padding:10px var(--hero-left) 13px; border-top:1px solid var(--stroke);
+  background:var(--panel); font-variant-numeric:tabular-nums;
+}
+.overview-hero:has(> .run-progress)::after {
+  content:""; position:absolute; inset:0; pointer-events:none; border-radius:inherit; box-shadow:inset 0 0 0 1px var(--stroke);
+}
+.overview-hero > .run-progress .caption { flex-wrap:nowrap; gap:16px }
+.overview-hero > .run-progress .caption small { white-space:nowrap }
+.overview-hero > .run-progress .h-stack { gap:14px; font-size:12px; color:var(--sub) }
+.overview-hero > .run-progress progress::-webkit-progress-value { border-radius:4px }
 .overview-hero::before {
   content:""; position:absolute;
   inset:0 0 0 auto; width:min(100%,560px); z-index:-1;
@@ -138,7 +152,7 @@
 .patrol-panel .patrol-top { padding-top:14px; background:linear-gradient(var(--wash),var(--panel)) }
 .wf .wf-tabs { background:var(--panel) }
 @media(max-height:760px),(max-width:1080px) {
-  .dashboard .overview-hero { --hero-inset:14px; min-height:184px; padding-left:22px; gap:13px }
+  .dashboard .overview-hero { --hero-inset:14px; --hero-left:22px; min-height:184px; gap:13px }
   .resource-line { min-height:36px }
   .resources { min-height:204px }
   .dashboard .overview-empty { min-height:74px }

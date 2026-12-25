@@ -66,6 +66,7 @@ public sealed partial class GameSession : IDisposable
     internal IReadOnlyList<TextHit> RecheckText(Frame frame, PixelRect area, CancellationToken token) =>
         _vision.RecheckText(frame, area, token);
     private readonly KiboSite[] _teleports;
+    private readonly KiboSite[] _bossStarts;
     private readonly double _metersPerPixel;
 
     internal KiboSite? TeleportAt(WorldPoint point) => _teleports.FirstOrDefault(n =>
@@ -73,7 +74,7 @@ public sealed partial class GameSession : IDisposable
 
     internal FlightTerrain? FlightTerrainFor(AtlasInfo atlas) =>
         NavMesh is { Layers: { } layers } mesh && mesh.MapId == atlas.Id && layers.Matches(atlas)
-            ? new(atlas, mesh, layers, _teleports) : null;
+            ? new(atlas, mesh, layers, _teleports, _bossStarts) : null;
 
     internal double? LaunchGround(WorldPoint here, Waypoint? departure)
     {
@@ -94,6 +95,7 @@ public sealed partial class GameSession : IDisposable
     public NavMeshPack? NavMesh { get; }
     public MapLocator? Locator { get; }
     internal PatrolScanner? Scanner { get; }
+    public void EnablePatrolSurvey(KiboMap? catalog) => Scanner?.EnablePatrolSurvey(catalog);
     internal Func<Frame, Scene, RunContext, bool>? FarmScan { get; set; }
     private Farm.FarmVision? _farmView;
     internal Farm.FarmVision FarmView => _farmView ??= new(Settings.GameLocale);
@@ -137,6 +139,7 @@ public sealed partial class GameSession : IDisposable
         TargetMap = assets.Atlas.Id;
         NavigationPolicy = navigation;
         _teleports = assets.Teleports;
+        _bossStarts = assets.BossStarts;
         _metersPerPixel = assets.Atlas.MetersPerPixel;
         _device = device;
         _startClient = startClient;
@@ -287,13 +290,18 @@ public sealed partial class GameSession : IDisposable
 
     public async ValueTask<Scene?> ObserveAsync(Frame? frame, RunContext run, CancellationToken cancel,
         bool awaitingReward = false, bool acceptTeleport = false, bool lookForInteraction = false, bool seekMap = false,
-        bool inTransit = false, bool bossDetail = false, string? homeTarget = null, bool pendingCard = false,
+        bool bossDetail = false, string? homeTarget = null, bool pendingCard = false,
         bool pendingHatchResult = false, bool insideMill = false, bool insideHatch = false, bool returningFromHarvest = false,
         bool identifyingBuilding = false, Positioning? position = null, bool fighting = false, bool millLocal = false,
         bool checkParty = false, bool readingPin = false, bool waitingPin = false)
     {
         CombatViewMissing = false;
         BlockedReason = null;
+        if (position?.Teleport?.Expired(run.NowMs) == true)
+        {
+            BlockedReason = "nav.locationFailed";
+            return null;
+        }
         if (!pendingCard) _card.Reset();
         MinimumSettleMs = homeTarget is "ap.mill" or "ap.hatch" ? 1000 : 0;
         if (frame == null)
@@ -329,6 +337,21 @@ public sealed partial class GameSession : IDisposable
         }
         // A static window is a valid observation. It cannot confirm a change caused by a later command.
         if (frame.Sequence == _afterFrame && now - _waitUntil < 800) return null;
+        bool crestChecked = false;
+        if (position?.Teleport is { Locating: false, NextCrestAt: long due } loadingTrip)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (now < due || !IsCurrent(frame)) return null;
+            bool visible = _vision.TeleportCrest(frame);
+            loadingTrip.ObserveCrest(now, visible);
+            if (visible)
+            {
+                Interrupt(run, "nav.teleporting");
+                return null;
+            }
+            // Resume full recognition on this same frame, without matching the crest twice.
+            crestChecked = true;
+        }
         seekMap |= readingPin || position?.InMap == true;
         acceptTeleport |= readingPin || position?.AwaitingDetail == true;
         string? target = homeTarget ?? (lookForInteraction ? "ap.interact" : Navigation.Goal ?? (seekMap ? "ap.map" : null));
@@ -337,8 +360,8 @@ public sealed partial class GameSession : IDisposable
             _wipeUntil > now || _reviveClicks > 0, millLocal, pendingCard).ConfigureAwait(false);
         if (millLocal && scene is { Page: "ap.mill", Overlay: null }) MinimumSettleMs = 330;
         CurrentMap = null;
-        if (seekMap && scene is { Page: "ap.unknown", Overlay: null } && Locator != null &&
-            position?.WaitingForWorld(scene) != true)
+        bool inTransit = position?.InTransit == true;
+        if (seekMap && scene is { Page: "ap.unknown", Overlay: null } && Locator != null && !inTransit)
         {
             CurrentMap = ReadMap(frame, scene, cancel);
             if (CurrentMap != null) scene = scene with { Page = "ap.map" };
@@ -353,6 +376,26 @@ public sealed partial class GameSession : IDisposable
             HeadingDeg = scene.HeadingDeg, CameraDeg = scene.CameraDeg,
             Steering = scene.Page == "ap.world" && scene.Overlay == null ? run.Live.Steering : null,
             Mounted = scene.Mounted, Flying = scene.Flying });
+        if (position?.Teleport is { } trip)
+        {
+            bool crest = inTransit && !crestChecked && scene.MiniMap == null && scene.Overlay is null or "ap.unknown" &&
+                _vision.TeleportCrest(frame);
+            bool loading = inTransit && (scene.Page == "ap.loading" || crest);
+            if (inTransit && scene is { Page: "ap.world", Overlay: null, MiniMap: not null })
+                position.BeginLanding(run, now);
+            else if (OverlayRegion.LoadingView(scene.Page, scene.Overlay, scene.MiniMap != null,
+                scene.Hits.ContainsKey("danger"), loading))
+            {
+                Interrupt(run, inTransit ? "nav.teleporting" : "nav.landing");
+                if (crest) trip.ObserveCrest(run.NowMs, true);
+                else
+                {
+                    if (inTransit && !trip.WaitForLoading(run.NowMs, loading)) BlockedReason = "nav.locationFailed";
+                    _waitUntil = run.NowMs + 180;
+                }
+                return null;
+            }
+        }
         if (pendingCard && (scene.Overlay == "ap.cost" || scene.CardReview == "matched"))
         {
             var decision = _card.Observe(run.NowMs, scene.FrameId, scene.CardReview == "matched");
@@ -431,13 +474,6 @@ public sealed partial class GameSession : IDisposable
             _waitUntil = run.NowMs + 350;
             return null;
         }
-        if (position?.WaitingForWorld(scene) == true)
-        {
-            Interrupt(run, "nav.teleporting");
-            if (position.LandingExpired(run.NowMs)) BlockedReason = "nav.locationFailed";
-            _waitUntil = run.NowMs + 180;
-            return null;
-        }
         // A combat cinematic can hide the world HUD. Do not try to dismiss it with Escape.
         if (_fight && fighting && scene.Overlay == null && !scene.Hits.ContainsKey("danger") &&
             (scene.Page == "ap.unknown" || scene.Page == "ap.world" && scene.MiniMap == null))
@@ -450,15 +486,6 @@ public sealed partial class GameSession : IDisposable
         {
             Interrupt(run, "session.loading");
             _waitUntil = now + 180;
-            return null;
-        }
-        // The teleport panel fades into artwork without a loading label. Do not send Escape into the transition.
-        // A panel the caller is still working on goes through: its own checks retry a button that did not take.
-        if (inTransit && !scene.Hits.ContainsKey("danger") &&
-            (scene.Overlay == "ap.teleport" && !acceptTeleport || scene is { Page: "ap.unknown", Overlay: null }))
-        {
-            Interrupt(run, "nav.teleporting");
-            _waitUntil = run.NowMs + 180;
             return null;
         }
         // A temporary OCR miss must not invalidate an in-flight submission or trigger Escape.

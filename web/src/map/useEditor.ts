@@ -32,7 +32,6 @@ export function validWaypoint(point: Waypoint) {
     && validNumber(point.dwellSeconds ?? 0, { min: 0, max: 600 })
     && (!s || (validNumber(s.seconds, { min: s.combat ? 0 : 1, max: 600, step: 1 })
       && validNumber(s.soft, { min: 0, max: 500, step: 1 })
-      && validNumber(s.hard, { min: 0, max: 500, step: 1 }) && (!s.hard || s.soft < s.hard)
       && validNumber(s.bossCampKills ?? 5, campLimits.bossCampKills)
       && validNumber(s.bossDailyLimit ?? 5, campLimits.bossDailyLimit)
       && validNumber(s.bossRespawnS ?? 60, campLimits.bossRespawnS)))
@@ -81,6 +80,7 @@ export function useEditor(editing: boolean) {
   const [picks, setPicks] = useState<KiboSite[]>()
   const [filter, setFilter] = useState('')
   const [nearest, setNearest] = useState(true)
+  const [merge, setMerge] = useState(true)
   const [travel, setTravel] = useState<'auto'|'ground'|'air'>('auto')
   const [patrol, setPatrol] = useState(true)
   const [start, setStart] = useState('')
@@ -135,7 +135,7 @@ export function useEditor(editing: boolean) {
     setDrawing(undefined)
     setHistory(emptyHistory)
     setTool(route.points.length ? 'pan' : 'point')
-    setFocus(undefined)
+    setFocus(route.points.length ? { point: route.points[0], fit: route.points } : undefined)
     setInitialized(true)
   }
   async function open(id: string, shiny = false, pick = false) {
@@ -194,11 +194,12 @@ export function useEditor(editing: boolean) {
   function generate() {
     if (!picks?.length || busy || !route || !home) return
     void run(async () => {
-      const next = await request('planSpawns', { mapId: home.atlas.id, ids: picks.map(p => p.id), nearest,
-        fences: route.fences, roads: route.roads, boundary: route.boundary, travel, patrol, start })
+      const next = await request('planSpawns', { mapId: home.atlas.id, ids: picks.map(p => p.id), nearest, merge,
+        fences: route.fences, roads: route.roads, travel, patrol, start })
       if (next.mapId !== home.atlas.id || next.mapVersion !== home.atlas.version) throw new Error('route.version')
+      const count = next.points.filter(p => p.station).length
       const name = !route.id && route.name !== t('editor.defaultFarm') ? route.name :
-        t('editor.spawnName', { name: next.name, n: picks.length }).slice(0, 100)
+        t('editor.spawnName', { name: next.name, n: count }).slice(0, 100)
       const first = next.points.findIndex(p => p.station)
       if (first < 0) throw new Error('editor.pickInvalid')
       commit({ ...next, name }, first)
@@ -214,7 +215,7 @@ export function useEditor(editing: boolean) {
       const flights = next.points.filter((p, i) => p.travel === 'air' &&
         (next.points[i - 1]?.travel !== 'air' || next.points[i - 1]?.station)).length
       const rings = next.points.filter(p => p.station?.sweep?.length).length
-      notify(t('editor.pickedDraft', { n: picks.length, flights, rings }) + (adjusted ? t('editor.pickedAdjusted', { adjusted }) : ''))
+      notify(t('editor.pickedDraft', { picked: picks.length, n: count, flights, rings }) + (adjusted ? t('editor.pickedAdjusted', { adjusted }) : ''))
     })
   }
   function undo() {
@@ -340,7 +341,7 @@ export function useEditor(editing: boolean) {
     const point = newWaypoint(route, p, target, layer ?? 0, kind)
     if (tool === 'station' && route.farmVersion && !focus) {
       point.kind = 'stop'
-      point.station = { seconds: 30, soft: 0, hard: 0, search: 'sweep', combat: 'normal', closedSweep: true }
+      point.station = { seconds: 30, soft: 0, search: 'sweep', combat: 'normal', closedSweep: true }
     }
     points.splice(target, 0, point)
     commit({ ...route, points }, target)
@@ -383,13 +384,14 @@ export function useEditor(editing: boolean) {
     throw error
   }
   const canSave = !busy && !sketch && invalidPoint < 0 && !!route && validDraft(route, home?.atlas.id)
-  function save(asCopy: boolean) {
+  function save(asCopy: boolean, afterSave?: (id: string) => void) {
     if (!route || !canSave) return
     void run(async () => {
       const result = await request('saveRoute', { route, asCopy: asCopy || copyOnly }).catch(preserveDraft)
       reset(result)
       await refreshRoutes(result.id)
       notify(t('editor.saved', { name: result.name }))
+      afterSave?.(result.id)
     })
   }
   function deleteRoute() {
@@ -415,7 +417,7 @@ export function useEditor(editing: boolean) {
     filterLayer, visibleLayer: onlyCurrentLayer && invalidPoint < 0 ? current?.layer : undefined,
     group, selectRoute, switchTo, confirmSwitch, discard: () => switchTo && run(() => open(switchTo.id, switchTo.shiny, switchTo.pick)),
     catalog, startPicking, picker: picks && { picks, spawns, filter, setFilter, nearest, setNearest, toggleSpawn, generate,
-      travel, setTravel, patrol, setPatrol, starts, start, setStart,
+      travel, setTravel, patrol, setPatrol, merge, setMerge, starts, start, setStart,
       clear: () => setPicks([]), cancel: () => { if (!busy) setPicks(undefined) },
       locate: (point: Point) => setFocus({ point, zoom: true }), ready: catalog.ready, failure: catalog.failure, retry: catalog.retry },
     askDelete, confirmDelete, deleteRoute, exportRoute, canSave, save, section, setSection,

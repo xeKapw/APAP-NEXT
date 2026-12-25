@@ -53,7 +53,7 @@ internal static partial class Program
         Check(batch[1].Farm && !farm.Flight && farm.Points[0] is { BossName: "A", X: 110, Y: 100, Teleport: { X: 100, Y: 75 } }
             && farm.HealingPin(null) == null, "boss pin, ground arrival and healing are distinct");
         Check(farm.Points[1].Station is { Mode: "boss", BossCampKills: 3, BossRespawnS: 75, BossDailyLimit: 0,
-                Inner.Length: 4, Outer: null, Laps: 2, Sweep.Length: 2, Hard: 0, Soft: 20, Seconds: 40 }
+                Inner.Length: 4, Laps: 2, Sweep.Length: 2, Soft: 20, Seconds: 40 }
             && farm.Fences![0][0] == new WorldPoint(150,25), "exclude polygons differ from station bounds");
         Check(farm.FarmOptions is { Smart: false, Delay: 180, Rounds: 2, Axis: ["attack","Q","3"] },
             "manual combat sequence preserves order and legal intervals");

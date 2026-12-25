@@ -1,6 +1,6 @@
 import type { Plan, Point, Route, Waypoint } from '../model'
 
-export type Zone = 'inner' | 'outer' | 'sweep' | 'boundary'
+export type Zone = 'inner' | 'sweep'
 export type Region = { index: number; zone: Zone }
 export type ZoneEdit = Region & { points: Point[] }
 type Step = Region & { edits: ZoneEdit[] }
@@ -16,26 +16,18 @@ function same(a: Point, b: Point) {
 export function vertices(route: Route, region: Region, edits: ZoneEdit[] = []) {
   const changed = edits.find(e => matches(e, region))
   if (changed) return changed.points
-  if (region.zone === 'boundary') return route.boundary ?? []
   const points = route.points[region.index]?.station?.[region.zone] ?? []
   return region.zone === 'sweep' && points.length > 3 && same(points[0], points.at(-1)!)
     ? points.slice(0, -1) : points
 }
 
-// A route boundary has no waypoint owner. Legacy station limits remain local.
 export function regionFor(route: Route, zone: Zone, index: number): Region | undefined {
-  if (zone === 'boundary') return { zone, index: -1 }
   const station = route.points[index]?.station
-  if (!station || zone === 'sweep' && station.search === 'rotate' ||
-      zone === 'outer' && !station.outer?.length) return
+  if (!station || zone === 'sweep' && station.search === 'rotate') return
   return { index, zone }
 }
 
 export function editableZones(route: Route, zone: Zone, edits: ZoneEdit[], layer?: number): ZoneEdit[] {
-  if (zone === 'boundary') {
-    const region = { zone, index: -1 } as const
-    return [{ ...region, points: vertices(route, region, edits) }]
-  }
   const result: ZoneEdit[] = []
   route.points.forEach((p, i) => {
     if (layer != null && p.layer !== layer) return
@@ -80,11 +72,6 @@ export function applyZones(route: Route, edits: ZoneEdit[]): Route {
   const result = { ...route, points }
   for (const edit of edits) {
     const { index, zone } = edit
-    if (zone === 'boundary') {
-      if (edit.points.length >= 3) result.boundary = edit.points
-      else delete result.boundary
-      continue
-    }
     const point = points[index]
     if (!point?.station) continue
     const station = { ...point.station }

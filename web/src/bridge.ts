@@ -89,11 +89,17 @@ export function useRunningPlugin() {
 export function useRunningRoute() {
   return useSyncExternalStore(subscribe, () => active() ? last?.routeId ?? '' : '')
 }
+export function useActiveLine() {
+  return useSyncExternalStore(subscribe, () => active() && last?.plugin === 'farm_shiny' ? last.activeLine ?? '' : '')
+}
 export function useRunningMap() {
   return useSyncExternalStore(subscribe, () => active() ? last?.mapId ?? '' : '')
 }
 export function useRunId() {
   return useSyncExternalStore(subscribe, () => last?.runId ?? 0)
+}
+export function useChestProgress(enabled: boolean) {
+  return useSyncExternalStore(subscribe, () => enabled && last?.plugin === 'daily-chests' ? last.goalIndex : undefined)
 }
 export function useRouteInUse(id?: string) {
   // 只订阅运行中的执行队列，待启动的草稿仍允许用户编辑。

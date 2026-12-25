@@ -11,7 +11,7 @@ import { useWorkspace } from '../workspace'
 import { discoverySymbol } from './DiscoveryPins'
 import { shinyLines } from './shinyLines'
 import { t, time } from '../text'
-import { drawLimits, drawPlan, fitPoints, latLng, pin, routeShape, useGroup, type Layers } from './Drawing'
+import { drawLimits, drawPlan, fitPoints, latLng, pin, symbol, routeShape, useGroup, type Layers } from './Drawing'
 import { readRoute, savedPreview } from './usePlan'
 import { farmStops, sweepPath } from '../routes'
 
@@ -19,15 +19,29 @@ const AMBER = '#d9892b', FOUND = '#9245cf'
 /** Asking the map to show every line of the batch: the panel raises it, the drawing answers it. */
 export const FIT_FARM_SHINY = 'apap:fit-farm-shiny'
 
-export function FarmShinyDrawing({ map, atlas, layers, records }: {
-  map: L.Map; atlas: Atlas; layers: Layers; records: FoundEvents
+export function FarmShinyDrawing({ map, atlas, layers, records, hovered, activeLine }: {
+  map: L.Map; atlas: Atlas; layers: Layers; records: FoundEvents; hovered: string; activeLine: string
 }) {
-  const { selected: routeId, farmShiny: { routes, checked, hidden } } = useWorkspace()
+  const { selected: previewId, farmShiny: { routes, checked, hidden } } = useWorkspace()
+  const routeId = activeLine || previewId
   const group = useGroup(map)
+  const highlight = useGroup(map)
+  const hover = routes.find(row => row.id === hovered && row.mapId === atlas.id && !hidden.includes(row.id))
+  useEffect(() => {
+    if (!hover || !layers.path) return
+    let live = true
+    const timer = window.setTimeout(async () => {
+      try {
+        const [data, plan] = await Promise.all([readRoute(hover), savedPreview(hover, atlas.revision)])
+        if (live) drawPlan(highlight, data, plan, true, undefined, { sweep: layers.sweep })
+      } catch (error) { if (live) report(error) }
+    }, 55)
+    return () => { live = false; window.clearTimeout(timer); highlight.clearLayers() }
+  }, [highlight, hover, layers.path, layers.sweep, atlas.revision])
   const finds = records.events
   const [selected, select] = useState<number>()
-  const lines = useMemo(() => shinyLines(routes, checked, hidden, atlas.id, layers.farmShiny ? finds : [], routeId),
-    [routes, checked, hidden, atlas.id, layers.farmShiny, finds, routeId])
+  const lines = useMemo(() => shinyLines(routes, layers.otherRoutes ? checked : [], hidden, atlas.id, layers.farmShiny ? finds : [], routeId),
+    [routes, checked, layers.otherRoutes, hidden, atlas.id, layers.farmShiny, finds, routeId])
   const current = selected == null ? undefined : lines.find(row => row.events.some(e => e.id === selected))
   const find = current?.events.find(e => e.id === selected)
   useEffect(() => {
@@ -57,6 +71,7 @@ export function FarmShinyDrawing({ map, atlas, layers, records }: {
             { interactive: true, keyboard: true, bubblingMouseEvents: false, zIndexOffset: 920, riseOnHover: true }, 32)
             .on('click', () => select(event.id))
         }
+        if (line.id !== routeId && !layers.otherRoutes) continue
         let path = cache.current.get(line.id)
         if (!path || path.revision !== line.revision) {
             try { path = await readRoute(line) } catch { continue }
@@ -64,12 +79,12 @@ export function FarmShinyDrawing({ map, atlas, layers, records }: {
             cache.current.set(line.id, path)
         }
         const stops = farmStops(path)
-        if (layers.path) {
+        if (layers.path || layers.sweep) {
           try {
             const plan = await savedPreview(line, atlas.revision)
             if (!live) return
             drawPlan(group, path, plan, false, undefined, {
-              mixed: true, tip: t('farmShiny.lineTip', { name: line.name, n: stops.length }),
+              mixed: true, sweep: layers.sweep, path: layers.path, tip: t('farmShiny.lineTip', { name: line.name, n: stops.length }),
             })
           } catch (error) {
             // A failed preview must not turn an unknown walk into a passable straight line.
@@ -78,14 +93,16 @@ export function FarmShinyDrawing({ map, atlas, layers, records }: {
           }
         }
         if (layers.features) {
-          if (path.boundary) routeShape(group, path.boundary, 'boundary')
           for (const points of path.fences ?? []) routeShape(group, points, 'fences')
           for (const points of path.roads ?? []) routeShape(group, points, 'roads')
         }
-        if (!layers.points) continue
+        if (layers.points && line.id === routeId) path.points.forEach((p, i) =>
+          pin(group, p, symbol('wp ' + (p.station ? 'station' : p.kind), String(i + 1)),
+            t('editor.number', { n: i + 1 }), { interactive: false }, 20))
         for (const stop of stops) {
           const at = latLng(stop)
-          drawLimits(group, stop)
+          if (layers.limits) drawLimits(group, stop)
+          if (!layers.points || line.id === routeId) continue
           if (!stop.station || stop.station.combat === 's' && !stop.station.inner?.length && !stop.station.soft)
             L.circle(at, { radius: FIGHT_LEASH_M, color, weight: 1, dashArray: '2 5',
               fillOpacity: .04, opacity: .65, interactive: false }).addTo(group)
@@ -97,7 +114,7 @@ export function FarmShinyDrawing({ map, atlas, layers, records }: {
     }
     void render()
     return () => { live = false }
-  }, [group, lines, layers.path, layers.points, layers.features, atlas.revision])
+  }, [group, lines, layers.path, layers.points, layers.features, layers.limits, layers.sweep, layers.otherRoutes, routeId, atlas.revision])
 
   useEffect(() => {
     const fit = () => {

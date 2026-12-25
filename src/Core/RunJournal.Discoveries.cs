@@ -1,7 +1,8 @@
 namespace Apap.Core;
 
 public sealed record DiscoveryMeasurement(Discovery Item, int Quality, DiscoveryProof? Proof);
-public sealed record DiscoveryContext(Discovery Item, long? RunId, string RouteName, string? Track);
+public sealed record DiscoveryContext(Discovery Item, long? RunId, string RouteName, string? Track,
+    string[]? Aliases = null);
 
 public sealed partial class RunJournal
 {
@@ -54,13 +55,14 @@ public sealed partial class RunJournal
     {
         using var db = Open();
         using var query = Query(db, """
-            SELECT p.track, r.label FROM discoveries d
+            SELECT p.track, r.label, p.proof FROM discoveries d
             LEFT JOIN discovery_proof p ON p.id=d.id
             LEFT JOIN runs r ON r.id=$2 AND (r.map_id=d.map OR r.map_id='')
             WHERE d.id=$0 AND d.map=$1 AND d.origin=$3
             """, item.Id, item.MapId, run, item.Source);
         using var row = query.ExecuteReader();
         if (!row.Read()) return null;
-        return new(item, run, row.IsDBNull(1) ? "" : row.GetString(1), row.IsDBNull(0) ? null : row.GetString(0));
+        return new(item, run, row.IsDBNull(1) ? "" : row.GetString(1), row.IsDBNull(0) ? null : row.GetString(0),
+            row.IsDBNull(2) ? null : DiscoveryProof.Decode(row.GetString(2))?.Aliases);
     }
 }

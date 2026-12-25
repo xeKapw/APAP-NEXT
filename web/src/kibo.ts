@@ -2,7 +2,7 @@ import type { Discovery, HabitatMatch, Point } from './model'
 
 // Project a marker only when the backend resolved a unique site. Raw measurements are immutable.
 export function displayPoint(item: Discovery): Point {
-  return item.kind === 'discovery.special' && item.association === 'matched' && item.habitat
+  return item.kind === 'discovery.special' && item.counts?.key !== 'discovery.moving' && item.association === 'matched' && item.habitat
     ? item.habitat : item.position
 }
 

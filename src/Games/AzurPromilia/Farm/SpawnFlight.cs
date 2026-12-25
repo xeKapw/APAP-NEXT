@@ -23,8 +23,6 @@ internal sealed class SpawnFlight(AtlasInfo atlas, NavMeshPack mesh, LayerGrid g
 
     private bool Allowed(WorldPoint a, WorldPoint b)
     {
-        if (route.Boundary is { } boundary && (!Geometry.Inside(a, boundary) || Geometry.Crosses(a, b, boundary)))
-            return false;
         foreach (var fence in route.Fences ?? [])
         {
             if (Geometry.Inside(a, fence) || Geometry.Inside(b, fence) || Geometry.Crosses(a, b, fence)) return false;

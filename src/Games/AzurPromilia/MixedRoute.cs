@@ -21,6 +21,14 @@ public sealed record FarmAction(string Kind, double? Seconds = null, AltitudeMod
 
 public static class MixedRoute
 {
+    public static bool CanBypassGround(Route route, int index) =>
+        index > 0 && index + 1 < route.Points.Length &&
+        route.Points[index] is { Travel: Travel.Ground, Kind: WaypointKind.Pass or WaypointKind.Stop,
+            Teleport: null, Station: not { Mode: "boss" }, Actions: null or [], DwellSeconds: null or 0,
+            AltitudeSeconds: 0, Vertical: null, Altitude: null } &&
+        !route.Points[index].DirectGround &&
+        route.Points[index + 1] is { Travel: Travel.Ground, DirectGround: false };
+
     // Only a fresh takeoff into a landing or final destination can borrow height.
     // An intermediate pass, authored lift or XYZ profile owns its own clearance.
     internal static bool AutomaticTransfer(Route route, int index) =>
@@ -74,7 +82,7 @@ public static class MixedRoute
             throw new DataError("route.purpose");
         var points = source.Points.Select((p, i) =>
         {
-            var station = source.CombatStop(p) ? new FarmStation(0, 0, 0, Search: "rotate", Combat: "s")
+            var station = source.CombatStop(p) ? new FarmStation(0, 0, Search: "rotate", Combat: "s")
                 : p.Station is { } site ? site with { Search = "sweep", Combat = "normal" } : null;
             var actions = RouteMovement.Authored(p);
             return p with
@@ -217,7 +225,7 @@ public static class MixedRoute
         if (index == 0 && healedAt.HasValue && healedAt == p.Teleport && string.IsNullOrWhiteSpace(p.BossName))
             p = p with { Teleport = null };
         var here = p with { Teleport = null, BossName = null, BossLocale = null, Travel = Travel.Ground,
-            Kind = WaypointKind.Stop, Actions = null, Station = null };
+            Kind = WaypointKind.Stop, Actions = null, Station = null, DirectGround = false };
         bool afterStation = false;
         foreach (var a in commands)
         {

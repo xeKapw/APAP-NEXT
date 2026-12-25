@@ -10,6 +10,7 @@ namespace Apap.Games.AzurPromilia.Vision;
 public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel, double sampleMeters,
     long runId, RunJournal journal, RecentLog log, bool exploring = false)
 {
+    internal PatrolSurvey? Patrol { get; init; }
     private const int MaxFrames = 512;
     private const long MaxBytes = 96 * 1024 * 1024;
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> OpenFolders =
@@ -85,9 +86,10 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
         bool due = Due(frame.CapturedMs, here);
         _last = frame.CapturedMs;
         bool review = survey.Reviewing || survey.Review != ReviewEvent.None;
-        // If the entire encounter falls between two distance samples, retain a single
-        // same-frame dual observation. Do not borrow another icon or reset the odometer.
-        bool confirmation = survey.Seen.Any(s => s.Hit.InWorld && !_photographed.Contains(s.Track) &&
+        // Patrol keeps the first minimap sighting even when no world icon was available.
+        // A first sighting must not reset the independent distance sampler.
+        bool initial = Patrol != null && survey.Seen.Any(s => !_photographed.Contains(s.Track));
+        bool confirmation = initial || survey.Seen.Any(s => s.Hit.InWorld && !_photographed.Contains(s.Track) &&
             _proofs.ContainsKey(s.Track) && (exploring || s.Hit.Kind == DiscoveryVision.Egg || s.Verified));
         if (!due && !review && !confirmation) return;
         try
@@ -96,11 +98,11 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
             using var pixels = frame.View();
             using var crop = pixels.Crop(region);
             Folder ??= Path.Combine(Path.GetDirectoryName(journal.DirectoryPath)!, "minimap-review",
-                now.ToString("yyyy-MM-dd"), $"{runId}-{Guid.NewGuid():N}");
+                GameDay.Of(now).ToString("O"), $"{runId}-{Guid.NewGuid():N}");
             string name = $"{_queued + 1:D4}-{frame.Sequence}.jpg";
             var shot = new Snapshot(name, atlas.Id, runId, frame.CapturedMs, now, here, miniMetersPerPixel,
                 review ? survey.Review == ReviewEvent.None ? "review" : survey.Review.ToString() :
-                    due ? "distance" : "confirmation", "", survey.Seen, approved, survey.ApprovedAfter);
+                    due ? "distance" : initial ? "minimap" : "confirmation", "", survey.Seen, approved, survey.ApprovedAfter);
             _writer ??= Task.Run(WriteAsync);
             // Copy only the ROI. The original frame may return to its pool on the next tick.
             var owned = crop.Clone();
@@ -113,7 +115,7 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
             }
             _queued++;
             foreach (var icon in shot.Hits)
-                if (icon.Hit.InWorld) _photographed.Add(icon.Track);
+                if (Patrol != null || icon.Hit.InWorld) _photographed.Add(icon.Track);
             if (due) _traveled = Math.Max(0, _traveled - sampleMeters);
         }
         catch (Exception ex) when (IsFailure(ex)) { Failed(ex); }
@@ -134,7 +136,7 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
             using var pixels = frame.View();
             using var crop = pixels.Crop(region);
             Folder = Path.Combine(Path.GetDirectoryName(journal.DirectoryPath)!, "minimap-review",
-                now.ToString("yyyy-MM-dd"), $"{runId}-{track}");
+                GameDay.Of(now).ToString("O"), $"{runId}-{track}");
             var shot = new Snapshot($"0001-{frame.Sequence}.png", atlas.Id, runId, frame.CapturedMs,
                 now, position ?? default, miniMetersPerPixel, position.HasValue ? "encounter" : "unlocated",
                 "", [new(hit, track, false)], [], null);
@@ -273,14 +275,73 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
     public async Task CompleteAsync(DiscoveryVision vision)
     {
         if (!_queue.Writer.TryComplete()) return;
-        if (_writer == null) return;
-        try { await ReviewAsync(vision).ConfigureAwait(false); }
+        try
+        {
+            if (_writer != null) await _writer.ConfigureAwait(false);
+            IReadOnlyList<PatrolFix> located = Patrol == null ? [] : await ResolveAsync(Patrol).ConfigureAwait(false);
+            if (_writer != null) await ReviewAsync(vision, located).ConfigureAwait(false);
+        }
         finally { if (Folder != null) OpenFolders.TryRemove(Folder, out _); }
     }
 
-    private async Task ReviewAsync(DiscoveryVision vision)
+    // Geometry never depends on the JPEG writer, its distance interval, or the evidence budget.
+    private async Task<IReadOnlyList<PatrolFix>> ResolveAsync(PatrolSurvey patrol)
     {
-        await _writer!.ConfigureAwait(false);
+        var results = patrol.Solve();
+        int confirmed = 0;
+        foreach (var fix in results)
+        {
+            bool egg = fix.Kind is DiscoveryVision.Egg or KiboResources.SuspectEgg;
+            string prior = egg ? KiboResources.SuspectEgg : KiboResources.SuspectSpecial;
+            if (fix.Kind != prior) confirmed++;
+            journal.RecordDiscovery(KiboResources.Origin(runId), fix.Kind, fix.Position, atlas.Id,
+                fix.Detail, fix.Quality, fix.Proof, fix.Time, prior);
+        }
+        if (results.Count > 0)
+        {
+            try { await journal.FlushAsync(CancellationToken.None).ConfigureAwait(false); }
+            catch (TimeoutException) { log.Add("discovery.reviewPending"); }
+        }
+        log.Add("discovery.patrolSolved", $"{patrol.Samples.Count}/{confirmed}/{results.Count - confirmed}");
+        if (patrol.Samples.Count == 0) return results;
+        try
+        {
+            var gameDay = GameDay.Of(patrol.Samples[0].Time);
+            if (Count == 0)
+            {
+                Folder ??= Path.Combine(Path.GetDirectoryName(journal.DirectoryPath)!, "minimap-review",
+                    gameDay.ToString("O"), $"{runId}-{Guid.NewGuid():N}");
+                OpenFolders.TryAdd(Folder, 0);
+                Directory.CreateDirectory(Folder);
+            }
+            using var file = new FileStream(Path.Combine(Folder!, "observations.json"), FileMode.CreateNew, FileAccess.Write);
+            JsonSerializer.Serialize(file, new { runId, atlas.Id, gameDay,
+                miniMetersPerPixel, patrol.Samples, results }, JsonSerializerOptions.Web);
+        }
+        catch (Exception ex) when (IsFailure(ex)) { log.Add("discovery.archiveFailed", ex.GetType().Name); }
+        return results;
+    }
+
+    // Keep weak pulses out of the normal detection array. They cannot validate a live hit
+    // or add a world vote, and a same-frame match already owns its part of the minimap.
+    internal static (IconHit Icon, WorldPoint? Site)[] ReviewMisses(IconHit[] icons, List<IconHit> pulses,
+        TrackedIcon[] live, WorldPoint origin, PatrolSurvey? patrol)
+    {
+        var missed = icons.Where(icon => !live.Any(h => SameIcon(icon, h.Hit)))
+            .Select(icon => (Icon: icon, Site: (WorldPoint?)null)).ToList();
+        if (patrol != null)
+            foreach (var pulse in pulses)
+            {
+                if (live.Any(h => double.Hypot(h.Hit.Dx - pulse.Dx, h.Hit.Dy - pulse.Dy) <= 12)) continue;
+                if (patrol.ReviewEggSite(origin, pulse.Dx, pulse.Dy) is not { } site ||
+                    missed.Any(m => m.Site == site)) continue;
+                missed.Add((pulse, site));
+            }
+        return [.. missed];
+    }
+
+    private async Task ReviewAsync(DiscoveryVision vision, IReadOnlyList<PatrolFix> located)
+    {
         if (_dropped > 0) log.Add("discovery.archiveBusy", _dropped.ToString());
         if (Folder == null || Count == 0) return;
         log.Add("discovery.archiveStart", Count.ToString());
@@ -297,28 +358,37 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
             {
                 using var frame = Restore(Folder, shot);
                 if (frame == null) throw new InvalidDataException("Invalid archive image");
-                var icons = vision.Observe(frame, frame.Content, miniOnly: true);
+                var pulses = new List<IconHit>();
+                var icons = Patrol == null ? vision.Observe(frame, frame.Content, miniOnly: true)
+                    : vision.ReviewMini(frame, pulses);
                 Rechecked++;
                 // Save newly visible icons for manual inspection, even if there was no
                 // live detection. A JPG cannot supply the missing world-marker vote.
-                var missed = icons.Where(icon => !shot.Hits.Any(live => SameIcon(icon, live.Hit)))
-                    .Select((icon, i) => (Icon: icon, Track: $"review-{shot.Sha256}-{i}")).ToArray();
-                foreach (var (icon, track) in missed)
+                var missed = ReviewMisses(icons, pulses, shot.Hits, shot.Position, Patrol)
+                    .Select((m, i) => (m.Icon, m.Site, Track: $"review-{shot.Sha256}-{i}")).ToArray();
+                foreach (var (icon, site, track) in missed)
                 {
                     var peers = shot.Hits.Where(h => h.Hit.Kind == icon.Kind).Select(h => h.Track)
                         .Concat(missed.Where(m => m.Icon.Kind == icon.Kind && m.Track != track).Select(m => m.Track));
                     var suspect = survey.Suspect(shot.CapturedMs, shot.Position, icon, shot.Sha256, track, [.. peers]);
+                    if (site is { } point && suspect is { Proof: { } proof } hint)
+                        suspect = hint with { Position = point, Detail = "discovery.reviewGlow|1|0",
+                            Proof = proof with { Estimate = new(point, point), Unlocated = false } };
+                    if (icon.Kind == DiscoveryVision.Egg && suspect?.Proof is { } evidence &&
+                        PatrolSurvey.CoversEgg(located, evidence)) suspect = null;
                     reviewOnly.Add(new(shot.File, shot.Time, shot.Position, icon, suspect));
                 }
                 foreach (var live in shot.Hits)
                 {
                     if (Corroborate(live, icons, shot.CapturedMs, _verified) is not { } match) continue;
                     matched++;
-                    var key = (shot.Time.Date, live.Track);
+                    if (Patrol != null) continue; // Sparse JPEG replay must not overwrite the full trajectory fit.
+                    var key = (DiscoverySnapshot.ScanDay(shot.Time), live.Track);
                     if (!groups.TryGetValue(key, out var points)) groups[key] = points = [];
                     points.Add((shot.CapturedMs, shot.Position, match));
                 }
-                frames.Add(new(shot.File, shot.MapId, shot.Position, true, shot.Hits.Length, icons.Length, matched));
+                frames.Add(new(shot.File, shot.MapId, shot.Position, true, shot.Hits.Length,
+                    icons.Length + missed.Count(m => m.Site != null), matched));
             }
             catch (Exception ex) when (IsFailure(ex) || ex is InvalidDataException)
             {
@@ -329,11 +399,11 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
         foreach (var ((day, track), points) in groups)
         {
             if (survey.Refine(track, points) is not { } fix) continue;
-            // Keep the original track, its co-visible peers and the original local day.
+            // Keep the original track, its co-visible peers and the original game day.
             // A replay cannot turn a previously unverified suspicion into a new sighting.
             if (!_proofs.TryGetValue(track, out var proof)) continue;
             proof = proof with { Estimate = null, Unlocated = false };
-            var capture = _entries.Last(s => s.Time.Date == day && s.CapturedMs == points[^1].At);
+            var capture = _entries.Last(s => DiscoverySnapshot.ScanDay(s.Time) == day && s.CapturedMs == points[^1].At);
             journal.RecordDiscovery(KiboResources.Origin(runId, exploring), fix.Kind, fix.Position, atlas.Id, fix.Detail, fix.Quality, proof, capture.Time);
             results.Add(fix with { Proof = proof });
         }

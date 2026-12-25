@@ -11,7 +11,7 @@ internal enum Next { Line, FightHere, RecoveryClimb }
 
 /// <summary>
 /// Runs one farm line. It starts at the first point, mounts, flies the remaining points and clears
-/// each combat point, and stops at the first confirmed special kibo. One Step handles one frame;
+/// each combat point, and stops at a confirmed special kibo when protection is enabled. One Step handles one frame;
 /// routines that used to sleep are carried across steps by a script, so nothing here blocks.
 /// </summary>
 public sealed partial class FarmEngine : IDisposable
@@ -179,8 +179,7 @@ public sealed partial class FarmEngine : IDisposable
         }
         // The teleport panel of the line's start is expected here: without accepting it the session would close it.
         int revivals = _game.Revivals;
-        var scene = await _game.ObserveAsync(frame, run, token, seekMap: _position.InMap, acceptTeleport: _position.AwaitingDetail,
-            inTransit: _position.InTransit(run.NowMs), position: _position, fighting: _mode == Mode.Fight,
+        var scene = await _game.ObserveAsync(frame, run, token, position: _position, fighting: _mode == Mode.Fight,
             checkParty: Mixed && _mode is (Mode.Land or Mode.Exit)).ConfigureAwait(false);
         if (PartyResult(run, revivals) is { } recovery) return recovery;
         if (_game.CombatViewMissing) return WaitForCombatView(run, run.Live.Page);
@@ -253,7 +252,12 @@ public sealed partial class FarmEngine : IDisposable
         if (_inCombat || _mode == Mode.Fight) _unsafeUntil = now + 2500;
         if (!Mixed && _game.IsCurrent(frame)) ObserveSpeed(frame, scene, run, token);
         var state = _position.Observe(frame, scene, run, token, tolerateMissing: _mode == Mode.Fight || _landingScan != null, panelHandled: true);
-        if (watch)
+        if (watch && _route.FindAction == "off")
+        {
+            // Landing rotation still needs a fresh minimap observation.
+            if (scene.MiniMap != null) _scannedAt = frame.Sequence;
+        }
+        else if (watch)
         {
             if (Mixed) _watchFrame = frame.Sequence;
             var scan = _game.Scanner is { } scanner
@@ -263,8 +267,6 @@ public sealed partial class FarmEngine : IDisposable
                 return Found(run, hit, scan.Fix ?? (state == LocationState.Measured ? _position.Position : _lastHere));
             if (!scan.Reused && scene.MiniMap != null) _scannedAt = frame.Sequence;
         }
-        if (Mixed && state == LocationState.Measured && RouteMovement.StopOutsideBoundary(_route, _position.Position, run))
-            return FarmStep.Review;
         if (_mode == Mode.Fight)
         {
             if (state != LocationState.Measured) return WaitForCombatView(run, "position");
@@ -384,7 +386,7 @@ public sealed partial class FarmEngine : IDisposable
 
     private FarmStep Origin(RunContext run, Scene scene, long now)
     {
-        if (!_located || scene.Page != "ap.world" || _position.InMap || _position.InTransit(now)) return FarmStep.Running;
+        if (!_located || scene.Page != "ap.world" || _position.InMap || _position.InTransit) return FarmStep.Running;
         var origin = _route.Points[0];
         if (_here.DistanceTo(origin.Position) > origin.Radius) return Failed(run, "nav.originFar");
         if (_probe > 0) return Probe(run);
@@ -661,6 +663,8 @@ public sealed partial class FarmEngine : IDisposable
         run.Release();
         _script.Clear();
         _keys.Forget();
+        // A return teleport can still see the same icon before the map opens.
+        if (Mixed) _game.FarmScan = null;
         Shiny = hit;
         ShinyAt = at;
         var source = hit.Bounds1080 is { } box

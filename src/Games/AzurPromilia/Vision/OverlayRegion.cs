@@ -6,9 +6,9 @@ internal static class OverlayRegion
 {
     // Called only while a teleport is outstanding. Loading artwork can also
     // trigger the generic panel shape test. Named overlays retain their owners.
-    internal static bool LoadingView(string page, string? overlay, bool minimap, bool danger) =>
-        !danger && !minimap && (overlay == null && page is "ap.unknown" or "ap.loading" or "ap.world" ||
-            page == "ap.unknown" && overlay == "ap.unknown");
+    internal static bool LoadingView(string page, string? overlay, bool minimap, bool danger, bool loading = false) =>
+        !danger && !minimap && overlay is null or "ap.unknown" &&
+        (loading || page is "ap.unknown" or "ap.loading" or "ap.world");
 
     internal static bool Overview(IEnumerable<string> hits) =>
         hits.Contains("worldTitle") && !hits.Contains("mapSwitch") && !hits.Contains("adventureMap") &&
