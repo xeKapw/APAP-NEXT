@@ -76,8 +76,7 @@ public sealed partial class GameSession
 
     public async ValueTask<StepResult> HealAsync(Positioning position, Frame? frame, RunContext run, CancellationToken cancel)
     {
-        var scene = await ObserveAsync(frame, run, cancel, position: position,
-            inTransit: position.InTransit(run.NowMs)).ConfigureAwait(false);
+        var scene = await ObserveAsync(frame, run, cancel, position: position).ConfigureAwait(false);
         cancel.ThrowIfCancellationRequested();
         if (SpecialSeen) return StepResult.Review;
         if ((BattleError ?? BlockedReason) is { } blocked) return run.Unavailable(blocked);

@@ -25,7 +25,7 @@ internal sealed record TextRule(string[] Positive, string[]? Negative = null, st
     bool Exact = false, string? Fragment = null);
 
 internal sealed record Shape(string Area, double MinScore, int Width = 0, int Height = 0,
-    int[][]? Strokes = null, string? File = null, int HighlightFloor = 0, bool Alpha = false);
+    int[][]? Strokes = null, string? File = null, int HighlightFloor = 0, bool Alpha = false, bool EitherPolarity = false);
 internal sealed record HudProfile(double CenterX, double CenterY, double Radius, double ArcDeg);
 internal sealed record OcrFiles(string? Recognition = null, string? Detection = null, string? Alphabet = null,
     int Height = 48, int Width = 384, int DetectionSide = 960, bool Space = true);

@@ -556,8 +556,7 @@ public sealed partial class DailyChestsActivity : IActivity
         // Require an actual teleport even at the last chest or when already close to the pin.
         var position = _escape!;
         _combatBridge?.Clear();
-        var scene = await _game.ObserveAsync(frame, run, cancel, position: position,
-            inTransit: position.InTransit(run.NowMs)).ConfigureAwait(false);
+        var scene = await _game.ObserveAsync(frame, run, cancel, position: position).ConfigureAwait(false);
         cancel.ThrowIfCancellationRequested();
         if (_game.BlockedReason is { } blocked) return run.Unavailable(blocked);
         if (frame == null || !_game.IsCurrent(frame)) return StepResult.Continue;
@@ -609,8 +608,7 @@ public sealed partial class DailyChestsActivity : IActivity
                 });
                 run.Stage("dailyChests.target", $"{segment.SegmentId} wp=0 WalkTeleport");
             }
-            var scene = await _game.ObserveAsync(frame, run, cancel, position: _walkTeleport,
-                inTransit: _walkTeleport.InTransit(run.NowMs)).ConfigureAwait(false);
+            var scene = await _game.ObserveAsync(frame, run, cancel, position: _walkTeleport).ConfigureAwait(false);
             cancel.ThrowIfCancellationRequested();
             if (_game.BlockedReason is { } blocked) return run.Unavailable(blocked);
             if (frame == null || !_game.IsCurrent(frame)) return StepResult.Continue;

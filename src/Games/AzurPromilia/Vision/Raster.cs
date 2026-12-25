@@ -31,7 +31,8 @@ internal static class Raster
             Cv2.Subtract(target, Scalar.All(Math.Min(rule.HighlightFloor, 254)), target);
         using var scores = new Mat();
         Cv2.MatchTemplate(target, pattern, scores, TemplateMatchModes.CCoeffNormed);
-        Cv2.MinMaxLoc(scores, out _, out double high, out _, out Point best);
+        Cv2.MinMaxLoc(scores, out double low, out double high, out Point inverted, out Point best);
+        if (rule.EitherPolarity && -low > high) (high, best) = (-low, inverted);
         if (high < rule.MinScore) return null;
         return new PixelRect(area.X + (int)Math.Round(best.X * scale), area.Y + (int)Math.Round(best.Y * scale),
             (int)Math.Round(pattern.Width * scale), (int)Math.Round(pattern.Height * scale));

@@ -45,7 +45,24 @@ internal static partial class Program
             !OverlayRegion.WrongRegion(["mapSwitch"], "felis"), "only an unambiguous wrong region forces the selector");
         Check(Geometry.AwaitTeleport(100, 1768) && Geometry.AwaitTeleport(100, 3099) &&
             !Geometry.AwaitTeleport(100, 3100), "allow three seconds of captured frames after a teleport click");
+        var trip = new TeleportWindow(100);
+        Check(trip.WaitForLoading(600, false) && trip.WaitForLoading(1100, true) &&
+            trip.WaitForLoading(201000, true) && !trip.Expired(201000), "confirmed loading has no time limit");
+        Check(trip.WaitForLoading(202000, false) && trip.WaitForLoading(204999, false) &&
+            trip.WaitForLoading(205000, true) && trip.WaitForLoading(206000, false) &&
+            !trip.WaitForLoading(209000, false), "brief fades recover but unrelated unknown screens cannot stall forever");
+        trip.World(210000);
+        trip.World(245000);
+        Check(trip.Locating && !trip.Expired(269999) && trip.Expired(270000), "reopening the map cannot renew the landing minute");
+        var direct = new TeleportWindow(100);
+        direct.World(900);
+        Check(!direct.Expired(60899) && direct.Expired(60900), "direct world return starts a fresh minute without loading evidence");
         Check(OverlayRegion.LoadingView("ap.unknown", "ap.unknown", false, false) &&
+            OverlayRegion.LoadingView("ap.map", null, false, false, true) &&
+            !OverlayRegion.LoadingView("ap.map", null, false, false) &&
+            !OverlayRegion.LoadingView("ap.world", null, true, false, true) &&
+            !OverlayRegion.LoadingView("ap.unknown", "ap.cost", false, false, true) &&
+            !OverlayRegion.LoadingView("ap.unknown", "ap.reconnect", false, false, true) &&
             OverlayRegion.LoadingView("ap.world", null, false, false) &&
             !OverlayRegion.LoadingView("ap.unknown", "ap.unknown", false, true) &&
             !OverlayRegion.LoadingView("ap.unknown", "ap.reconnect", false, false) &&

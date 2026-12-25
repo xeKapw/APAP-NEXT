@@ -59,6 +59,7 @@
     <Compile Include="../src/Games/AzurPromilia/MouseCourse.cs" Link="MouseCourse.cs"/>
     <Compile Include="../src/Games/AzurPromilia/PositionContinuity.cs" Link="PositionContinuity.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Geometry.cs" Link="Geometry.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/TeleportWindow.cs" Link="TeleportWindow.cs"/>
     <Compile Include="../src/Games/AzurPromilia/FlightProgress.cs" Link="FlightProgress.cs"/>
     <Compile Include="../src/Games/AzurPromilia/NavMeshPack.Binary.cs" Link="NavMeshPack.Binary.cs"/>
     <Compile Include="../src/Games/AzurPromilia/NavMeshPack.cs" Link="NavMeshPack.cs"/>
