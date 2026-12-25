@@ -24,7 +24,7 @@ public sealed class StationCooldowns(int intervalSec, KiboSite[] sites)
             ? sites[Array.IndexOf(_bosses, at)] : null;
 
     internal bool AtBoss(Waypoint p, KiboSite site, WorldPoint here) =>
-        p.Station!.AtBoss(p.Position, here, new(site.X, site.Y), _bosses);
+        p.Station!.AtBoss(here, new(site.X, site.Y), _bosses);
 
     // A slow patrol can outlast a short configured interval. Keep the first
     // observation in each window without extending it on every fight.

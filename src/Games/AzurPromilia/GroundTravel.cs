@@ -126,6 +126,7 @@ public sealed partial class GroundTravel : IRouteTravel
         CancelPin();
         _pinTried = false;
         _index = index;
+        GroundGap = false;
         _localStop = localStop != null;
         _optional = optional && _localStop && !_route.Flight;
         var point = localStop ?? _route.Points[index];
@@ -234,6 +235,16 @@ public sealed partial class GroundTravel : IRouteTravel
     }
 
     public WorldPoint? Measured { get; private set; }
+    public bool GroundGap { get; private set; }
+
+    public bool CanWalkFromStart(CancellationToken token) =>
+        _planner.Layers != null && _route.Points[0] is { Teleport: not null, Height: not null } start &&
+        _target is { Travel: Travel.Ground, DirectGround: false } point && _planner.Layers.StartMatches(start) &&
+        _planner.Layers.Find(start.Position, point.Position, point.Radius, null, token, false, start.Height, point.Height).Length > 1;
+
+    public bool CanWalkTo(Waypoint point, CancellationToken token) =>
+        Measured is { } here && point.Travel == Travel.Ground && _planner.Layers != null &&
+        _planner.Find(here, point.Position, token, liveTarget: point).Length > 1;
 
     public async ValueTask<Arrival> AdvanceAsync(Frame? frame, RunContext run, CancellationToken token,
         bool locateOnly = false, bool checkParty = false, bool guardWalk = false)
@@ -339,7 +350,6 @@ public sealed partial class GroundTravel : IRouteTravel
         if (Spatial && run.Live.Height is { } observation && observation.AtMs == frame.CapturedMs)
             run.Update(run.Live with { Height = observation with { TargetZ = _return?.Point != null ? null : _goalZ } });
         Measured = here;
-        if (RouteMovement.StopOutsideBoundary(_route, here, run)) return Arrival.Review;
         if (_return != null && await RecoverFlight(frame, scene, here, run, token).ConfigureAwait(false) is { } recovery)
             return recovery;
         if (_route.Flight && _rotation.Checking)
@@ -756,6 +766,12 @@ public sealed partial class GroundTravel : IRouteTravel
                 return Arrival.Skip;
             }
             return Skip(run, failure);
+        }
+        if (Mixed && reason == "nav.gap" && _reanchors > 0)
+        {
+            if (_localStop || _index == 0) return Skip(run, failure);
+            GroundGap = true;
+            return Arrival.Skip;
         }
         if (_target is { Kind: WaypointKind.Takeoff } || _reanchors >= 2) return Skip(run, failure);
         run.Log.Add(reason);

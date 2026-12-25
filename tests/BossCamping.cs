@@ -288,9 +288,9 @@ internal static partial class Program
         }
 
         var site = new WorldPoint(110, 100);
-        Check(area.AtBoss(center, center, site, [site]), "correct site");
-        Check(!area.AtBoss(center, center, site, [site,new(102,100)]), "nearer site wins");
-        Check(!area.AtBoss(center, new(125,100), site, [site]), "hard boundary overrides nearest");
+        Check(area.AtBoss(center, site, [site]), "correct site");
+        Check(!area.AtBoss(center, site, [site,new(102,100)]), "nearer site wins");
+        Check(area.AtBoss(new(125,100), site, [site]), "legacy hard radius no longer suppresses boss evidence");
         var camp = new BossCamp(new(100,100,Station:area), site, "a", 1);
         Check(camp.ReturnPoint().Position == site, "return within fences");
         Check(camp.Done(5) && !camp.Done(4), "daily limit precedes stay");
@@ -309,8 +309,5 @@ internal static partial class Program
         Check(limited.Done(0), "stay target survives local midnight");
         limited.ResumeWait(90000, 0);
         Check(limited.ObserveAfter == 92600 && limited.Due == 95200, "fractional short cooldown");
-        var polygon = area with { Outer = [new(96,96), new(104,96), new(104,104), new(96,104)] };
-        Check(new BossCamp(new(100,100,Station:polygon), site, "c", 3).ReturnPoint().Position == center,
-            "hard polygon overrides circular soft zone");
     }
 }

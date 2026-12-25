@@ -20,7 +20,6 @@
 .overview-info h2 { margin: 19px 0 10px; font-size: 23px; line-height: 1.3; }
 .overview-info p { margin-top: 3px; }
 .overview-info strong { color: var(--ink); }
-.overview-info .run-progress { background: var(--panel); box-shadow: var(--shadow); }
 .overview-actions { display: grid; gap: 10px; flex: 0 0 212px; }
 .overview-actions .button { height: 40px; border-radius: 10px; }
 .overview-actions .primary { font-size: 14px; }

@@ -23,6 +23,9 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
     private enum HomeLeg { None, Retry, Finish }
     private HomeLeg _home;
     private bool _started, _landing;
+    private bool _returningToStart;
+    private int _retriedIndex = -1;
+    public int Skipped { get; private set; }
     private bool _hadReady;
     private long? _refreshAt;
     private long? _resumeAt;
@@ -46,7 +49,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
         }
         string subject = FarmStation.BossSubject(route.MapId, _boss.Id);
         var now = DateTimeOffset.Now;
-        var prior = run.Journal.Completions(subject, GameDay.Of(now.LocalDateTime));
+        var prior = run.Journal.Completions(subject, GameDay.Of(now));
         int today = prior.Count;
         run.Stage("farm.boundBoss", $"#{Reached + 1} · {_boss.Label} · {today}");
         bool full = point.Station!.DailyFull(today);
@@ -207,7 +210,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
             bool onRing = action.Kind == "s" && _home == HomeLeg.None && _nextStop < _stops.Length;
             int revivals = game.Revivals;
             var arrival = await _moving.AdvanceAsync(frame, run, cancel,
-                checkParty: action.Kind == "s", guardWalk: action.GuardWalk(point)).ConfigureAwait(false);
+                checkParty: action.Kind == "s", guardWalk: !_returningToStart && action.GuardWalk(point)).ConfigureAwait(false);
             cancel.ThrowIfCancellationRequested();
             if (engine.Shiny != null) return FarmStep.Shiny;
             if (arrival == Arrival.Review) return FarmStep.Review;
@@ -221,17 +224,11 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
             {
                 var anchor = route.Points[Reached];
                 var limit = anchor.Station!.Limit(anchor.Position, measured, route.Fences);
-                if (limit == StationLimit.Hard)
-                {
-                    run.Release();
-                    run.Stage(run.Live with { Status = "farm.boundary" }, measured.DistanceTo(anchor.Position).ToString("F1"));
-                    return FarmStep.Review;
-                }
-                if (onRing && limit == StationLimit.Soft)
+                if (onRing && limit != StationLimit.Inside)
                 {
                     _refreshAt = null;
                     _stops = [];
-                    run.Stage("farm.back", measured.DistanceTo(anchor.Position).ToString("F1"));
+                    run.Stage(limit == StationLimit.Excluded ? "farm.exitZone" : "farm.back", measured.DistanceTo(anchor.Position).ToString("F1"));
                     ReturnToCenter(run);
                     return FarmStep.Running;
                 }
@@ -239,8 +236,16 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
             if (!Departed && Reached > 0 && run.Live.Pose is { } here && here.DistanceTo(route.Points[0].Position) > route.Points[0].Radius)
                 Departed = true;
             if (arrival == Arrival.Approaching) return FarmStep.Running;
+            if (arrival == Arrival.Skip && _moving.GroundGap && _cursor == 0 && action.Kind == "ground")
+                return RecoverGround(frame, run, cancel);
             if (arrival != Arrival.Confirmed) return FarmStep.Failed;
             _moving = null;
+            if (_returningToStart)
+            {
+                _landing = true;
+                engine.BeginStation(run, 0, false, _flight.Rotation);
+                return FarmStep.Running;
+            }
             if (_home != HomeLeg.None)
             {
                 bool finished = _home == HomeLeg.Finish;
@@ -335,6 +340,12 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
             if (action.Kind == "s" && game.TakeMobClear() is long at) _refreshAt = cooldowns.FirstInWindow(_refreshAt, at);
             _ground.ResetGroundScan();
             _landing = false;
+            if (_returningToStart)
+            {
+                _returningToStart = _started = false;
+                _finishedFrame = frame?.Sequence ?? -1;
+                return FarmStep.Running;
+            }
             if (action.Kind == "s" && RecordBoss(run))
             {
                 _nextStop = _stops.Length;
@@ -369,7 +380,6 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
                 return FarmStep.Failed;
             }
             if (state != LocationState.Measured) { _waitFrom = 0; return FarmStep.Running; }
-            if (RouteMovement.StopOutsideBoundary(route, position.Position, run)) return FarmStep.Review;
             if (_waitFrom != 0) _waitLeft -= Math.Max(0, run.NowMs - _waitFrom);
             _waitFrom = run.NowMs;
             run.Status("farm.waiting");
@@ -377,6 +387,37 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
             _waitFrom = 0;
         }
         return FinishCommand(frame, run, cancel);
+    }
+
+    private FarmStep RecoverGround(Frame? frame, RunContext run, CancellationToken cancel)
+    {
+        run.Release();
+        if (_retriedIndex != Reached && _ground.CanWalkFromStart(cancel))
+        {
+            _retriedIndex = Reached;
+            _returningToStart = true;
+            var start = route.Points[0];
+            _ground.Target(0, null, false, false, start with { Kind = WaypointKind.Stop, Station = null });
+            run.Stage(run.Live with { Status = "farmShiny.rejoinStart", Target = start.Position, Rejoin = null },
+                $"#{Reached + 1}");
+            return FarmStep.Running;
+        }
+        int next = Reached;
+        while (next - Reached < 3 && MixedRoute.CanBypassGround(route, next))
+        {
+            if (!_ground.CanWalkTo(route.Points[++next], cancel)) continue;
+            Skipped += next - Reached;
+            run.Stage("farmShiny.skipGround", $"#{Reached + 1}..{next}");
+            Reached = next;
+            _moving = null;
+            _commands = [];
+            _started = false;
+            _finishedFrame = frame?.Sequence ?? -1;
+            run.Update(run.Live with { GoalIndex = engine.GoalOffset + Reached, Target = null, Rejoin = null, Prediction = null });
+            return FarmStep.Running;
+        }
+        run.Fail("nav.gap");
+        return FarmStep.Failed;
     }
 
     private FarmStep FinishCommand(Frame? frame, RunContext run, CancellationToken cancel)

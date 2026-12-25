@@ -50,6 +50,7 @@ $required = $flightRoutes + $terrain + @($profiles.Keys) + @(
     'content/games/azur-promilia/visual/zh-CN/egg.json', 'content/games/azur-promilia/visual/ja-JP/egg.json',
     'content/games/azur-promilia/icons/common/custom_pin_flag_rgba.png',
     'content/games/azur-promilia/icons/common/month-gem.png',
+    'content/games/azur-promilia/icons/common/teleport-crest.png',
     'content/games/azur-promilia/icons/common/month-drop.png',
     'content/games/azur-promilia/icons/common/month-coins.png',
     'content/games/azur-promilia/icons/zh-CN/combo_label_1080p.png',

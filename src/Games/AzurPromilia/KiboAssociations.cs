@@ -15,9 +15,9 @@ internal static class PatrolEstimate
     // A 3D distance is only an upper bound on the planar distance. Keep the feasible
     // segment so a later measurement can replace the preview without inheriting its error.
     public static DiscoverySpan Bearing(AtlasInfo atlas, WorldPoint origin, double x, double y,
-        double scale, int? range)
+        double scale, int? range, double minimumRadius = 58)
     {
-        double near = 58 * scale, far = 175;
+        double near = minimumRadius * scale, far = 175;
         if (range is { } meters && meters >= near)
             far = Math.Min(far, meters + Math.Max(3, meters * .05));
         double Edge(double pos, double axis, double limit) => axis == 0 ? double.PositiveInfinity :
@@ -54,7 +54,8 @@ public sealed record DiscoveryCounts(string Key, int Mini, int World, bool Revie
     {
         if (KiboResources.RunId(item) == null) return null;
         var parts = item.Detail.Split('|');
-        if (parts is not [("discovery.near" or "discovery.bearings" or "discovery.estimate" or "discovery.reviewCandidate"), _, _, ..] ||
+        if (parts is not [("discovery.near" or "discovery.bearings" or "discovery.estimate" or "discovery.reviewCandidate" or
+            "discovery.patrolPreview" or "discovery.patrolUncertain" or "discovery.patrolSite" or "discovery.moving" or "discovery.reviewGlow"), _, _, ..] ||
             parts.Length > 4 || parts.Length == 4 && parts[3] != "review" ||
             !int.TryParse(parts[1], out int mini) || !int.TryParse(parts[2], out int world)) return null;
         return new(parts[0], mini, world, parts.Length == 4);
@@ -64,7 +65,8 @@ public sealed record DiscoveryCounts(string Key, int Mini, int World, bool Revie
 // The reported position is always the original measurement. Snapping is a reversible display choice.
 public sealed record MappedDiscovery(long Id, DateTimeOffset Time, string Kind, WorldPoint Position,
     string MapId, string Source, string Detail, KiboAnchor? Habitat, string? Association, DiscoveryCounts? Counts, string? Review,
-    bool Farm = false, bool Encounter = false, bool Unlocated = false, bool EggThief = false)
+    bool Farm = false, bool Encounter = false, bool Unlocated = false, bool EggThief = false,
+    string? EggNestId = null, DateTimeOffset? EggTakenAt = null)
 {
     public static MappedDiscovery From(Discovery item, DiscoverySnapshot snapshot, KiboAssociation match) =>
         new(item.Id, item.Time, item.Kind, item.Position, item.MapId, item.Source,
@@ -181,6 +183,15 @@ public sealed partial class KiboResources
             bool intersected = reading.Quality is >= 102 and <= 108;
             if (!near && !intersected) return new("unverified");
 
+            if (reading.Item.Detail.StartsWith("discovery.moving|", StringComparison.Ordinal) &&
+                reading.Proof is { FirstPoint: { } entry } && entry.DistanceTo(p) <= 14)
+            {
+                var (spawn, distance, alternative) = Nearest(entry);
+                if (spawn != null && distance <= 2 && alternative >= 16 &&
+                    !BossCompetes(entry, new(spawn.X, spawn.Y), distance))
+                    return new("matched", new(spawn.Id, spawn.Label, spawn.X, spawn.Y,
+                        p.DistanceTo(new(spawn.X, spawn.Y))));
+            }
             var (best, first, next) = Nearest(p);
             double radius = near ? 6 : 4;
             if (best == null || first > (near ? 8 : 4)) return new("far");

@@ -10,6 +10,20 @@ internal static partial class Program
         var plan = new JobPlan("sample", "felis", () => "{}", true, "key");
         Job Line(string id) => new("patrol", id, Rounds: 2, Resume: true) { Plan = plan };
         Job[] jobs = [Line("first"), Line("green"), Line("last")];
+        var beforeReset = new DateTimeOffset(2026, 12, 24, 19, 59, 59, TimeSpan.Zero);
+        var reset = beforeReset.AddSeconds(1);
+        var day = GameDay.Of(beforeReset);
+        Check(day == new DateOnly(2026, 12, 24) && GameDay.Start(day.AddDays(1)) == reset &&
+            GameDay.Of(beforeReset.ToOffset(TimeSpan.FromHours(14))) == day &&
+            GameDay.Of(reset.ToOffset(TimeSpan.FromHours(-10))) == day.AddDays(1) &&
+            GameDay.Of(reset.AddHours(-4)) == day, "Beijing reset independent of host time zone and midnight");
+        var patrol = jobs.Select(j => j with { Plan = plan with { RestartOnNewDay = true } }).ToArray();
+        Check(JobPlan.RestartIndex(patrol, 0, 2, day, beforeReset) == null &&
+            JobPlan.RestartIndex(patrol, 0, 2, day, reset) == 0 &&
+            JobPlan.RestartIndex(patrol, 1, 2, day, reset) == 1 &&
+            JobPlan.RestartIndex(patrol, 0, 1, day.AddDays(1), reset) == null &&
+            JobPlan.RestartIndex(jobs, 0, 1, day, reset) == null,
+            "roll over a selected patrol once without restarting prior workflow steps");
         var results = new Dictionary<string, bool> { ["first"] = false, ["green"] = true };
         var selection = jobs.Where(job => !job.SkipCompleted(results)).ToArray();
         var slot = new RunSlot(1, 0, 1, 0);

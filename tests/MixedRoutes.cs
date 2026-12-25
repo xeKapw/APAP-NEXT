@@ -10,8 +10,8 @@ internal static partial class Program
     private static void MixedRoutes()
     {
         var atlas = new AtlasInfo("felis", "3", 800, 600, .25);
-        CheckRouteBoundary(atlas);
-        var walk = new Route("walk", "walk", atlas.Id, atlas.Version, 1, [new(8, 9), new(9, 10, Station: new(30, 0, 0))]);
+        CheckExclusions(atlas);
+        var walk = new Route("walk", "walk", atlas.Id, atlas.Version, 1, [new(8, 9), new(9, 10, Station: new(30, 0))]);
         Check(RoutePurpose.Accepts(walk, "farm_shiny") && RoutePurpose.Accepts(walk, "patrol") &&
             MixedRoute.Upgrade(walk).Checked(atlas).Points[1].Station?.Combat == "normal" &&
             !RoutePurpose.Accepts(walk with { Points = [new(8, 9)] }, "farm_shiny"),
@@ -416,7 +416,7 @@ internal static partial class Program
         Check((healing with { Points = [five.Points[1]] }).HealingPin(null, nodes, .25) == null,
             "manual start never sends the party to an unrelated teleport");
         var plain = new Route("ground", "normal", atlas.Id, atlas.Version, 5,
-            [new(20, 20), new(22, 21, Station: new(20, 10, 0))]);
+            [new(20, 20), new(22, 21, Station: new(20, 10))]);
         Check(Open(Json(plain)).Points[1].Station is { Search: "sweep", Combat: "normal", ClosedSweep: false },
             "ordinary farm keeps center return");
         const string standalone = """
@@ -457,66 +457,47 @@ internal static partial class Program
             "future versions and duplicate point ids cannot be flattened into another route");
     }
 
-    private static void CheckRouteBoundary(AtlasInfo atlas)
+    private static void CheckExclusions(AtlasInfo atlas)
     {
-        WorldPoint[] edge = [new(5,5), new(95,5), new(95,95), new(60,95),
-            new(60,35), new(40,35), new(40,95), new(5,95)];
         WorldPoint[] hole = [new(12,12), new(18,12), new(18,18), new(12,18)];
-        var start = new Waypoint(20,60, Teleport: new(110,110), PointId: "tp",
-            Station: new(30, 0, 0, Search: "sweep", Combat: "s"));
-        var stop = new Waypoint(80,60, PointId: "farm", Station: new(30, 0, 0, Search: "sweep", Combat: "normal"));
-        var source = new Route("test", "test", atlas.Id, atlas.Version, 1, [start, stop], Fences: [hole],
-            Purpose: RoutePurpose.Mixed, FarmVersion: 1);
-        var line = (source with { Boundary = edge }).Checked(atlas);
+        var start = new Waypoint(8,15, PointId: "tp", Station: new(30, 0, Search: "sweep", Combat: "s"));
+        var stop = new Waypoint(22,15, PointId: "farm", Station: new(30, 0, Search: "sweep", Combat: "normal"));
+        var line = new Route("test", "test", atlas.Id, atlas.Version, 1, [start, stop], Fences: [hole],
+            Purpose: RoutePurpose.Mixed, FarmVersion: 1).Checked(atlas);
         var planner = new GroundPlanner(atlas, line);
-        Check(!planner.Clear(start.Position, stop.Position) && !planner.Clear(new(1,1), new(2,2)) &&
-            !planner.Clear(new(15,15), new(15,15)) && planner.Clear(new(20,20), new(80,20)),
-            "route boundary blocks exits, concave shortcuts and separate exclusion areas");
         var path = planner.Plan(line).Legs.Single().Path;
         Check(path.Length > 2 && path.Zip(path.Skip(1)).All(pair => planner.Clear(pair.First, pair.Second)),
-            "ground route detours inside the concave boundary");
+            "automatic ground detours around an exclusion");
         foreach (var point in line.Points)
-        {
-            var area = point.Station!;
-            Check(area.Limit(point.Position, new(50,60), line.Fences) == StationLimit.Hard &&
-                area.Limit(point.Position, new(15,15), line.Fences) == StationLimit.Hard &&
-                !area.CanStep(point.Position, start.Position, stop.Position, line.Fences),
-                "route limit applies to both normal and S combat and the entire proposed step");
-        }
-        var air = line with { Points = [start, stop with { Travel = Travel.Air }] };
-        Check(planner.Plan(air).Legs.Single().Gap, "flight preview reports a boundary crossing");
-        void Invalid(Route value, string key)
-        {
-            try { value.Checked(atlas); Check(false, key); }
-            catch (DataError e) { Check(e.Key == key, "boundary validation " + key); }
-        }
-        Invalid(air, "route.boundaryFlight");
-        Invalid(line with { Boundary = [edge[0], edge[2], edge[1], edge[^1]] }, "route.boundaryShape");
-        Invalid(line with { Points = [start, stop with { X = 50 }] }, "route.boundaryPoints");
-        WorldPoint[] sweep = [new(70,60), new(50,60), new(80,70)];
-        var ring = stop with { Station = stop.Station! with { Sweep = sweep } };
-        Invalid(line with { Points = [start, ring] }, "route.boundaryPoints");
-        var disabled = ring with { Station = ring.Station! with { Search = "rotate" } };
-        Check((line with { Points = [start, disabled] }).Checked(atlas).Points[1].Station!.Sweep == sweep,
-            "an inactive patrol is retained");
-        var encoded = JsonSerializer.Serialize(line, JsonFile.Options);
-        var decoded = JsonSerializer.Deserialize<Route>(encoded, JsonFile.Options)!.Checked(atlas);
-        Check(encoded.Split("\"boundary\"").Length == 2 && !encoded.Contains("routeBoundary") &&
-            decoded.Boundary!.SequenceEqual(edge) && decoded.Points[1].Station!.OutsideHard(stop.Position, new(50,60)),
-            "only one copy of the route boundary is shared and reloaded");
-        var cleared = (decoded with { Boundary = null }).Checked(atlas);
-        Check(!cleared.Points[1].Station!.OutsideHard(stop.Position, new(50,60)) &&
-            !JsonSerializer.Serialize(cleared, JsonFile.Options).Contains("\"boundary\""),
-            "removing the boundary clears runtime limits and preserves the legacy schema");
-        var legacy = new Route("old", "old", atlas.Id, atlas.Version, 1,
-            [new(20,60, Station: new(30, 0, 0, Outer: [new(10,50), new(30,50), new(30,70), new(10,70)])),
-             new(80,60, Station: new(30, 0, 0))]) { Boundary = edge };
-        var upgraded = MixedRoute.Upgrade(legacy.Checked(atlas));
-        Check(upgraded.Points[0].Station!.OutsideHard(start.Position, stop.Position) &&
-            !upgraded.Points[1].Station!.OutsideHard(stop.Position, start.Position) &&
-            upgraded.Points[1].Station!.OutsideHard(stop.Position, new(50,60)),
-            "legacy ground routes keep station-specific limits separate from the shared boundary");
-        Invalid(line with { Boundary = [new(5,5), new(10,10), new(20,20)] }, "route.boundaryShape");
-        Check(decoded.ContentKey() != cleared.ContentKey(), "sharing distinguishes routes with different limits");
+            Check(point.Station!.Limit(point.Position, new(15,15), line.Fences) == StationLimit.Excluded &&
+                !point.Station.CanStep(point.Position, start.Position, stop.Position, line.Fences),
+                "both combat modes reject a step through an exclusion");
+        var inside = new WorldPoint(15,15);
+        Check(!planner.Clear(inside, stop.Position) && planner.ExitZone(inside, null, default) is { } exit &&
+            !planner.Excluded(exit) && planner.ExitSegment(inside, exit) && !planner.ExitSegment(exit, inside),
+            "only recovery may cross the edge outwards");
+        Check(planner.ExitSegment(new(12,15), start.Position), "can leave from the exact edge");
+        WorldPoint[] next = [new(17,13), new(20,13), new(20,17), new(17,17)];
+        var overlap = new GroundPlanner(atlas, line with { Fences = [hole, next] });
+        Check(!overlap.ExitSegment(inside, stop.Position) && overlap.ExitSegment(new(17.5,15), stop.Position),
+            "can leave overlapping zones but cannot enter a new one");
+        WorldPoint[] u = [new(1,1),new(7,1),new(7,7),new(5,7),new(5,3),new(3,3),new(3,7),new(1,7)];
+        Check(!Geometry.LeavesOnly(new(2,5), new(9,5), u), "no reentry through concave zones");
+        var direct = stop with { DirectGround = true };
+        var manual = line with { Points = [start, direct] };
+        Check(planner.Plan(manual).Legs.Single().Gap &&
+            planner.Find(start.Position, stop.Position, liveTarget: direct).Length == 0,
+            "manual legs never override an exclusion or silently detour");
+        var clear = new WorldPoint(22,24);
+        Check(planner.Find(clear, stop.Position, liveTarget: direct).SequenceEqual([clear, stop.Position]) &&
+            !direct.CenterStop().DirectGround, "straight ground is scoped to the arrival");
+        var json = JsonSerializer.Serialize(manual, JsonFile.Options)
+            .Replace("\"farmVersion\":", "\"boundary\":[],\"farmVersion\":")
+            .Replace("\"soft\":", "\"hard\":1,\"outer\":[],\"soft\":");
+        var loaded = JsonSerializer.Deserialize<Route>(json, JsonFile.Options)!.Checked(atlas);
+        string saved = JsonSerializer.Serialize(loaded, JsonFile.Options);
+        Check(loaded.Points[1].DirectGround && loaded.Fences!.Length == 1 &&
+            !saved.Contains("\"boundary\"") && !saved.Contains("\"hard\"") && !saved.Contains("\"outer\""),
+            "discard retired fields on save and preserve manual ground and exclusions");
     }
 }

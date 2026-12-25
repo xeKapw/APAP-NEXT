@@ -1,9 +1,7 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect } from 'react'
 import L from 'leaflet'
 import { DiscoveryIcon, FarmDiscoveryIcon, fromFarmShiny, markerType } from './DiscoveryIcon'
-import { DiscoveryPins } from './DiscoveryPins'
 import { readRoute, savedPreview } from './usePlan'
-import type { PointEvents } from './pointEvents'
 import type { Atlas, Route } from '../model'
 import { t } from '../text'
 import { useWorkspace } from '../workspace'
@@ -14,60 +12,57 @@ export function DiscoveryFilters({ mapId, layers, setLayers }: {
   mapId: string; layers: Layers; setLayers: (next: Layers) => void
 }) {
   const { today, showDiscoveries, page } = useWorkspace()
-  const marks = today.marks.filter(mark => mark.mapId === mapId && !!mark.farm === (page === 'farm'))
+  const marks = today.marks.filter(mark => mark.mapId === mapId)
   return <div className="discovery-filters float">
     <button type="button" onClick={() => showDiscoveries(mapId)} title={t('history.discoveries')}>{t('map.today')}</button>
-    {page !== 'farm_shiny' && (['special', 'egg', 'suspect'] as const).map(kind => {
+    {page === 'map' && (['special', 'egg', 'suspect'] as const).map(kind => {
       return <button className={kind} type="button" key={kind} aria-pressed={layers[kind]}
         title={t('layer.' + kind)} aria-label={t('layer.' + kind)} onClick={() => setLayers({ ...layers, [kind]: !layers[kind] })}>
         <DiscoveryIcon kind={kind} /><span>{t('discovery.' + kind)}</span>
         <b>{today.ready ? marks.filter(mark => markerType(mark) === kind && !fromFarmShiny(mark)).length : '—'}</b>
       </button>
     })}
-    {page !== 'farm' && <button className="farmShiny" type="button" aria-pressed={layers.farmShiny}
+    <button className="farmShiny" type="button" aria-pressed={layers.farmShiny}
       title={t('layer.farmShiny')} aria-label={t('layer.farmShiny')} onClick={() => setLayers({ ...layers, farmShiny: !layers.farmShiny })}>
       <FarmDiscoveryIcon/>
-      <span>{t(page === 'farm_shiny' ? 'discovery.special' : 'layer.farmShiny')}</span>
+      <span>{t(page !== 'map' ? 'discovery.special' : 'layer.farmShiny')}</span>
       <span className="short-source">{t('kibo.farmSource')}</span>
       <b>{today.ready ? marks.filter(mark => fromFarmShiny(mark)).length : '—'}</b>
-    </button>}
+    </button>
   </div>
 }
 
-export function PatrolDrawing({ map, atlas, layers, route, selected, events, hovered }: {
+export function PatrolDrawing({ map, atlas, layers, route, farmEdit, hovered }: {
   hovered: string
-  map: L.Map; atlas: Atlas; layers: Layers; route?: Route; selected?: number; events: PointEvents
+  map: L.Map; atlas: Atlas; layers: Layers; route?: Route; farmEdit?: boolean
 }) {
-  const { patrol, today, page } = useWorkspace()
+  const { patrol, farmShiny, page } = useWorkspace()
+  const batch = farmEdit ? farmShiny : patrol
   const checked = useGroup(map)
   const highlight = useGroup(map)
-  const items = useMemo(() => today.marks.filter(mark => mark.mapId === atlas.id && !mark.unlocated &&
-    !!mark.farm === (page === 'farm') && layers[fromFarmShiny(mark) ? 'farmShiny' : markerType(mark)]),
-    [today.marks, atlas.id, layers, page])
-
   const current = route?.id
   useEffect(() => {
-    if (page !== 'map' || !layers.otherRoutes || !layers.path) return
+    if (page !== 'map' && page !== 'editor' || !layers.otherRoutes || !layers.path) return
     let live = true
     async function render() {
       // 顺序规划，避免全选时同时发起几十次寻路。
-      for (const row of patrol.checked) {
+      for (const row of batch.checked) {
         if (!live) return
         if (row.id === current || row.mapId !== atlas.id || row.mapVersion !== atlas.version ||
-            patrol.hidden.includes(row.id)) continue
+            batch.hidden.includes(row.id)) continue
         try {
           const [data, plan] = await Promise.all([readRoute(row), savedPreview(row, atlas.revision)])
-          if (live) drawPlan(checked, data, plan)
+          if (live) drawPlan(checked, data, plan, false, undefined, { sweep: layers.sweep })
         } catch (error) { if (live) report(error) }
       }
     }
     void render()
     return () => { live = false; checked.clearLayers() }
-  }, [page, patrol.checked, patrol.hidden, atlas, current, layers.otherRoutes, layers.path, checked])
+  }, [page, batch.checked, batch.hidden, atlas, current, layers.otherRoutes, layers.path, layers.sweep, checked])
 
   const row = patrol.routes.find(item => item.id === hovered && item.mapId === atlas.id && item.mapVersion === atlas.version)
   useEffect(() => {
-    if (!row || !layers.path || patrol.hidden.includes(row.id)) return
+    if (!row || !layers.path || batch.hidden.includes(row.id)) return
     let live = true
     const timer = window.setTimeout(async () => {
       try {
@@ -76,6 +71,6 @@ export function PatrolDrawing({ map, atlas, layers, route, selected, events, hov
       } catch (error) { if (live) report(error) }
     }, 55)
     return () => { live = false; window.clearTimeout(timer); highlight.clearLayers() }
-  }, [highlight, row, layers.path, patrol.hidden, atlas.revision])
-  return <DiscoveryPins map={map} items={items} events={events} selected={selected} />
+  }, [highlight, row, layers.path, batch.hidden, atlas.revision])
+  return null
 }

@@ -1,4 +1,5 @@
-.preferences { max-width: 1040px; margin: auto; }
+.page.preferences { padding-inline: max(var(--section), (100% - 1240px) / 2); }
+.preferences > .toolbar .segments { flex-wrap: wrap; }
 .storage-usage h2 strong { color: var(--green-text); margin-left: 6px; }
 .storage-usage small { overflow-wrap: anywhere; }
 .storage-consent { display: flex; align-items: center; gap: 8px; cursor: pointer; }

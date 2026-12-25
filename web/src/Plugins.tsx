@@ -8,7 +8,11 @@ import { utilityKinds } from './workflowPlan'
 import { t } from './text'
 import './plugins.css'
 
-const kinds = ['patrol', 'farm_shiny', 'farm', ...utilityKinds, 'convert', 'overlay'] as const
+const groups = [
+  { title: 'plugins.tasks', kinds: ['patrol', 'farm_shiny', 'egg', 'dailyChests'] },
+  { title: 'nav.tools', kinds: [...utilityKinds.filter(key => key !== 'egg' && key !== 'dailyChests'), 'convert'] },
+  { title: 'plugins.extensions', kinds: ['overlay', 'farm'] },
+] as const
 
 export default function Plugins() {
   const { disabledPlugins, togglePlugin, starting, japanese, switchJapanese, settingsEdits, savingSettings, resources } = useWorkspace()
@@ -18,25 +22,27 @@ export default function Plugins() {
   const overlay = useSnapshot()?.overlayOptions?.enabled
   return <div className="page page-scroll plugins">
     <p>{t('plugins.manage')}</p>
+    {groups.map(group => <section className="plugin-section" key={group.title}>
+    <h2>{t(group.title)}</h2>
     <div className="plugin-grid">
-      <section className="panel panel-section stack">
+      {group.title === 'plugins.extensions' && <section className="panel panel-section stack">
         <div className="caption"><h2 className="h-stack"><Languages size={20}/>{t('jp.title')}</h2>
           <label className="switch-field">{t(japanese ? 'plugins.on' : 'plugins.off')}
             <input role="switch" type="checkbox" checked={japanese} aria-label={t('jp.title')} disabled={busy || !!settingsEdits}
               onChange={() => japanese ? void switchJapanese(false).catch(report) : setConfirm(true)}/></label></div>
         <p>{t(settingsEdits ? 'jp.saveFirst' : busy ? 'jp.busy' : 'jp.hint')}</p>
-      </section>
-      {kinds.map(id => {
+      </section>}
+      {group.kinds.map(id => {
       const Icon = id === 'overlay' ? Radar : id === 'convert' ? FileSymlink : icons[id]
       const on = !disabledPlugins.includes(id)
       return <section key={id} className="panel panel-section stack">
-        <div className="caption"><h2 className="h-stack"><Icon size={20}/>{t('task.' + id)}</h2>
+        <div className="caption"><h2 className="h-stack"><Icon size={20}/>{t(id === 'farm' ? 'plugins.legacy' : 'task.' + id)}</h2>
           <label className="switch-field">{t(on ? 'plugins.on' : 'plugins.off')}
             <input role="switch" type="checkbox" checked={on} disabled={locked || (id === 'overlay' && on && overlay)}
-              aria-label={t('task.' + id)} onChange={() => togglePlugin(id)} /></label></div>
-        <p>{t('wf.hint.' + id)}</p>
+              aria-label={t(id === 'farm' ? 'plugins.legacy' : 'task.' + id)} onChange={() => togglePlugin(id)} /></label></div>
+        <p>{t(id === 'farm' ? 'plugins.legacyHint' : 'wf.hint.' + id)}</p>
       </section>
-    })}</div>
+    })}</div></section>)}
     {confirm && <Dialog title={t('jp.title')} close={() => setConfirm(false)} footer={<>
       <button className="button" onClick={() => setConfirm(false)}>{t('common.cancel')}</button>
       <button className="button primary" disabled={busy} onClick={() => { setConfirm(false); void switchJapanese(true).catch(report) }}>{t('jp.enable')}</button>

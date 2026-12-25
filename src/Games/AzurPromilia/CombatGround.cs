@@ -78,6 +78,7 @@ internal sealed class CombatGround(GroundLayers? terrain, GroundLayers? travel)
     public void Observe(WorldPoint here, long captured)
     {
         terrain?.Observe(here);
+        travel?.TrackGround(here);
         if (_from is not { } from || captured < _after) return;
         _from = null;
         if (from.DistanceTo(here) < .55) _obstacle = Geometry.Offset(from, _heading, 1.6);

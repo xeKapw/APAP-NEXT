@@ -28,6 +28,8 @@
 .spawn-matches .line { font-size: 12px; font-weight: 500; }
 .spawn-origin { display: flex; align-items: center; gap: 10px; }
 .spawn-origin select { flex: 1; min-width: 0; }
+.spawn-options { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.spawn-options .switch-field { flex: 1 0 auto; font-size: 12px; gap: 6px; }
 .spawn-picker .panel-footer { gap: 8px; padding-block: 10px; }
 .spawn-picker .panel-scroll { min-height: 60px; }
 @media (max-height: 700px) {

@@ -40,13 +40,25 @@ internal static partial class Program
             "imported rotations never silently opt S into mixed enhancements");
         var overrides = new FarmOverrides(false, ["E", "attack"], 250, Profile("""{"use_r":false}"""),
             ShinyAxis: true, Scan: false, DeathRetryCount: 2, PauseOnFind: true);
-        var single = mixed with { Points = [new(10, 20, Station: new(30, 0, 0, Mode: "boss", BossCampKills: 1))] };
+        var single = mixed with { Points = [new(10, 20, Station: new(30, 0, Mode: "boss", BossCampKills: 1))] };
         var daily = BattlePlan.Apply(single, new(BossVisit: "dailyVisit"));
         Check(daily.Points[0].Station is { BossCampKills: 5, BossDailyLimit: 5, BossRespawnS: 60 } &&
             single.Points[0].Station!.BossCampKills == 1 &&
             BattlePlan.Apply(daily, new(BossVisit: "oneVisit")).Points[0].Station!.BossCampKills == 1 &&
             !BattlePlan.Valid(new(StationSeconds: 29)), "daily camping overrides only the execution copy");
         var configured = BattlePlan.Apply(mixed, overrides);
+        Check(configured.FindAction == "pause" && mixed.FindAction == "skip" &&
+            BattlePlan.Apply(configured, new(PauseOnFind: false)).FindAction == "skip" &&
+            !BattlePlan.Valid(new(FindAction: "other")), "old queue flags migrate without disabling protection");
+        foreach (string mode in new[] { "skip", "pause", "off" })
+        {
+            var choice = new FarmOverrides(FindAction: mode, PauseOnFind: true);
+            var batch = new Job("farm_shiny", Lines: ["a"], FarmSettings: choice);
+            Check(BattlePlan.Valid(choice) && BattlePlan.Apply(mixed, choice).FindAction == mode &&
+                BattlePlan.Apply(mixed with { Purpose = RoutePurpose.FarmShiny }, choice).FindAction == mode &&
+                batch.AllLinesHeld(new HashSet<string> { "a" }) == (mode != "off"),
+                $"encounter policy across mixed and native S routes and repeated jobs: {mode}");
+        }
         var configuredPlan = BattlePlan.ShinyOutput(configured);
         Check(configuredPlan is { Smart: false, Delay: 250 } && configuredPlan.Axis.SequenceEqual(["E", "attack"]) &&
             configuredPlan.Cooldown(1, "Q") == 5000 && configuredPlan.Enabled("Q") && !configuredPlan.Enabled("R") && configuredPlan.PullSlot == 0 &&

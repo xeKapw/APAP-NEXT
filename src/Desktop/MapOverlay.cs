@@ -41,7 +41,7 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
     private readonly Dictionary<(int, int), (Point Center, double Distance, OverlayPin Pin)> _edgeBins = [];
     private readonly List<(Point Center, double Distance, OverlayPin Pin)> _edgeOrder = [];
     private readonly Cluster _edgeIcon = new();
-    private readonly Pen _trackRing = new(Green, 2);
+    private Pen _trackRing = new(Green, 2);
     private OverlayPin? _selected, _pressed;
     private Rect _confirm = Rect.Empty;
     private double _hitRadius;
@@ -145,7 +145,9 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
         }
         if (!large || through) { _selected = _pressed = null; _drawer = false; }
         if (IsMouseCaptured && (large != (_sample?.View.Large == true) || through)) ReleaseMouseCapture();
-        var area = new PixelRect(client.X + 40, client.Y + 40, client.Width - 80, client.Height - 80);
+        // Keep the compass inside the overlay even on small game windows.
+        int inset = Math.Min(40, next.Content.Height * 40 / 1080);
+        var area = new PixelRect(client.X + inset, client.Y + inset, client.Width - 2 * inset, client.Height - 2 * inset);
         if (!large)
         {
             int size = Math.Min(options.Size, Math.Min(client.Width, client.Height) - 40);
@@ -161,6 +163,14 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
             OverlayWindow.Place(_handle, area, through);
             if (!_window.IsVisible) { _window.Show(); OverlayWindow.Place(_handle, area, through); }
             Cursor = through ? null : large ? Cursors.Hand : Cursors.SizeAll;
+            InvalidateVisual();
+        }
+        if (Edge.Brush != DesktopTheme.Brush("Stroke"))
+        {
+            Edge = new(DesktopTheme.Brush("Stroke"), 1);
+            _trackRing = new(Green, 2);
+            _settingsDrawing = null;
+            _glyphs.Clear();
             InvalidateVisual();
         }
         if (ReferenceEquals(_sample, next)) return;
@@ -329,7 +339,8 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
             _sprites[key] = sprite;
         }
         dc.DrawImage(sprite, new Rect(center.X - size / 2, center.Y - size / 2, size, size));
-        if (item.Scan?.Detail.StartsWith("discovery.estimate|", StringComparison.Ordinal) == true)
+        if (item.Scan is { } scan && (scan.Detail.StartsWith("discovery.estimate|", StringComparison.Ordinal) ||
+            scan.Detail.StartsWith("discovery.patrolSite|", StringComparison.Ordinal)))
             dc.DrawEllipse(null, EstimateRing, center, size / 2 + 2, size / 2 + 2);
         if (!mini && group.Pins.Count > 1)
         {
@@ -519,7 +530,7 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
             dc.DrawRoundedRectangle(null, new Pen(Ink, 6), rect, radius, radius);
             dc.DrawRoundedRectangle(null, Outline, new Rect(2, 2, w - 4, h - 4), radius, radius);
         }
-        double right = view.Detail ? Math.Clamp(view.Map!.Viewport.Right - 40, 0, w) : w;
+        double right = view.Detail ? Math.Clamp(view.Map!.Viewport.Right - (_area.X - _client.X), 0, w) : w;
         if (view.Detail) dc.PushClip(new RectangleGeometry(new Rect(0, 0, right, h)));
         double size = mini ? 32 * Math.Clamp(w / 420, .6, 1) : s.Options.Icon;
         _hitRadius = size / 2;
@@ -575,7 +586,7 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
         _grid.Clear();
         _edgeBins.Clear();
         _edgeOrder.Clear();
-        var gear = GearCenter(w, h);
+        var gear = mini ? default : GearCenter(s.Content);
         double gearRadius = 28 + size * .65, spacing = size * .92;
         if (!showPins) return;
         foreach (var item in s.Pins)
@@ -584,8 +595,8 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
             if (view.Map != null)
             {
                 var p = view.Map.Project(item.Position);
-                x = p.X - 40;
-                y = p.Y - 40;
+                x = p.X - (_area.X - _client.X);
+                y = p.Y - (_area.Y - _client.Y);
             }
             else if (view.Player is { } player)
             {
@@ -645,10 +656,10 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
                 double left = Math.Clamp(p.X - width / 2, 8, right - width - 8);
                 double top = p.Y - _hitRadius - height - 8;
                 if (top < 8) top = Math.Min(h - height, p.Y + _hitRadius + 8);
-                dc.DrawRoundedRectangle(Ink, Outline, new(left, top, width, height), 12, 12);
+                dc.DrawRoundedRectangle(Paper, Edge, new(left, top, width, height), 12, 12);
                 void Line(string value, double offset, double font, int lines = 1)
                 {
-                    var text = Text(value, font, Brushes.White);
+                    var text = Text(value, font, Fore);
                     text.MaxTextWidth = width - 24;
                     text.MaxLineCount = lines;
                     text.Trimming = TextTrimming.CharacterEllipsis;
@@ -658,8 +669,8 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
                 Line(detail, 31, 12);
                 if (hint) Line(wiki!.Hint, 50, 12, 2);
                 _confirm = new(left + 8, top + height - 40, width - 16, 32);
-                dc.DrawRoundedRectangle(Brushes.White, null, _confirm, 8, 8);
-                Glyph(dc, new(left + width / 2, _confirm.Y + 16), Program.Text(_selected.Done ? "hud.undo" : "hud.collected"), 14, Ink);
+                dc.DrawRoundedRectangle(Primary, null, _confirm, 8, 8);
+                Glyph(dc, new(left + width / 2, _confirm.Y + 16), Program.Text(_selected.Done ? "hud.undo" : "hud.collected"), 14, OnPrimary);
             }
         }
         if (mini)

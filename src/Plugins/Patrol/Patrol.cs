@@ -25,9 +25,10 @@ public sealed class Patrol : IActivity
     public int RetryLimit => _route.Points[0].Teleport != null ? _game.Settings.RouteRetries : 0;
     public int Count => _route.Points.Length + (_route.Loop && _route.Points.Length > 1 ? 1 : 0);
 
-    public Patrol(GameSession game, AtlasInfo atlas, Route route, bool levelFlight = false)
+    public Patrol(GameSession game, AtlasInfo atlas, Route route, bool levelFlight = false, KiboMap? catalog = null)
     {
         _game = game;
+        game.EnablePatrolSurvey(catalog);
         _levelFlight = levelFlight;
         _route = route;
         _travel = RouteMovement.Open(game, atlas, route);

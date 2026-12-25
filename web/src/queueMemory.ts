@@ -31,9 +31,8 @@ function parseJob(value: unknown): Job | undefined {
     if (plugin === 'farm') {
       const saved = value as Job
       const limit = saved.fightSeconds ?? 90
-      if (resume || loop || !validFarmOptions(saved) || !Number.isInteger(limit) || limit < 1 || limit > 600 ||
-          (saved.hard && (saved.soft ?? 0) >= saved.hard)) return
-      for (const key of ['fightSeconds', 'smart', 'axis', 'delay', 'cooldown', 'dwell', 'soft', 'hard', 'collect', 'deathRetryCount'] as const)
+      if (resume || loop || !validFarmOptions(saved) || !Number.isInteger(limit) || limit < 1 || limit > 600) return
+      for (const key of ['fightSeconds', 'smart', 'axis', 'delay', 'cooldown', 'dwell', 'soft', 'collect', 'deathRetryCount'] as const)
         if (saved[key] != null) Object.assign(job, { [key]: saved[key] })
       const settings = readFarmSettings(saved.farmSettings)
       if (settings) job.farmSettings = settings

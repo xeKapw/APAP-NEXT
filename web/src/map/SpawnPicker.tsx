@@ -150,8 +150,11 @@ export function SpawnPicker({ picker: p, busy, features }: { picker: Picker; bus
         onChange={order => { if (!busy) p.setNearest(order === 'near') }}/>
       <Segments label={t('editor.spawnTravel')} value={p.travel} onChange={mode => { if (!busy) p.setTravel(mode) }}
         items={(['auto','air','ground'] as const).map(key => ({ key, title: t('editor.spawn.' + key) }))}/>
-      <Switch label={t('editor.spawnPatrol')} disabled={busy} checked={p.patrol} onChange={p.setPatrol}/>
-      <small>{t('editor.spawnStart')}{features && t('editor.spawnFeatures')}</small>
+      <div className="spawn-options">
+        <Switch label={t('editor.spawnMerge')} disabled={busy} checked={p.merge} onChange={p.setMerge}/>
+        <Switch label={t('editor.spawnPatrol')} disabled={busy} checked={p.patrol} onChange={p.setPatrol}/>
+      </div>
+      <small>{p.merge && t(p.nearest ? 'editor.mergeNear' : 'editor.mergeOrdered')}{t('editor.spawnStart')}{features && t('editor.spawnFeatures')}</small>
       <div className="h-stack">
         <button className="button" disabled={busy} onClick={p.cancel}>{t('common.cancel')}</button>
         <button className="button primary fill" disabled={busy || !p.picks.length} onClick={p.generate}>

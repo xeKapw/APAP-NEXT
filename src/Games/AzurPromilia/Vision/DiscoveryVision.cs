@@ -98,19 +98,45 @@ public sealed class DiscoveryVision : IDisposable
         return foot >= minimum && violet >= minimum;
     }
 
-    private static void FindMini(Mat map, Mat pattern, bool special, List<IconHit> hits)
+    // A pulsing egg can lose its template contrast. Keep this weak signal separate from
+    // ordinary hits: only patrol JPEG review may use it, after checking the site catalog.
+    private static bool EggPulse(Mat map, int x, int y)
+    {
+        int core = 0, halo = 0, violet = 0;
+        for (int j = -17; j <= 17; j++)
+        for (int i = -17; i <= 17; i++)
+        {
+            int d = i * i + j * j;
+            if (d > 289) continue;
+            var pixel = map.At<Vec3b>(y + j, x + i);
+            int b = pixel.Item0, g = pixel.Item1, r = pixel.Item2;
+            if (d <= 64 && r > 225 && g > 199 && b < 192 && g - b > 45) core++;
+            if (d > 144 && r > 200 && g > 125 && r - b > 66 && g - b > 28) halo++;
+            if (d < 196 && j < 2 && b > 175 && b - g >= 25 && r - g >= 6) violet++;
+        }
+        return core >= 135 && halo >= 200 && violet < 4;
+    }
+
+    private static void FindMini(Mat map, Mat pattern, bool special, List<IconHit> hits,
+        List<IconHit>? pulses = null)
     {
         using var scores = new Mat();
         Cv2.MatchTemplate(map, pattern, scores, TemplateMatchModes.CCoeffNormed);
         for (int i = 0; i < 8; i++)
         {
             Cv2.MinMaxLoc(scores, out _, out double peak, out _, out Point p);
-            if (peak < (special ? .57 : .69)) break;
+            if (peak < (special ? .57 : pulses == null ? .69 : .58)) break;
             Cv2.Circle(scores, p, 12, Scalar.All(-1), -1);
             double dx = p.X + (pattern.Width - 1) * .5 - (92 + Compass.OffsetX);
             double dy = p.Y + (pattern.Height - 1) * .5 - (92 + Compass.OffsetY);
-            if (dx * dx + dy * dy > 74 * 74 || !Accept(map, pattern, p, special, false)) continue;
-            hits.Add(new(special ? Special : Egg, dx, dy, peak, false));
+            double radius = double.Hypot(dx, dy);
+            if (radius > 74) continue;
+            if ((special || peak >= .69) && Accept(map, pattern, p, special, false))
+                hits.Add(new(special ? Special : Egg, dx, dy, peak, false));
+            else if (pulses != null && !special && radius >= PatrolMark.ClipRadius &&
+                !hits.Any(h => double.Hypot(h.Dx - dx, h.Dy - dy) <= 12) &&
+                EggPulse(map, p.X + pattern.Width / 2, p.Y + pattern.Height / 2))
+                pulses.Add(new(Egg, dx, dy, peak, false));
         }
     }
 
@@ -167,7 +193,13 @@ public sealed class DiscoveryVision : IDisposable
     }
 
     /// <summary>Offsets are in the same 184-pixel reference diameter as terrain matching.</summary>
-    public IconHit[] Observe(Frame frame, PixelRect region, bool miniOnly = false, bool specialOnly = false)
+    public IconHit[] Observe(Frame frame, PixelRect region, bool miniOnly = false, bool specialOnly = false) =>
+        Observe(frame, region, miniOnly, specialOnly, null);
+
+    internal IconHit[] ReviewMini(Frame frame, List<IconHit> pulses) =>
+        Observe(frame, frame.Content, true, false, pulses);
+
+    private IconHit[] Observe(Frame frame, PixelRect region, bool miniOnly, bool specialOnly, List<IconHit>? pulses)
     {
         WorldBoxes?.Clear();
         if (region.Width <= 1 || region.Height <= 1 || region.Intersect(frame.Content) != region) return [];
@@ -180,7 +212,7 @@ public sealed class DiscoveryVision : IDisposable
         Cv2.CvtColor(reference, map, ColorConversionCodes.BGRA2BGR);
         List<IconHit> hits = [];
         FindMini(map, _special, true, hits);
-        if (!specialOnly) FindMini(map, _egg, false, hits);
+        if (!specialOnly) FindMini(map, _egg, false, hits, pulses);
         // Hash the normalized crop, never the icon template. Two poses cannot be hundreds
         // of metres apart while the entire minimap, down to its terrain pixels, is identical.
         Fingerprint = null;

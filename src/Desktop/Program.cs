@@ -105,7 +105,7 @@ internal sealed partial class Shell : Window
         _workspace = workspace;
         Title = T("app.title");
         AttachBranding();
-        Content = _frame = new WindowFrame(this);
+        Content = _frame = new WindowFrame(this, remote != null);
         MinWidth = Math.Min(1000, SystemParameters.WorkArea.Width);
         MinHeight = Math.Min(650, SystemParameters.WorkArea.Height);
         Width = Math.Min(1440, SystemParameters.WorkArea.Width * .94);

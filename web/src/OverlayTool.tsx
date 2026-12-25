@@ -5,6 +5,7 @@ import type { Commands, OverlayOptions } from './model'
 import { mapName, message, t } from './text'
 import { Dialog, notify, useAction } from './ui'
 import { KeyCapture } from './Preferences'
+import { useWorkspace } from './workspace'
 
 const groups = {
   collect: ['chest', 'daily_chest', 'astraxiom', 'wumi', 'viewpoint', 'reading'],
@@ -190,6 +191,14 @@ function WikiMarks({ options, close }: { options: OverlayOptions; close: () => v
 export default function OverlayTool() {
   const snapshot = useSnapshot()
   const options = snapshot?.overlayOptions
+  const { pluginFocus, setPluginFocus } = useWorkspace()
+  const card = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (pluginFocus === 'overlay' && card.current) {
+      card.current.scrollIntoView({ block: 'start' })
+      setPluginFocus('')
+    }
+  }, [pluginFocus, setPluginFocus, !!options])
   const [open, setOpen] = useState<'resources' | 'custom' | 'marks'>()
   const { run, busy } = useAction()
   if (!options) return null
@@ -207,7 +216,7 @@ export default function OverlayTool() {
         {steps.map(n => <option key={n} value={n}>{n}{unit}</option>)}
       </select>
     </label>
-  return <section className="panel tool-card hud-card" aria-label={t('hud.title')}>
+  return <section ref={card} className="panel tool-card hud-card" aria-label={t('hud.title')}>
     <header className="h-stack"><span className="tool-icon"><Radar size={21}/></span>
       <div className="fill"><h2>{t('hud.title')}</h2>
         <p role="status">{t(options.enabled && snapshot.overlayStatus || 'wf.hint.overlay')}</p></div>

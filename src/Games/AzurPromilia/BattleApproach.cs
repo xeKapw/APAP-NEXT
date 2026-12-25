@@ -128,7 +128,7 @@ public sealed partial class GameSession
         run.Release();
         // Ordinary returns check the lock on fresh frames, even when navigation
         // (rather than a combat step) was what crossed the boundary.
-        if (BattleLimit == StationLimit.Soft && !OrdinaryStation && ConfirmFarmLock(frame) && IsCurrent(frame))
+        if (!OrdinaryStation && ConfirmFarmLock(frame) && IsCurrent(frame))
             Act(run, scene, new(InputKind.Press, "middle", 55), 0);
         return false;
     }

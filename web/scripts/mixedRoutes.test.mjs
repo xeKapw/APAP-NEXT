@@ -1,10 +1,61 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { changeCombat, editWaypoint, hasCircuit, newWaypoint, routesFor, searchHint, searchLabel, searchStep, sweepPath, farmStops } from '../src/routes.ts'
+import { changeTravel, changeCombat, editWaypoint, hasCircuit, newWaypoint, routesFor, searchHint, searchLabel, searchStep, sweepPath, farmStops } from '../src/routes.ts'
+
+test('switching a generated flight to ground cleans both ends in one immutable edit', () => {
+  const station = { combat: 'normal', sweep: [{ x: 5, y: 1 }] }
+  const start = { travel: 'ground', teleport: { x: 1, y: 2 }, actions: [{ kind: 'takeoff' }, { kind: 'ascend', mode: 'smooth' }] }
+  const end = { travel: 'air', actions: [{ kind: 'descend', mode: 'stop' }, { kind: 'land' }], height: 13, station }
+  const route = { farmVersion: 1, points: [start, end] }
+  const result = changeTravel(route, 1, 'ground')
+  assert.equal(result.points[0].actions, undefined)
+  assert.equal(result.points[0].teleport, start.teleport)
+  assert.equal(result.points[1].actions, undefined)
+  assert.equal(result.points[1].station, station)
+  assert.equal(result.points[1].height, 13)
+  assert.equal(route.points[1].travel, 'air')
+  assert.equal(start.actions.length, 2)
+})
+
+test('adjacent flight arrivals and departures survive a ground segment between stations', () => {
+  const down = { kind: 'descend', mode: 'stop' }, up = { kind: 'ascend', mode: 'smooth' }
+  const point = { station: {}, travel: 'air', actions: [down, up] }
+  const route = { farmVersion: 1, points: [{ travel: 'ground' }, point, point, point] }
+  const next = changeTravel(route, 2, 'ground')
+  assert.deepEqual(next.points[1].actions, [down])
+  assert.deepEqual(next.points[2].actions, [up])
+  assert.equal(next.points[3], point)
+  const flight = changeTravel({ ...next, points: [point, { travel: 'ground', directGround: true }] }, 1, 'air')
+  assert.equal(flight.points[1].directGround, undefined)
+})
+
+test('switching a middle leg preserves the next moving descent and explicit adjacent landings', () => {
+  const down = { kind: 'descend', mode: 'stop' }, moving = { kind: 'descend', mode: 'smooth' }
+  const land = { kind: 'land' }, takeoff = { kind: 'takeoff' }
+  const first = { travel: 'air', actions: [down, land, takeoff, moving] }
+  const second = { travel: 'air', kind: 'pass', actions: [moving] }
+  const route = { farmVersion: 1, points: [{ travel: 'ground' }, first, second, { travel: 'air' }] }
+  const next = changeTravel(route, 2, 'ground')
+  assert.deepEqual(next.points[1].actions, [down, land])
+  assert.deepEqual(next.points[2].actions, [moving])
+  assert.deepEqual(changeTravel(route, 1, 'ground').points[1].actions, [takeoff, moving])
+  assert.equal(changeTravel(route, 3, 'ground').points[2].actions, undefined)
+})
+
+test('only the split direct segment passes its mode to an inserted waypoint', () => {
+  const end = { travel: 'ground', directGround: true, station: {} }
+  const route = { purpose: 'farm_mixed', points: [{ travel: 'ground' }, end, { travel: 'ground' }] }
+  const mid = newWaypoint(route, { x: 2, y: 3 }, 1, 0)
+  assert.equal(mid.directGround, true)
+  assert.equal(mid.station, undefined)
+  assert.equal(end.directGround, true)
+  assert.equal(newWaypoint(route, { x: 3, y: 4 }, 2, 0).directGround, undefined)
+  assert.equal(newWaypoint(route, { x: 3, y: 4 }, 3, 0).directGround, undefined)
+})
 
 test('selecting S defaults to rotation and leaves all station data available for an explicit sweep', () => {
   const path = [{ x: 4, y: 3 }, { x: 5, y: 2 }]
-  const initial = { seconds: 35, soft: 20, hard: 30, inner: path, sweep: path, laps: 2, closedSweep: true,
+  const initial = { seconds: 35, soft: 20, inner: path, sweep: path, laps: 2, closedSweep: true,
     search: 'sweep', combat: 'normal', bossCampKills: 3, bossDailyLimit: 6, bossRespawnS: 55 }
   const s = changeCombat(initial, 's')
   assert.equal(searchStep(s), 'rotate')
@@ -103,10 +154,10 @@ test('mixed routes count stations, including the start, and exclude takeoff and 
 test('moving a camp translates its local geometry and preserves undo, disabled rings and independent combat', () => {
   const path = [{ x: 4, y: 3 }, { x: 5, y: 2 }, { x: 1, y: 1 }]
   const a = { x: 2, y: 2, pointId: 'a', travel: 'air', station: {
-    inner: path, outer: path, sweep: path, closedSweep: true, search: 'sweep', combat: 's', laps: 1,
+    inner: path, sweep: path, closedSweep: true, search: 'sweep', combat: 's', laps: 1,
   } }
   const b = editWaypoint(a, { x: 12, y: 7 })
-  for (const key of ['inner', 'outer', 'sweep']) {
+  for (const key of ['inner', 'sweep']) {
     assert.deepEqual(b.station[key][0], { x: 14, y: 8 })
     assert.deepEqual(a.station[key][0], { x: 4, y: 3 })
   }

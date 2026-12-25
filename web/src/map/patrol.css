@@ -94,3 +94,6 @@
   .route-tools .icon-button { width: 16px; }
   .route-title { gap: 3px; }
 }
+
+.route-tools .icon-button { width: 24px; height: 26px; }
+.route-tools .icon-button svg { width: 16px; height: 16px; }

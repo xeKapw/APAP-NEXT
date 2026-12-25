@@ -16,6 +16,14 @@ public sealed partial class GameVision : IDisposable
     private readonly MillLabels millLabels = new();
     private readonly ArrowTemplates? arrows;
 
+    internal bool TeleportCrest(Frame frame)
+    {
+        if (!rules.Templates.TryGetValue("teleportCrest", out var item)) return false;
+        using var image = frame.View();
+        return Raster.Template(image, rules.Areas[item.Rule.Area].Bounds(frame.Content), item.Pattern,
+            item.Rule, frame.Content.Height / 1080d) != null;
+    }
+
     internal bool MillReady(Frame frame)
     {
         using var analysis = new ScreenAnalysis(frame, rules, readText, Model, ocrEngine, graph);
