@@ -14,7 +14,7 @@ async def next_boundary(request: Request, call_next):
     path = request.url.path
     if path.startswith("/api/next/") and request.method not in ("GET","HEAD"):
         if request.headers.get("x-apap-next") != "1":
-            return JSONResponse({"detail":"请通过资源工坊操作"},403)
+            return JSONResponse({"detail":"请通过创意工坊操作"},403)
         limit = 51 if path == "/api/next/packs" else 10
         size = request.headers.get("content-length","")
         if not size.isdigit() or int(size) > limit*1024*1024:

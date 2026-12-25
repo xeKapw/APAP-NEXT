@@ -448,7 +448,7 @@ export interface Commands {
   applyUpdate: [void, boolean]
   confirmUpdate: [void, boolean]
   hubView: [{ action: 'hide' | 'close' } | { action: 'send'; message: unknown } |
-    { action: 'show'; x: number; y: number; width: number; height: number; theme: object }, boolean]
+    { action: 'show'; left: number; top: number; right: number; bottom: number; theme: object }, boolean]
   desktopShortcut: [void, boolean]
   openReleases: [void, boolean]
   eggPlan: [{ mapId: string; targets?: string[] }, EggPreview]

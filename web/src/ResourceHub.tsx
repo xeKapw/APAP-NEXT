@@ -4,9 +4,10 @@ import { Dialog, report } from './ui'
 import { mapName, message, t } from './text'
 import type { Route } from './model'
 import { useWorkspace } from './workspace'
+import Workshop from './Workshop'
 
-export default function ResourceHub() {
-  const { home, shareId, setShareId, refreshRoutes, go } = useWorkspace()
+export default function ResourceHub({ installed }: { installed: boolean }) {
+  const { home, shareId, setShareId, refreshRoutes } = useWorkspace()
   const slot = useRef<HTMLDivElement>(null)
   const [mode, setMode] = useState<'choose' | 'import' | ''>('')
   const [routes, setRoutes] = useState<Route[]>([])
@@ -55,15 +56,19 @@ export default function ResourceHub() {
     const element = slot.current!
     let active = true
     function position() {
-      const { x, y, width, height } = element.getBoundingClientRect()
+      const rect = element.getBoundingClientRect()
+      const { innerWidth, innerHeight } = window
       const { palette, theme } = document.documentElement.dataset
-      const hidden = mode || error || document.querySelector('.shade, :popover-open')
+      const hidden = installed || !innerWidth || !innerHeight || mode || error || document.querySelector('.shade, :popover-open')
       void request('hubView', hidden ? { action: 'hide' } :
-        { action: 'show', x, y, width, height, theme: { type: 'theme', palette, theme } })
+        { action: 'show', left: rect.left / innerWidth, top: rect.top / innerHeight,
+          right: rect.right / innerWidth, bottom: rect.bottom / innerHeight,
+          theme: { type: 'theme', palette, theme } })
         .catch(() => { if (active) fail(t('hub.unavailable')) })
     }
     const sizes = new ResizeObserver(position)
     sizes.observe(element)
+    sizes.observe(document.documentElement)
     const observer = new MutationObserver(position)
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme','data-palette'] })
     const dialogs = new MutationObserver(changes => {
@@ -79,7 +84,7 @@ export default function ResourceHub() {
       observer.disconnect()
       dialogs.disconnect()
     }
-  }, [mode, error, retry])
+  }, [installed, mode, error, retry])
 
   useEffect(() => {
     if (!desktop || ready || error) return
@@ -110,16 +115,15 @@ export default function ResourceHub() {
   }
 
   const choosing = mode === 'choose'
-  return <section style={{ height:'100%', display:'flex', flexDirection:'column' }}>
-    <div ref={slot} style={{ flex:1, minHeight:0, display:'grid', placeItems:'center' }}>
-      {!desktop ? <a href="https://ap.88480721.xyz/next/" target="_blank" rel="noreferrer">{t('hub.open')}</a>
-        : error ? <div>{error} <button className="button" onClick={() => { fail(''); setReady(false); reload(n=>n+1) }}>{t('common.retry')}</button></div>
-        : !ready && <small>{t('hub.loading')}</small>}
-    </div>
-    <div className="h-stack" style={{ padding:'6px 16px' }}><small>{t('hub.zip')}</small>
-      <button className="link" onClick={()=>go('workshop')}>{t('nav.workshop')}</button>
-      <button className="link" disabled={busy} onClick={()=>{fail(''); setReady(false); reload(n=>n+1)}}>{t('common.retry')}</button>
-    </div>
+  return <>
+    {installed && <Workshop />}
+    <section style={{ height: '100%', display: installed ? 'none' : 'flex', paddingBottom: 14 }}>
+      <div ref={slot} style={{ flex:1, minHeight:0, display:'grid', placeItems:'center' }}>
+        {!desktop ? <a href="https://ap.88480721.xyz/next/" target="_blank" rel="noreferrer">{t('hub.open')}</a>
+          : error ? <div>{error} <button className="button" onClick={() => { fail(''); setReady(false); reload(n=>n+1) }}>{t('common.retry')}</button></div>
+          : !ready && <small>{t('hub.loading')}</small>}
+      </div>
+    </section>
     {mode && <Dialog title={t(choosing?'hub.select':'hub.import')} busy={busy} focusBody close={()=>void finish(false)}
       footer={<><button className="button" disabled={busy} onClick={()=>void finish(false)}>{t('common.cancel')}</button>
       <button className="button primary" disabled={busy || choosing && !selected.length} onClick={()=>void finish(true)}>{t(choosing?'hub.next':'hub.import')}</button></>}>
@@ -130,5 +134,5 @@ export default function ResourceHub() {
         {r.name} <small>{mapName(r.mapId)}</small></label>) : <small>{t('hub.empty')}</small>
       : routes.map((r,i)=><p key={i}>{r.name} · {mapName(r.mapId)} · {r.points.length}</p>)}
     </Dialog>}
-  </section>
+  </>
 }

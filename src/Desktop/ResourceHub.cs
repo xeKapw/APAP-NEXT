@@ -1,3 +1,4 @@
+using Apap.Windows;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using System.Windows;
@@ -11,6 +12,14 @@ internal sealed partial class Shell
     private WebView2? _hub;
     private bool _hubReady;
     private string? _hubTheme;
+
+    // WebView2 hosts sibling HWNDs. WPF Grid child order alone cannot place one over the other.
+    private void ShowHubLayer(WebView2 view)
+    {
+        if (_hub == view && view.IsVisible && view.CoreWebView2 != null &&
+            !WindowAppearance.RaiseChild(view.Handle))
+            HubEvent(new { type = "error" });
+    }
 
     private void CloseHub()
     {
@@ -50,17 +59,21 @@ internal sealed partial class Shell
         bool first = view == null;
         if (view == null)
         {
-            view = _hub = new WebView2 { AllowExternalDrop = false, HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Top };
+            view = _hub = new WebView2 { AllowExternalDrop = false };
+            view.IsVisibleChanged += (_, e) =>
+            {
+                if (e.NewValue is true) ShowHubLayer(view);
+            };
             grid.Children.Add(view);
         }
-        double Scale(string key, double bound) => Math.Clamp(body.GetProperty(key).GetDouble(), 0, bound);
-        double x = Scale("x",grid.ActualWidth), y = Scale("y",grid.ActualHeight);
-        view.Margin = new Thickness(x,y,0,0);
-        view.Width = Scale("width",grid.ActualWidth-x);
-        view.Height = Scale("height",grid.ActualHeight-y);
+        // CSS pixels and WPF units can differ even on one display. Both views fill the same grid.
+        double Edge(string key) => Math.Clamp(body.GetProperty(key).GetDouble(), 0, 1);
+        view.Margin = new Thickness(Edge("left") * grid.ActualWidth, Edge("top") * grid.ActualHeight,
+            (1 - Edge("right")) * grid.ActualWidth, (1 - Edge("bottom")) * grid.ActualHeight);
         view.Visibility = Visibility.Visible;
-        _hubTheme = body.GetProperty("theme").GetRawText();
+        var theme = body.GetProperty("theme").GetRawText();
+        if (!first && theme == _hubTheme) return;
+        _hubTheme = theme;
         if (!first)
         {
             if (_hubReady && view.CoreWebView2 is { Source: HubAddress } current)
@@ -71,6 +84,7 @@ internal sealed partial class Shell
         {
             await view.EnsureCoreWebView2Async(_web.CoreWebView2.Environment);
             if (_hub != view) return;
+            ShowHubLayer(view);
             var core = view.CoreWebView2;
             core.Settings.AreHostObjectsAllowed = false;
             core.Settings.AreDevToolsEnabled = false;

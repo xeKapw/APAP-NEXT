@@ -22,7 +22,6 @@ const Tools = lazy(() => import('./Tools'))
 const Workflow = lazy(() => import('./Workflow'))
 const DiscoveryMap = lazy(() => import('./map/DiscoveryMap'))
 const Preferences = lazy(() => import('./Preferences'))
-const Workshop = lazy(() => import('./Workshop'))
 const ResourceHub = lazy(() => import('./ResourceHub'))
 const Diagnostics = lazy(() => import('./Diagnostics'))
 const AtlasDialog = lazy(() => import('./map/AtlasDialog'))
@@ -35,7 +34,7 @@ function Rail({ folded, toggle, logo }: { folded: boolean; toggle: () => void; l
   function item(key: Page, label: string, Glyph: Icon, tab?: 'history' | 'discoveries') {
     const name = t('nav.' + label)
     return <button key={label} aria-label={name} title={folded ? name : undefined}
-      aria-current={page === key && (!tab || tab === historyTab) ? 'page' : undefined}
+      aria-current={(page === key || (key === 'resources' && page === 'workshop')) && (!tab || tab === historyTab) ? 'page' : undefined}
       onClick={() => tab ? setHistory(tab) : go(key)}>
       <Glyph size={18} /><span>{name}</span>
       {key === 'editor' && draftChanged && <i aria-label={t('editor.unsaved')} />}
@@ -76,7 +75,6 @@ function Rail({ folded, toggle, logo }: { folded: boolean; toggle: () => void; l
       <div className="rail-group"><span className="group-label">{t('nav.creative')}</span>
         {item('editor', 'lines', Waypoints)}
         {item('resources', 'catalog', Boxes)}
-        {item('workshop', 'workshop', Package)}
         {item('plugins', 'plugins', Puzzle)}
       </div>
     </nav>
@@ -121,7 +119,7 @@ function MapPicker() {
 }
 
 function Header({ appearance }: { appearance: AppearanceProps }) {
-  const { page, configure, home, starting, historyTab } = useWorkspace()
+  const { page, go, configure, home, starting, historyTab } = useWorkspace()
   const data = useSnapshot()
   const shot = data?.screenshot
   const feedbackMark = data?.feedbackMark
@@ -161,7 +159,13 @@ function Header({ appearance }: { appearance: AppearanceProps }) {
     {page === 'home' ? <div className="home-title">
       <h1>AzurPromilia-AutoPilot <small>NEXT {home && 'v' + home.version}</small></h1>
       <p>{t('home.sub')}</p>
-    </div> : <h1>{t('nav.' + (page === 'map' ? 'patrol' : page === 'history' ? historyTab === 'discoveries' ? 'discover' : 'runs' : page))}</h1>}
+    </div> : page === 'resources' || page === 'workshop' ? <>
+      <h1>{t('nav.resources')}</h1>
+      <div className="segments hub-tabs" role="group" aria-label={t('nav.resources')}>
+        <button aria-pressed={page === 'resources'} onClick={() => go('resources')}>{t('hub.browse')}</button>
+        <button aria-pressed={page === 'workshop'} onClick={() => go('workshop')}>{t('nav.workshop')}</button>
+      </div>
+    </> : <h1>{t('nav.' + (page === 'map' ? 'patrol' : page === 'history' ? historyTab === 'discoveries' ? 'discover' : 'runs' : page))}</h1>}
     <div className="topbar-spacer" />
     {data?.hatchVisit && <small className="line" title={t('home.autoVisitHint')}>{t('home.visitAt', {
       time: new Date(data.hatchVisit).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -247,7 +251,7 @@ function Shell() {
           <div className="map-screen" hidden={!isMap}>
             <ViewBoundary><Suspense fallback={<Loading />}><MapWorkspace key={home?.atlas.id} visible={isMap} /></Suspense></ViewBoundary>
           </div>
-          {!isMap && <ViewBoundary key={page}><Suspense fallback={<Loading />}>
+          {!isMap && <ViewBoundary key={page === 'workshop' ? 'resources' : page}><Suspense fallback={<Loading />}>
             {home?.awaitingStartup && <ConfirmStartup />}
             {page === 'home' && <Dashboard />}
             {page === 'session' && home?.sessionChild && <SessionWindow />}
@@ -257,8 +261,7 @@ function Shell() {
             {page === 'workflow' && <Workflow />}
             {page === 'tools' && <Tools />}
             {page === 'plugins' && <Plugins />}
-            {page === 'workshop' && <Workshop />}
-            {page === 'resources' && <ResourceHub />}
+            {(page === 'resources' || page === 'workshop') && <ResourceHub installed={page === 'workshop'} />}
             {page === 'settings' && <Preferences appearance={controls} />}
             {page === 'diagnostics' && <Diagnostics />}
           </Suspense></ViewBoundary>}

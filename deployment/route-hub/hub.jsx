@@ -462,7 +462,7 @@ function App() {
         folder,
         routes: target?.pack ? undefined : routes.filter((_, i) => checked.includes(i)),
       })
-      toast(target ? '更改已保存' : '已发布到资源工坊')
+      toast(target ? '更改已保存' : '已发布到创意工坊')
       go(tab === 4 ? 4 : 3)
       lines([])
     })
@@ -885,7 +885,7 @@ function App() {
       <input type="file" hidden ref={file} multiple accept=".json" onChange={(e) => readFiles(e, false)} />
       <input type="file" hidden ref={pack} accept=".zip" onChange={(e) => readFiles(e, true)} />
       <header className="topbar">
-        <h1>资源工坊</h1>
+        {!host && <h1>创意工坊</h1>}
         <div className="tabs">
           {(admin ? [...tabs, '管理中心'] : tabs).map((s, i) => (
             <button key={s} aria-current={tab === i || undefined} onClick={() => go(i)}>
@@ -1202,7 +1202,7 @@ function App() {
                       <>
                         <p>{r.description}</p>
                         <small>SHA-256　{r.sha256}</small>
-                        <p>下载后在「本机资源包」中导入 ZIP，确认内容及兼容性后启用。</p>
+                        <p>下载后在「创意工坊 → 已安装」中导入 ZIP，确认内容及兼容性后启用。</p>
                         <a
                           className="button primary"
                           href={'/api/next/resources/' + r.id + '/download'}
