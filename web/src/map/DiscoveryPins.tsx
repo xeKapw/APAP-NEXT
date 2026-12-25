@@ -1,6 +1,6 @@
 import { useRelief } from './TerrainMap'
 import { useEffect, useRef } from 'react'
-import { fromFarmShiny, markerType, portrait, type Category } from './DiscoveryIcon'
+import { estimatedDiscovery, fromFarmShiny, markerType, portrait, type Category } from './DiscoveryIcon'
 import type { Map as LeafletMap } from 'leaflet'
 import type { Discovery } from '../model'
 import { displayPoint } from '../kibo'
@@ -44,7 +44,7 @@ export function DiscoveryPins({ map, items, selected, events }: {
       const kind = markerType(item)
       const taken = item.review === 'caught' && (kind === 'egg' || item.kind === 'discovery.suspectEgg')
       const node = taken ? symbol('taken-egg') : discoverySymbol(kind, fromFarmShiny(item))
-      const estimated = kind === 'suspect' || item.counts?.key === 'discovery.estimate'
+      const estimated = estimatedDiscovery(item)
       if (estimated) node.classList.add('estimated')
       if (!taken && item.review) node.classList.add(item.review)
       const order = kind === 'special' ? 920 : 900

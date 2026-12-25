@@ -81,7 +81,7 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
     }
 
     public IReadOnlyList<IconLocation> Add(long capturedMs, WorldPoint origin, IReadOnlyList<IconHit> hits,
-        string? image = null)
+        string? image = null, bool trackingOnly = false)
     {
         Review = ReviewEvent.None;
         Seen = [];
@@ -155,6 +155,14 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
             if (_checking.Count != 0) Examine(capturedMs, origin, candidates);
         }
         Seen = active.Select(a => new TrackedIcon(a.Hit, a.Track.Key, a.Track.Verified)).ToArray();
+        if (trackingOnly)
+        {
+            // Patrol only shares frame association and the three-second stop. A verified
+            // near observation follows the creature between frames, never a clipped marker.
+            foreach (var (t, _) in active)
+                if (t.Verified && !t.Samples[^1].Pinned) t.Fix = t.Samples[^1].Apparent;
+            return [];
+        }
         List<IconLocation> results = [];
         foreach (var t in candidates)
         {
@@ -421,6 +429,12 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
     public bool Disabled { get; private set; }
     public long? ScannedFrame { get; private set; }
     private DiscoveryArchive? _archive;
+    // Only Plugins/Patrol opts in. Exploration, farms and battle alerts keep their own behaviour.
+    private KiboSite[]? _patrolSites;
+    private int _segment;
+
+    internal void EnablePatrolSurvey(KiboMap? catalog) =>
+        _patrolSites = catalog?.MapId == atlas.Id ? catalog.Sites : [];
     private DateTime _day;
     private Task _review = Task.CompletedTask;
     public IconHit[] LastHits { get; private set; } = [];
@@ -428,7 +442,8 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
     public void Reset()
     {
         _farmSurvey?.Reset();
-        _survey.Reset(keepConfirmed: true);
+        _segment++;
+        _survey.Reset(keepConfirmed: _patrolSites == null);
         _range?.Reset();
         ScannedFrame = null;
         _archive?.Discontinuity();
@@ -488,31 +503,56 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
             _survey.CancelReview();
             return false;
         }
+        if (_patrolSites != null && (run.Live.PoseMs != frame.CapturedMs || run.Live.PoseCapture != frame.CaptureId))
+            return _survey.Reviewing;
         if (frame.Sequence == _frame || frame.CapturedMs < _next) return _survey.Reviewing;
         _frame = frame.Sequence;
-        _next = frame.CapturedMs + 220;
+        _next = frame.CapturedMs + (_patrolSites != null ? 200 : 220);
         try
         {
             var now = DateTimeOffset.Now;
-            if (_day != now.Date)
+            DateTime day = DiscoverySnapshot.ScanDay(now);
+            if (_day != day)
             {
-                _day = now.Date;
+                _day = day;
+                _range?.Reset();
                 _survey.Reset();
                 QueueArchiveReview();
             }
             if (OpenVision(run) is not { } vision) return false;
+            _archive ??= new DiscoveryArchive(atlas, miniMetersPerPixel, sampleMeters, run.Id, run.Journal, run.Log, exploring)
+            {
+                Patrol = _patrolSites == null ? null : new(atlas, miniMetersPerPixel, _patrolSites)
+            };
+            // During the stationary check also look for a missing class. Never turn a world-only box into a ray.
+            vision.InspectUnpaired = _patrolSites != null && _survey.Reviewing;
+            vision.WorldBoxes = vision.InspectUnpaired ? [] : null;
             LastHits = vision.Observe(frame, region);
-            _range?.Collect(_survey, frame);
-            var fixes = _survey.Add(frame.CapturedMs, position, LastHits, vision.Fingerprint);
+            _range?.Collect(_survey, frame, _archive.Patrol);
+            var fixes = _survey.Add(frame.CapturedMs, position, LastHits, vision.Fingerprint,
+                trackingOnly: _archive.Patrol != null);
             if (!_survey.ReusedView) _range?.Schedule(frame, _survey.Seen);
             if (!_survey.ReusedView) ScannedFrame = frame.Sequence;
             if (_survey.Review != ReviewEvent.None)
                 run.Log.Add(_survey.Review switch {
                     ReviewEvent.Started => "discovery.review", ReviewEvent.Passed => "discovery.verified",
                     _ => "discovery.unverified" });
-            foreach (var fix in fixes)
-                run.Journal.RecordDiscovery(KiboResources.Origin(run.Id, exploring), fix.Kind, fix.Position, atlas.Id, fix.Detail, fix.Quality, fix.Proof, now);
-            _archive ??= new DiscoveryArchive(atlas, miniMetersPerPixel, sampleMeters, run.Id, run.Journal, run.Log, exploring);
+            if (_archive.Patrol is { } patrol)
+            {
+                if (_survey.ReusedView) return false;
+                var marks = _survey.Seen.Select(s => new PatrolMark(s.Track, s.Hit.Kind, s.Hit.Dx, s.Hit.Dy,
+                    s.Hit.Score, s.Hit.InWorld, s.Verified)).ToArray();
+                var sample = new PatrolSample(frame.CapturedMs, now, position, run.Live.Confidence, _segment,
+                    vision.Fingerprint, marks, vision.InspectUnpaired,
+                    vision.WorldBoxes?.Count(b => b.Kind == DiscoveryVision.Egg),
+                    vision.WorldBoxes?.Count(b => b.Kind == DiscoveryVision.Special), _survey.Approved);
+                foreach (var hint in patrol.Add(sample))
+                    run.Journal.RecordDiscovery(KiboResources.Origin(run.Id), hint.Kind, hint.Position, atlas.Id,
+                        hint.Detail, hint.Quality, hint.Proof, now, hint.Kind);
+            }
+            else
+                foreach (var fix in fixes)
+                    run.Journal.RecordDiscovery(KiboResources.Origin(run.Id, exploring), fix.Kind, fix.Position, atlas.Id, fix.Detail, fix.Quality, fix.Proof, now);
             _archive.Capture(frame, region, position, _survey, fixes, now);
             return _survey.Reviewing;
         }

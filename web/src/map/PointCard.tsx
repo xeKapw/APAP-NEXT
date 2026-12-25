@@ -8,7 +8,7 @@ import { displayPoint, localImage } from '../kibo'
 import { pointLabel, t, time } from '../text'
 import { IconButton, notify, useAction } from '../ui'
 import { useWorkspace } from '../workspace'
-import { DiscoveryIcon, markerType } from './DiscoveryIcon'
+import { DiscoveryIcon, estimatedDiscovery, markerType } from './DiscoveryIcon'
 import { latLng } from './Drawing'
 import { pickBestEvidence, Profiles, SiteDetail, useKiboDetail } from './KiboDetail'
 import type { MapItem, PointEvents } from './pointEvents'
@@ -56,7 +56,7 @@ function DiscoveryPreview({ item, expanded }: { item: Discovery; expanded: boole
           : <><ImageOff size={18}/><small>{t(detail || failure ? 'find.noShot' : 'common.loading')}</small></>}
       </div>
       <div className="point-summary">
-        <strong>{t(item.encounter ? 'find.playerPose' : markerType(item) === 'suspect' || item.counts?.key === 'discovery.estimate' ? 'find.estimate' : 'find.miniProof')}</strong>
+        <strong>{t(item.encounter ? 'find.playerPose' : estimatedDiscovery(item) ? 'find.estimate' : 'find.miniProof')}</strong>
         <small>{time(item.time, true)}</small>
         <code>{pointLabel(displayPoint(item), relief)}</code>
         <small>{[observations && t('find.observations', { n: observations }),

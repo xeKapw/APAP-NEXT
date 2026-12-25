@@ -62,10 +62,8 @@ export function useToday(visible: boolean, markRevision: number, allDates: boole
         setReady(false)
       }
       // 结束状态有时会先于最后一笔数据库写入，短间隔补读一次。
-      const discoveryReset = day + 86400000
-      const now = new Date()
-      const routeReset = now.setHours(now.getHours() < 4 ? 4 : 28, 0, 0, 0)
-      timer = setTimeout(update, Math.min(Math.min(discoveryReset, routeReset) - Date.now() + 50, active ? 4000 : first && runId ? 750 : 60000))
+      const nextReset = day + 86400000
+      timer = setTimeout(update, Math.min(nextReset - Date.now() + 50, active ? 4000 : first && runId ? 750 : 60000))
       first = false
     }
     void update()

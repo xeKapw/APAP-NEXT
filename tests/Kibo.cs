@@ -13,7 +13,7 @@ internal static partial class Program
         Check(Apap.Games.AzurPromilia.Vision.PartyEvidence.LowSlots(0, .39, .4) == 2 &&
             !Apap.Games.AzurPromilia.Vision.PartyEvidence.Restored(2, .8, .35, .9) &&
             Apap.Games.AzurPromilia.Vision.PartyEvidence.Restored(2, .8, .9, .9), "rest checks only injured slots");
-        var resetDay = new DateTime(2026, 12, 15, 4, 0, 0);
+        var resetDay = new DateTimeOffset(2026, 12, 15, 4, 0, 0, TimeSpan.FromHours(8));
         Check(GameDay.Of(resetDay.AddMilliseconds(-1)) == new DateOnly(2026, 12, 14) &&
             GameDay.Of(resetDay) == new DateOnly(2026, 12, 15), "boss reset at 04:00");
         DateTimeOffset noon = new(2026, 12, 15, 12, 0, 0, TimeSpan.Zero);
@@ -68,6 +68,18 @@ internal static partial class Program
         Check(Ids(a, hint with { Item = hint.Item with { Time = noon.AddDays(1) } }).Length == 2 &&
             Ids(a, hint with { Item = hint.Item with { MapId = "sprout-valley" } }).Length == 2,
             "review hints stay within the original map and game day");
+        var knownEgg = a with { Item = a.Item with { Kind = "discovery.egg" },
+            Proof = Track("live") with { FirstMs = 100, LastMs = 22200, Aliases = ["part"] } };
+        var during = eggHint with { Item = eggHint.Item with { Position = new(158, 100) },
+            Proof = Track("replay") with { FirstMs = 13100, LastMs = 13100, Estimate = new(new(90, 100), new(226, 100)) } };
+        Check(Ids(knownEgg, during).SequenceEqual([1L]) &&
+            Ids(knownEgg, during with { Proof = during.Proof! with { Peers = ["part"] } }).Length == 2,
+            "a replay midway through a long observation can explain the same egg but not a co-visible fragment");
+        var secondEgg = knownEgg with { Item = knownEgg.Item with { Id = 5, Position = new(124, 100) },
+            Proof = Track("another") with { LastMs = 22200 } };
+        Check(Ids(knownEgg, secondEgg, during).Length == 3 &&
+            Ids(knownEgg, during with { Proof = during.Proof! with { FirstMs = 32000, LastMs = 32000 } }).Length == 2,
+            "a direction that fits two eggs or a stale interval remains unresolved");
         var span = PatrolEstimate.Bearing(new("felis"), new(40, 100), 1, 0, .5845, 73);
         Check(span.Start.X < 100 && span.End.X is > 113 and < 120, "3D distance bounds a bearing without becoming planar distance");
         var pending = Sample(31, 85, 1, Track("rim") with { Estimate = span });

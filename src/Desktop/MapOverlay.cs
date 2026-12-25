@@ -329,7 +329,8 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
             _sprites[key] = sprite;
         }
         dc.DrawImage(sprite, new Rect(center.X - size / 2, center.Y - size / 2, size, size));
-        if (item.Scan?.Detail.StartsWith("discovery.estimate|", StringComparison.Ordinal) == true)
+        if (item.Scan is { } scan && (scan.Detail.StartsWith("discovery.estimate|", StringComparison.Ordinal) ||
+            scan.Detail.StartsWith("discovery.patrolSite|", StringComparison.Ordinal)))
             dc.DrawEllipse(null, EstimateRing, center, size / 2 + 2, size / 2 + 2);
         if (!mini && group.Pins.Count > 1)
         {

@@ -13,7 +13,7 @@ import { mapName, pointLabel, t, time } from '../text'
 import { Blank, IconButton, notify, Segments, useAction } from '../ui'
 import { useWorkspace } from '../workspace'
 import { boundsOf, defaults, fitAtlas, fitPoints, latLng, LiveDrawing } from './Drawing'
-import { categories, DiscoveryIcon, FarmDiscoveryIcon, fromFarmShiny, markerType, type Category } from './DiscoveryIcon'
+import { categories, DiscoveryIcon, FarmDiscoveryIcon, estimatedDiscovery, fromFarmShiny, markerType, type Category } from './DiscoveryIcon'
 import { DiscoveryPins } from './DiscoveryPins'
 import { MarkDialog } from './MapCanvas'
 import { displayPoint, type KiboSite } from '../kibo'
@@ -35,7 +35,7 @@ const filterTabs: readonly CategoryFilter[] = ['all', ...categories]
 
 function itemSubtitle(item: Discovery, kind: Category, relief: Relief, allDates: boolean) {
   const parts = [time(item.time, allDates), item.unlocated ? t('find.noFix') : pointLabel(displayPoint(item), relief)]
-  if (!item.unlocated && (kind === 'suspect' || item.counts?.key === 'discovery.estimate')) parts.splice(1, 0, t('find.estimate'))
+  if (!item.unlocated && estimatedDiscovery(item)) parts.splice(1, 0, t('find.estimate'))
   if (kind === 'manual') {
     const note = item.detail.trim()
     if (note) parts.push(note.slice(0, 55))

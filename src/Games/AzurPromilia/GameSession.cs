@@ -94,6 +94,7 @@ public sealed partial class GameSession : IDisposable
     public NavMeshPack? NavMesh { get; }
     public MapLocator? Locator { get; }
     internal PatrolScanner? Scanner { get; }
+    public void EnablePatrolSurvey(KiboMap? catalog) => Scanner?.EnablePatrolSurvey(catalog);
     internal Func<Frame, Scene, RunContext, bool>? FarmScan { get; set; }
     private Farm.FarmVision? _farmView;
     internal Farm.FarmVision FarmView => _farmView ??= new(Settings.GameLocale);

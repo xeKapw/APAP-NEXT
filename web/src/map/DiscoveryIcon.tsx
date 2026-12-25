@@ -8,6 +8,10 @@ export function markerType(mark: Discovery): Category {
   if (mark.kind === 'discovery.suspectSpecial' || mark.kind === 'discovery.suspectEgg') return 'suspect'
   return mark.kind === 'discovery.egg' ? 'egg' : mark.kind === 'discovery.special' ? 'special' : 'manual'
 }
+export function estimatedDiscovery(item: Discovery) {
+  return markerType(item) === 'suspect' || item.counts?.key === 'discovery.estimate' ||
+    item.counts?.key === 'discovery.patrolSite'
+}
 export function FarmDiscoveryIcon() {
   return <i className="farm-discovery-icon" aria-hidden="true">
     <DiscoveryIcon kind="special"/><Zap className="farm-bolt" size={13} fill="#ffda21" stroke="#a96000" strokeWidth={1.5}/>

@@ -21,6 +21,7 @@ public sealed record DiscoveryProof(string Track, string[] Peers, long FirstMs, 
     WorldPoint? FirstPoint, WorldPoint? LastPoint, string? Image = null, WorldPoint? Origin = null, bool Unlocated = false,
     DiscoverySpan? Estimate = null)
 {
+    public string[]? Aliases { get; init; }
     internal static DiscoveryProof? Decode(string json)
     {
         if (json.Length == 0) return null;
@@ -131,7 +132,7 @@ public sealed partial class RunJournal : IAsyncDisposable
         var today = GameDay.Today;
         using (var counts = Query(db, """
             SELECT subject, sum(at_ms >= $0), max(at_ms) FROM completions WHERE day >= $1 GROUP BY subject
-            """, new DateTimeOffset(GameDay.Start(today)).ToUnixTimeMilliseconds(), today.AddDays(-1).ToString("O")))
+            """, GameDay.Start(today).ToUnixTimeMilliseconds(), today.AddDays(-1).ToString("O")))
         using (var rows = counts.ExecuteReader())
             while (rows.Read()) _completed[rows.GetString(0)] = (today, rows.GetInt32(1), rows.GetInt64(2));
         _writer = Task.Run(WriteLoop);
@@ -265,16 +266,16 @@ public sealed partial class RunJournal : IAsyncDisposable
     public void Sample(long run, TrackPoint point, long sequence) => Enqueue(db =>
         Execute(db, "INSERT INTO samples(run,x,y,pulse,seq) VALUES($0,$1,$2,$3,$4)", run, point.X, point.Y, point.Pulse ? 1 : 0, sequence), sample: true);
 
-    // The route badges and resume switch share the latest finished attempt in the same local scan day.
+    // The route badges and resume switch share the latest finished attempt in the same game day.
     public Dictionary<string, bool> RouteResults(string plugin)
     {
         var start = GameDay.Start(GameDay.Today);
         using var db = Open();
         using var cmd = Query(db, """
             SELECT route_id, status, goal, total FROM runs
-            WHERE plugin=$1 AND profile=$2 AND route_id<>'' AND status<>'task.running' AND started >= $0
+            WHERE plugin=$1 AND profile=$2 AND route_id<>'' AND status<>'task.running' AND started >= $0 AND started < $3
             ORDER BY started DESC, id DESC
-            """, new DateTimeOffset(start).ToUnixTimeMilliseconds(), plugin, Profile);
+            """, start.ToUnixTimeMilliseconds(), plugin, Profile, start.AddDays(1).ToUnixTimeMilliseconds());
         using var rows = cmd.ExecuteReader();
         var results = new Dictionary<string, bool>();
         while (rows.Read())
@@ -290,7 +291,7 @@ public sealed partial class RunJournal : IAsyncDisposable
 
     public int Complete(long run, int goal, string subject, DateTimeOffset at)
     {
-        var day = GameDay.Of(at.LocalDateTime);
+        var day = GameDay.Of(at);
         string key = ProgressKeys.Store(Profile, subject);
         var prior = _completed.GetValueOrDefault(key);
         int count = prior.Day == day ? prior.Count + 1 : 1;
@@ -325,11 +326,12 @@ public sealed partial class RunJournal : IAsyncDisposable
     // Store one row per independently measured track. Upgrading a track must never consume
     // another track's evidence. Legacy and weaker rows remain available for inspection.
     public void RecordDiscovery(string origin, string kind, WorldPoint point, string mapId, string detail, int quality,
-        DiscoveryProof? proof = null, DateTimeOffset? observed = null)
+        DiscoveryProof? proof = null, DateTimeOffset? observed = null, string? previewKind = null)
     {
         var now = observed ?? DateTimeOffset.Now;
-        long start = new DateTimeOffset(now.LocalDateTime.Date).ToUnixTimeMilliseconds();
-        long end = new DateTimeOffset(now.LocalDateTime.Date.AddDays(1)).ToUnixTimeMilliseconds();
+        var reset = GameDay.Start(GameDay.Of(now));
+        long start = reset.ToUnixTimeMilliseconds();
+        long end = reset.AddDays(1).ToUnixTimeMilliseconds();
         string token = proof?.Track ?? Guid.NewGuid().ToString("N");
         if (!double.IsFinite(point.X) || !double.IsFinite(point.Y)) return;
         Enqueue(db =>
@@ -338,9 +340,9 @@ public sealed partial class RunJournal : IAsyncDisposable
             using var find = Query(db, """
                 SELECT d.id,q.rank,d.x,d.y,p.proof FROM discovery_proof p
                 JOIN discoveries d ON p.id=d.id JOIN discovery_quality q ON d.id=q.id
-                WHERE p.track=$0 AND d.map=$1 AND d.kind=$2 AND d.origin=$3
+                WHERE p.track=$0 AND d.map=$1 AND d.kind IN ($2,$6) AND d.origin=$3
                   AND d.time >= $4 AND d.time < $5
-                """, token, mapId, kind, origin, start, end);
+                """, token, mapId, kind, origin, start, end, previewKind ?? kind);
             find.Transaction = tx;
             long? id = null;
             int prior = -1;
@@ -352,14 +354,14 @@ public sealed partial class RunJournal : IAsyncDisposable
                     // A preview is not a measured anchor. Only its own stronger fix may replace it.
                     if (quality < prior && proof?.Estimate != null) return;
                     if (point.DistanceTo(new(row.GetDouble(2), row.GetDouble(3))) > 10 &&
-                        !(quality > prior && proof is { Estimate: null, Unlocated: false } &&
+                        !(quality > prior && (previewKind != null || proof is { Estimate: null, Unlocated: false }) &&
                           DiscoveryProof.Decode(row.GetString(4))?.Estimate != null)) return;
                 }
             if (quality > prior)
             {
                 using var change = Query(db, """
                     INSERT INTO discoveries(time,kind,x,y,map,origin,note,id) VALUES ($0,$1,$2,$3,$4,$5,$6,$7)
-                    ON CONFLICT(id) DO UPDATE SET time=$0, x=$2, y=$3, note=$6 RETURNING id
+                    ON CONFLICT(id) DO UPDATE SET time=$0, kind=$1, x=$2, y=$3, note=$6 RETURNING id
                     """, now.ToUnixTimeMilliseconds(), kind, point.X, point.Y, mapId, origin, detail, id);
                 change.Transaction = tx;
                 id = (long)change.ExecuteScalar()!;
@@ -375,7 +377,8 @@ public sealed partial class RunJournal : IAsyncDisposable
             evidence.ExecuteNonQuery();
             tx.Commit();
             Interlocked.Increment(ref _revision);
-            if (prior < 0 && proof?.Unlocated != true && (IsNewDiscovery?.Invoke(id!.Value) ?? true))
+            if ((prior < 0 || previewKind != null && previewKind != kind && prior <= 2) && proof?.Unlocated != true &&
+                (IsNewDiscovery?.Invoke(id!.Value) ?? true))
                 _log.Add(kind, proof?.Estimate == null ? $"{point.X:F1}, {point.Y:F1}" : "");
         });
     }

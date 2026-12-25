@@ -430,6 +430,7 @@ internal static partial class Program
         Routing();
         NavMesh();
         DiscoveryGroups();
+        PatrolGeometry();
         FlightSpeeds();
         FlightHeights();
         FlightPlanning();

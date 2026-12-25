@@ -46,7 +46,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
         }
         string subject = FarmStation.BossSubject(route.MapId, _boss.Id);
         var now = DateTimeOffset.Now;
-        var prior = run.Journal.Completions(subject, GameDay.Of(now.LocalDateTime));
+        var prior = run.Journal.Completions(subject, GameDay.Of(now));
         int today = prior.Count;
         run.Stage("farm.boundBoss", $"#{Reached + 1} · {_boss.Label} · {today}");
         bool full = point.Station!.DailyFull(today);

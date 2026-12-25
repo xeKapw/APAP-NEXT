@@ -3,7 +3,18 @@ using System.Text.Json;
 namespace Apap.Core;
 
 public sealed record JobPlan(string Name, string MapId, Func<string> Snapshot, bool ResumeByRoute = false,
-    string? TimingKey = null);
+    string? TimingKey = null, bool RestartOnNewDay = false)
+{
+    // The original selection includes lines skipped by yesterday's resume filter.
+    public static int? RestartIndex(Job[] jobs, int first, int index, DateOnly started, DateTimeOffset now)
+    {
+        if (jobs[index].Plan?.RestartOnNewDay != true || GameDay.Of(now) <= started) return null;
+        int start = index;
+        while (start > first && jobs[start - 1].Plugin == jobs[index].Plugin &&
+            jobs[start - 1].Plan?.RestartOnNewDay == true) start--;
+        return start;
+    }
+}
 public readonly record struct RunSlot(long Batch, int Index, int Round, int Retry)
 {
     public Job[] Upcoming(Job[] selection) => selection[(Index + 1)..];

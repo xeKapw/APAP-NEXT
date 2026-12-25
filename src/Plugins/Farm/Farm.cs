@@ -476,7 +476,7 @@ public sealed class Farm : IActivity
                 _camp = new(anchor, site, FarmStation.BossSubject(MapId, entry.Id), _next == index ? end : _next);
                 if (_borrowed) _camp.Kills = run.CompletedHere(run.Live.GoalIndex, _camp.Subject);
                 var now = DateTimeOffset.Now;
-                var prior = run.Journal.Completions(_camp.Subject, GameDay.Of(now.LocalDateTime));
+                var prior = run.Journal.Completions(_camp.Subject, GameDay.Of(now));
                 _camp.ResumeWait(run.NowMs, now.ToUnixTimeMilliseconds() - prior.LastMs);
                 run.Stage("farm.boundBoss", $"#{index + 1} · {entry.Label} · {site.DistanceTo(anchor.Position):F1} m · {prior.Count}");
             }
