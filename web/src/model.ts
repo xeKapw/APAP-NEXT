@@ -131,6 +131,7 @@ export type Settings = {
   autoRestart: boolean
   gameExe: string
   launcherExe: string
+  sessionClean: boolean
   catalogUrl: string
   turnPixelsPerDegree: number
   miniPixelsPerMeter: number
@@ -431,6 +432,7 @@ export interface Commands {
   sessionCheck: [void, SessionCheck]
   sessionElevate: [void, boolean]
   sessionRepair: [void, SessionCheck]
+  sessionPrograms: [void, boolean]
   sessionRestore: [void, SessionCheck]
   sessionSwitch: [void, SessionCheck | true]
   sessionLaunch: [void, boolean]
@@ -445,6 +447,8 @@ export interface Commands {
   cancelUpdate: [void, boolean]
   applyUpdate: [void, boolean]
   confirmUpdate: [void, boolean]
+  hubView: [{ action: 'hide' | 'close' } | { action: 'send'; message: unknown } |
+    { action: 'show'; left: number; top: number; right: number; bottom: number; theme: object }, boolean]
   desktopShortcut: [void, boolean]
   openReleases: [void, boolean]
   eggPlan: [{ mapId: string; targets?: string[] }, EggPreview]
@@ -476,6 +480,8 @@ export interface Commands {
   calibrate: [Calibration, Atlas]
   routes: [void, Summary[]]
   route: [ById, Route]
+  importShared: [{ route: Route }, Route]
+  shareRoute: [ById, Route]
   saveRoute: [{ route: Route; asCopy: boolean }, Route]
   deleteRoute: [ById & { baseHash?: string }, boolean]
   suggestCircuit: [{route:Route; index:number}, Point[]]

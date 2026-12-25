@@ -11,7 +11,7 @@ import { routesFor } from './routes'
 import { useFarmShiny } from './useFarmShiny'
 import { useReadiness } from './useReadiness'
 
-export type Page = 'egg' | 'farm_shiny' | 'farm' | 'dailyChests' | 'tools' | 'plugins' | 'home' | 'session' | 'map' | 'editor' | 'workflow' | 'history' | 'workshop' | 'settings' | 'diagnostics'
+export type Page = 'egg' | 'farm_shiny' | 'farm' | 'dailyChests' | 'tools' | 'plugins' | 'home' | 'session' | 'map' | 'editor' | 'workflow' | 'history' | 'workshop' | 'resources' | 'settings' | 'diagnostics'
 export type Preferences = 'appearance' | 'device' | 'keys' | 'map' | 'general' | 'storage'
 export type HistoryTab = 'history' | 'discoveries'
 export type Highlight = { row: Pick<HistoryRow, "mapId" | "routeId"> & { emptyMap?: boolean }; track: TrackPage[]; plans: SavedPlan[]; loaded: boolean }
@@ -28,6 +28,7 @@ function preferred(routes: Home['routes'], mapId: string, ...ids: (string | unde
 }
 
 export function useWorkspaceState() {
+  const [shareId, setShareId] = useState('')
   const [page, setPage] = useState<Page>('home')
   const [sessionLogin, setSessionLogin] = useState(false)
   const [home, setHome] = useState<Home>()
@@ -205,6 +206,7 @@ export function useWorkspaceState() {
     } finally { setSavingSettings(false) }
   }
   function go(next: Page) {
+    if (next !== 'resources') setShareId('')
     if (next !== 'session') setSessionLogin(false)
     if (next !== 'history') setHighlight(undefined)
     setPage(disabledPlugins.includes(next === 'map' ? 'patrol' : next) ? 'plugins' : next)
@@ -272,7 +274,7 @@ export function useWorkspaceState() {
   }
   return {
     updateStatus, setUpdateStatus, resources, japanese, switchJapanese, sessionLogin,
-    page, go, tab, setTab, configure, scrollToAtlas, historyTab, setHistory, home, patrol, farmShiny, today, failure, retry: () => retry(n => n + 1),
+    page, go, shareId, setShareId, tab, setTab, configure, scrollToAtlas, historyTab, setHistory, home, patrol, farmShiny, today, failure, retry: () => retry(n => n + 1),
     settingsEdits, setSettingsEdits, savingSettings, saveSettings,
     discoveryTarget, showDiscoveries, allDates, setAllDates,
     selected, setSelected, focusRoute, refreshRoutes, refreshLibrary, setAtlas, selectMap, switchingMap, disabledPlugins, togglePlugin, pluginFocus, setPluginFocus, workflowLibrary, storePlans, enqueue, start, starting, markRevision, deleteMark, reviewDiscovery,

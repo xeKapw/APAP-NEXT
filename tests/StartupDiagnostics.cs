@@ -7,6 +7,15 @@ internal static partial class Program
 {
     private static void StartupDiagnostics()
     {
+        Check(ChildDialogRule.Title("kmenureg.exe - Application Error") &&
+            !ChildDialogRule.Title("game.exe - Application Error") && !ChildDialogRule.Title("kmenureg.exe"),
+            "only exact known dialog titles qualify");
+        Check(ChildDialogRule.Title("kmenureg.exe - 应用程序错误") && ChildDialogRule.Title("kmenureg.exe - 應用程式錯誤") &&
+            ChildDialogRule.Button("OK") && ChildDialogRule.Button("确定") && ChildDialogRule.Button("確定") &&
+            !ChildDialogRule.Button("Cancel"), "only known dialog translations qualify");
+        Check(ChildDialogRule.Accept(1, true, true) && !ChildDialogRule.Accept(2, true, true) &&
+            !ChildDialogRule.Accept(1, false, true) && !ChildDialogRule.Accept(1, true, false),
+            "require a single enabled OK button and the known error");
         var native = new System.ComponentModel.Win32Exception(1400, "private window title");
         string detail = Apap.Core.RecentLog.ExceptionDetail(new AggregateException(native));
         Check(detail.Contains("win32=1400") && !detail.Contains("private window title"),
@@ -28,6 +37,8 @@ internal static partial class Program
             fit.Observe(false) == WindowFit.Exhausted && fit.Observe(false) == WindowFit.Adjust,
             "ten unsuccessful corrections signal backoff without permanently disabling fitting");
         var missing = new ChildSlot(2, 0, 0);
+        Check(missing.Recheck(uint.MaxValue, missing) == null && missing.Recheck(3, missing) == "session.slotChanging" &&
+            missing.Recheck(2, missing) == "session.staleSlot", "the last slot read supersedes old enumerations");
         Check(missing.Reason(missing) == "session.staleSlot" && missing.Reason(null) == "session.slotChanging" &&
             missing.Reason(new(3, 0, 0)) == "session.slotChanging", "only repeated absence of the same ID suggests a stale slot");
         Check(new ChildSlot(2, 1, 0).Reason(missing) == "session.busy" &&
@@ -122,6 +133,15 @@ internal static partial class Program
         admin.Reject(JsonSerializer.SerializeToElement(new { data = new { code = "workerAdmin", native = 5 } }));
         Check(admin.Finish(generic) == "session.workerAdmin" && admin.Native == "Win32=5", "structured worker error");
         var live = new SessionStartup();
+        var socket = new SessionStartup();
+        socket.Observe(Reply("stage.rdp"));
+        socket.Observe(JsonSerializer.SerializeToElement(new { @event = "disconnect", code = 516, extended = 0, message = "secret" }));
+        socket.Observe(JsonSerializer.SerializeToElement(new { @event = "rdpLog", channel = "RDPClient", id = 1026 }));
+        socket.Observe(JsonSerializer.SerializeToElement(new { @event = "rdpLog", channel = "secret", id = 7 }));
+        socket.Reject(Reply("ignored"));
+        Check(socket.SocketConnectFailed && socket.Native == "RDP.disconnect=516 extended=0" &&
+            socket.Timeline.Contains("RDPClient.event=1026") && !socket.Timeline.Contains("secret"),
+            "only structured disconnect codes and approved event channels reach the report");
         live.Finish(null);
         live.Observe(JsonSerializer.SerializeToElement(new { @event = "disconnect", code = 516 }));
         live.Observe(JsonSerializer.SerializeToElement(new { @event = "disconnect", code = 1 }));

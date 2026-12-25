@@ -1,4 +1,5 @@
 using Apap.Core;
+using Apap.Games.AzurPromilia.Vision;
 using Apap.Plugins.JapaneseClient;
 using Apap.Games.AzurPromilia;
 
@@ -45,6 +46,24 @@ internal static partial class Program
             Check(ReferenceEquals(original, other.Resolve(original, atlas)), "no unverified origin");
 
         Check(DepartureCheck.LabelMatches(["测试首领"], "测试首领"), "exact boss label");
+        var hits = new Dictionary<string, PixelRect> { ["teleport"] = default };
+        bool Matches(bool selected) => DepartureCheck.Matches("ap.map", "ap.teleport", hits, selected);
+        Check(Matches(true), "fresh boss panel");
+        Check(!Matches(false), "stale panel rejected");
+        hits["teleportTitle"] = default;
+        Check(DepartureCheck.Matches("ap.region", "ap.teleport", hits, true), "ordinary region panel without name");
+        Check(!DepartureCheck.Matches("ap.map", null, hits, true), "no detail overlay");
+        foreach (var blocked in new[] { "transportCost", "danger", "customMarker" })
+        {
+            hits[blocked] = default;
+            Check(!Matches(true), "reject " + blocked);
+            hits.Remove(blocked);
+        }
+        hits.Remove("teleport");
+        Check(!Matches(true), "no teleport button");
+        Check(PositionContinuity.AwaitLanding(3300), "briefly missing heading does not reopen map");
+        Check(PositionContinuity.AwaitLanding(5499) && !PositionContinuity.AwaitLanding(5500),
+            "missing landing heading has bounded wait");
         Check(DepartureCheck.LabelMatches(["測試首領"], "测试首领"), "traditional boss label on shared route");
         Check(DepartureCheck.LabelMatches(["0试首领"], "测试首领"), "boss label with icon-clipped first char");
         Check(DepartureCheck.LabelMatches(["0斗蜥"], "角斗蜥"), "3-char boss label with clipped first char");

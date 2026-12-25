@@ -36,6 +36,12 @@ internal sealed class StartupReport : IDisposable
 
     public string Detail => report!.Replace('\n', ' ');
 
+    public void AppendExit(string? previous, string? current)
+    {
+        if (previous != null) report += $"\npreviousExit: {previous}";
+        if (current != null) report += $"\nexit: {current}";
+    }
+
     public void AppendCleanup(string code)
     {
         var warning = $"\n{T("session.cleanupFailed")} {code}";
@@ -71,6 +77,8 @@ internal sealed class StartupReport : IDisposable
         if (loss != null) code += " " + loss;
         if (Startup.Failure is { } primary && primary != result) code += " " + primary;
         summary = $"{T(result)}\n\n{Progress}\n{result} {code}".TrimEnd();
+        if (Startup.SocketConnectFailed && result is "session.rdpFailed" or "session.reconnectFailed")
+            summary += "\n" + T("session.socketConnectFailed");
         if (Startup.Experimental && error != null && Startup.Stage is >= StartupStage.Rdp and <= StartupStage.Desktop &&
             result is not ("session.cancelled" or "session.authInvalid" or "session.authExpired" or "session.authDenied"))
             summary += "\n" + T("session.homeConnectFailed");

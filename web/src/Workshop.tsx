@@ -113,7 +113,7 @@ export default function Workshop() {
   const [data, setData] = useState<Work[]>()
   const [query, setQuery] = useState('')
   const [category, filter] = useState('')
-  const [onlyInstalled, limit] = useState(false)
+  const [includeIndex, showIndex] = useState(false)
   const [selected, choose] = useState('')
   const { busy, run } = useAction()
   const configured = !!home?.settings.catalogUrl
@@ -134,7 +134,7 @@ export default function Workshop() {
         if (updated) choose(updated.id)
         setQuery('')
         filter('')
-        limit(false)
+        showIndex(false)
       }
       setData(next)
       await refreshLibrary()
@@ -143,7 +143,7 @@ export default function Workshop() {
   }
   function openSettings() { configure('general') }
   const matches = (data ?? []).filter(work =>
-    (!category || category === work.type) && (!onlyInstalled || installed(work))
+    (!category || category === work.type) && (includeIndex || installed(work))
     && [work.title, work.author, work.id].some(text => text.toLowerCase().includes(query.trim().toLowerCase())))
   const current = matches.find(work => work.id === selected) ?? matches[0]
   const disabled = busy || !home || !data
@@ -178,13 +178,14 @@ export default function Workshop() {
             <option value="">{t('workshop.categories')}</option>
             {Object.keys(types).map(type => <option key={type} value={type}>{t('pack.' + type)}</option>)}
           </select>
-          <label className="check"><input type="checkbox" checked={onlyInstalled}
-            onChange={e => limit(e.target.checked)} />{t('workshop.installed')}</label>
+          {data?.some(work => !installed(work)) && <label className="check"><input type="checkbox" checked={includeIndex}
+            onChange={e => showIndex(e.target.checked)} />{t('workshop.includeIndex')}</label>}
         </div>
         <div className="panel-scroll">
           {!data && desktop ? <Loading /> : !data?.length ?
             <Blank icon={Boxes} title={t('workshop.empty')} text={t('workshop.hint')}
               action={!configured && <button className="button" onClick={openSettings}>{t('workshop.openSettings')}</button>} />
+            : !includeIndex && !data.some(installed) ? <Blank icon={Boxes} title={t('workshop.empty')} text={t('workshop.noneInstalled')} />
             : !matches.length ? <Blank icon={Search} title={t('workshop.noMatch')} text={t('workshop.noMatchHelp')} />
               : <div className="pack-list">
                 {matches.map(work => {

@@ -51,6 +51,38 @@
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
 }
 .appearance small { display: block; margin-top: 5px; color: var(--sub); }
+.appearance-trigger { anchor-name: --appearance-button; }
+.appearance-trigger:has(+ .appearance-popup:popover-open) { color: var(--green-text); background: var(--active); }
+.appearance-popup {
+  position: fixed; inset: 62px 16px auto auto; margin: 0; padding: 13px 15px 15px;
+  width: min(320px, calc(100vw - 24px)); max-height: calc(100vh - 100px); overflow: auto;
+  border-radius: 18px; border: 1px solid var(--stroke); background: var(--panel); color: var(--ink);
+  box-shadow: var(--elevated);
+}
+@supports (top: anchor(bottom)) {
+  .appearance-popup {
+    position-anchor: --appearance-button;
+    top: calc(anchor(bottom) + 9px);
+    right: clamp(12px, anchor(right), max(12px, 100vw - 332px));
+  }
+}
+.appearance-popup header { display: flex; align-items: center; justify-content: space-between; }
+.appearance-popup h3 { font-size: 14px; }
+.appearance-link {
+  display: inline-flex; align-items: center; gap: 4px; padding: 5px 3px 5px 7px;
+  color: var(--green-text); border-radius: 8px; font-size: 12px;
+}
+.appearance-link:hover { background: var(--wash); }
+.quick-palettes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 10px 0 14px; }
+.quick-palettes button {
+  display: grid; position: relative; justify-items: center; gap: 6px; padding: 9px 0 7px;
+  color: var(--sub); font-size: 12px; border-radius: 12px; border: 1px solid transparent;
+}
+.quick-palettes button:hover { background: var(--muted); }
+.quick-palettes button[aria-pressed=true] { background: var(--wash); border-color: var(--bright); color: var(--green-text); font-weight: 600; }
+.quick-palettes .skin-check { width: 16px; height: 16px; border: 2px solid var(--wash); top: 33px; right: 8px; }
+.appearance-popup .segments > button { padding: 0 6px; gap: 5px; }
+.appearance-popup .segments > button:first-child { flex-grow: 1.4; }
 .appearance .segments { background: var(--muted); }
 .appearance .switch-field { gap: 9px; }
 .skin-options, .icon-options {
@@ -103,5 +135,5 @@
 @media (max-width: 880px) {
   .skin-options, .icon-options { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .preferences > .toolbar .segments { flex-wrap: wrap; }
-  .shortcut-line { flex-wrap: wrap; }
+  .shortcut-line, .appearance header { flex-wrap: wrap; }
 }

@@ -17,6 +17,7 @@ public sealed record ChestVisionOptions(string ModelPath, string TemplateDirecto
     public double NmsIou { get; init; } = .45;
     public int MaxDetections { get; init; } = 32;
     public double PromptScore { get; init; } = .85;
+    public double PromptTextScore { get; init; } = .78;
     public double CurrencyScore { get; init; } = .69;
     public double EssenceScore { get; init; } = .90;
     public double MountOn { get; init; } = .80;
@@ -54,6 +55,7 @@ public sealed class ChestPerceptionEngine : IChestPerceptionEngine
 
     public IReadOnlyList<(bool Mimic, ChestDetectionBox Box)> Detections { get; private set; } = [];
     public double LastPromptScore { get; private set; }
+    public double LastPromptTextScore { get; private set; }
 
     public ChestPerceptionEngine(ChestVisionOptions options, ReadText? readText = null, string locale = "zh-CN",
         ReadChestLabels? labels = null)
@@ -71,7 +73,7 @@ public sealed class ChestPerceptionEngine : IChestPerceptionEngine
                 options.MaxDetections < 1 || options.DenseStrokeContrast is < 1 or > 255 ||
                 options.StrokeThresholds.Length == 0 || options.InferenceThreads < 1 ||
                 new[] { options.CandidateScore, options.BottomHudExcludeY, options.NmsIou, options.ChestConfidence, options.MimicConfidence,
-                    options.PromptScore, options.CurrencyScore, options.EssenceScore, options.MountOn, options.MountOff,
+                    options.PromptScore, options.PromptTextScore, options.CurrencyScore, options.EssenceScore, options.MountOn, options.MountOff,
                     options.DigitIou, options.DigitMargin, options.DenseStrokeCoverage }.Any(s => !double.IsFinite(s) || s is <= 0 or > 1) ||
                 options.BottomHudExcludeY < 0.5)
                 throw new DataError("dailyChests.invalidVisionOptions");
@@ -110,6 +112,7 @@ public sealed class ChestPerceptionEngine : IChestPerceptionEngine
         _last = null;
         Detections = [];
         LastPromptScore = 0;
+        LastPromptTextScore = 0;
         _tracker.Reset();
     }
 
@@ -210,6 +213,7 @@ public sealed class ChestPerceptionEngine : IChestPerceptionEngine
         var hp = _bars.Detect(_native.Height == 1080 ? _native : _combat);
         var (chest, mimic) = DetectObjects(detectObjects);
         LastPromptScore = hud.PromptScore;
+        LastPromptTextScore = hud.PromptTextScore;
         return _last = new(frame.Sequence, stamp, frame.Width, frame.Height, hud.Prompt, hud.Mount, scene.Flying,
             chest, mimic, hp, reward, DetectBossHpBar(frame, BossBar).Hit);
     }

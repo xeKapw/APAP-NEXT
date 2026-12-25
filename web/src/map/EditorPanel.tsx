@@ -8,7 +8,7 @@ import { useRouteRelief } from './TerrainMap'
 import { verticalHeight } from './relief'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import {
-  AlertCircle, ArrowDown, ArrowUp, Copy, CornerDownRight, Crosshair, Download,
+  AlertCircle, ArrowDown, ArrowUp, Copy, CornerDownRight, Crosshair, Download, CloudUpload,
   Footprints, Plane, Layers, MapPin, MousePointer2, PenLine, Plus, Redo2, RefreshCw, Route,
   ChartSpline, Settings2, Flag, Save, Signpost, Ban, RotateCw, ShieldAlert, Scan, Trash2, Undo2, X,
 } from 'lucide-react'
@@ -571,7 +571,7 @@ function Shapes({ ed }: { ed: Editor }) {
 }
 
 export function EditorPanel({ ed, preview }: { ed: Editor; preview: Preview }) {
-  const { home, go, edit } = useWorkspace()
+  const { home, go, edit, setShareId } = useWorkspace()
   const [popup, show] = useState<'setup' | 'points' | 'profile'>()
   const close = () => show(undefined)
   const [revealTick, setRevealTick] = useState(0)
@@ -680,6 +680,8 @@ export function EditorPanel({ ed, preview }: { ed: Editor; preview: Preview }) {
         <div className="h-stack">
           {isLocal && <IconButton icon={Trash2} label={t('editor.delete')} className="danger"
             disabled={busy || copyOnly} onClick={() => ed.confirmDelete(true)} />}
+          {saved && isLocal && <IconButton icon={CloudUpload} label={t('hub.share')}
+            disabled={busy || conflict || changed} onClick={() => { setShareId(saved.id); go('resources') }} />}
           {saved && <IconButton icon={Download} label={t(changed ? 'editor.exportSaved' : 'editor.export')}
             disabled={busy || conflict} onClick={ed.exportRoute} />}
           {isLocal && !copyOnly && <IconButton icon={Copy} label={t('editor.copy')} disabled={!canSave} onClick={() => ed.save(true)} />}

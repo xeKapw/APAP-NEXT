@@ -30,6 +30,8 @@ internal sealed partial class Workbench
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(200));
         var gameWindow = _child ? new ChildGameWindow() : null;
+        var dialogs = _child ? new ChildDialogMonitor() : null;
+        long nextDialog = 0;
         long nextCheck = 0;
         try
         {
@@ -37,6 +39,24 @@ internal sealed partial class Workbench
             {
                 try { Maintain(PreviewRequested); }
                 catch (Exception error) { NoteFault(error); }
+                if (dialogs != null && Environment.TickCount64 >= nextDialog)
+                {
+                    nextDialog = Environment.TickCount64 + 4000;
+                    try
+                    {
+                        bool Enabled() => !_interactive && !_closed && _settings.SessionClean && !token.IsCancellationRequested;
+                        lock (_control) { if (!Enabled()) dialogs.Reset(); }
+                        if (Enabled() && dialogs.Check(send =>
+                        {
+                            lock (_control) return Enabled() && send();
+                        }) is { } key) RecordSession(_text(key) + (key == "session.cleanSent" ? " kmenureg.exe 0xc0000142" : ""));
+                    }
+                    catch (Exception error)
+                    {
+                        nextDialog += 56000;
+                        RecordSession($"session.clean {RecentLog.ExceptionDetail(error)}", true);
+                    }
+                }
                 if (gameWindow == null || Environment.TickCount64 < nextCheck) continue;
                 try
                 {

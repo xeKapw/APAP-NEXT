@@ -279,8 +279,15 @@ internal sealed class SessionController(string root, string content)
             Trace.TraceError("Child logoff: {0}", error);
         }
         long hostMs = clock.ElapsedMilliseconds;
-        if (_childId > 0 || unconfirmed)
+        // Both unknown-ID confirmation and logoff retries require the host to have exited.
+        if (host != null) await WaitForHost(host, progress, clock);
+        long retiredMs = clock.ElapsedMilliseconds;
+        int sid = _childId;
+        bool verify = sid > 0 || unconfirmed;
+        if (verify)
         {
+            progress.ResetRetry("session.retryLogoff");
+            status.Text = T("session.closing");
             bool automaticSent = false;
             LogoffResult? retry = null;
             SessionEnvironmentItem? stale = null;
@@ -300,10 +307,8 @@ internal sealed class SessionController(string root, string content)
                 if (!gone && unconfirmed && clock.ElapsedMilliseconds >= nextSlotCheck)
                 {
                     nextSlotCheck = clock.ElapsedMilliseconds + 5000;
-                    var slot = await Task.Run(SessionExit.SlotProblem);
+                    var slot = await Task.Run(() => SessionExit.SlotProblem());
                     stale = slot?.Reason == "session.staleSlot" ? slot : null;
-                    if (stale != null && _cleanup?.Contains("session.staleSlot", StringComparison.Ordinal) != true)
-                        _cleanup = $"{_cleanup} session.staleSlot {stale.Detail}".TrimStart();
                 }
                 bool explain = clock.Elapsed >= TimeSpan.FromMinutes(1) || unconfirmed || _cleanup != null;
                 if (!gone && _childId > 0)
@@ -333,44 +338,49 @@ internal sealed class SessionController(string root, string content)
                 }
                 await Task.Delay(500);
             }
+            // An unrelated or stale slot must block a new connect, not trap an already verified logoff.
+            if (!unconfirmed && await Task.Run(() => SessionExit.SlotProblem()) is { } remaining)
+                _cleanup = $"{_cleanup} {remaining.Reason} {remaining.Detail}".TrimStart();
             _childId = 0;
-        }
-        long verifiedMs = clock.ElapsedMilliseconds;
-        if (host != null)
-        {
-            progress.ResetRetry("exit.endHost");
-            status.Text = T("exit.waitHost");
-            string waiting = T("exit.hostSlow");
-            while (!host.HostExited.IsCompleted)
-            {
-                if (clock.Elapsed >= TimeSpan.FromMinutes(1))
-                {
-                    status.Text = waiting;
-                    if (progress.RetryRequested())
-                    {
-                        try { host.EndRetiredHost(); }
-                        catch (Exception ex)
-                        {
-                            _cleanup = $"{_cleanup} HostStop=0x{ex.HResult:X8}".TrimStart();
-                            waiting = T("exit.hostStopFailed");
-                        }
-                    }
-                }
-                await Task.WhenAny(host.HostExited, Task.Delay(500));
-            }
-            try { await host.HostExited; }
-            catch (Exception error)
-            {
-                string code = ChildHost.CleanupCode(error);
-                if (_cleanup?.Contains(code, StringComparison.Ordinal) != true)
-                    _cleanup = $"{_cleanup} {code}".TrimStart();
-            }
         }
         if (_started is { HasExited: true, ExitCode: not 0 })
             _cleanup = $"{_cleanup} WorkerExit=0x{_started.ExitCode:X8}".TrimStart();
+        _exitTiming = $"workerWait={workerMs}ms hostClose={hostMs - workerMs}ms hostWait={retiredMs - hostMs}ms confirm={clock.ElapsedMilliseconds - retiredMs}ms " +
+            $"worker={(_started == null ? "none" : "exited")} host={(host == null ? "none" : "exited")} SID={sid} wts={(verify ? "absent" : "n/a")} slotAfter={SessionExit.SlotId()}";
         _started?.Dispose();
         _started = null;
-        _exitTiming = $"workerWait={workerMs}ms hostClose={hostMs - workerMs}ms confirm={verifiedMs - hostMs}ms hostWait={clock.ElapsedMilliseconds - verifiedMs}ms";
+    }
+
+    private async Task WaitForHost(ChildHost host, WorkbenchDialog progress, Stopwatch clock)
+    {
+        var status = progress.Description;
+        progress.ResetRetry("exit.endHost");
+        status.Text = T("exit.waitHost");
+        string waiting = T("exit.hostSlow");
+        while (!host.HostExited.IsCompleted)
+        {
+            if (clock.Elapsed >= TimeSpan.FromMinutes(1))
+            {
+                status.Text = waiting;
+                if (progress.RetryRequested())
+                {
+                    try { host.EndRetiredHost(); }
+                    catch (Exception ex)
+                    {
+                        _cleanup = $"{_cleanup} HostStop=0x{ex.HResult:X8}".TrimStart();
+                        waiting = T("exit.hostStopFailed");
+                    }
+                }
+            }
+            await Task.WhenAny(host.HostExited, Task.Delay(500));
+        }
+        try { await host.HostExited; }
+        catch (Exception error)
+        {
+            string code = ChildHost.CleanupCode(error);
+            if (_cleanup?.Contains(code, StringComparison.Ordinal) != true)
+                _cleanup = $"{_cleanup} {code}".TrimStart();
+        }
     }
 
     private string? _exitTiming;
@@ -488,7 +498,6 @@ internal sealed class SessionController(string root, string content)
         string? pending = null;
         bool failure = false;
         var old = _shell;
-        _exitTiming = null;
         var progress = WorkbenchDialog.Switching(connect);
         var status = progress.Description;
         progress.Closing += (_, e) =>
@@ -506,7 +515,7 @@ internal sealed class SessionController(string root, string content)
             {
                 if (!connect && !WorkbenchDialog.Confirm(old, quit ? "session.quitTitle" : "session.disconnect",
                     T(quit ? "session.quit" : "session.end"), quit ? "session.quitAction" : "session.endAction")) return;
-                old.IsEnabled = false;
+                old.BlockSessionInput(true);
                 if (connect)
                 {
                     try
@@ -522,7 +531,7 @@ internal sealed class SessionController(string root, string content)
                         status.Text = T("session.closingClients");
                         progress.CancelAction.IsEnabled = false;
                         progress.Show();
-                        if (await Task.Run(SessionExit.SlotProblem, change.Token) is { } slot)
+                        if (await Task.Run(() => SessionExit.SlotProblem(change.Token), change.Token) is { } slot)
                             throw new DataError(slot.Reason!) { Data = { ["client"] = slot.Detail } };
                         await Task.Run(() => GameDevice.CloseSessionClients(paths.Game, paths.Launcher), change.Token);
                         await old.WaitForIdle(0, change.Token);
@@ -588,6 +597,8 @@ internal sealed class SessionController(string root, string content)
             }
             if (connect && !_quitting)
             {
+                var previousExit = _exitTiming;
+                _exitTiming = null;
                 using var attempt = new StartupReport(EnvironmentInfo, status, change.Token);
                 try
                 {
@@ -621,6 +632,7 @@ internal sealed class SessionController(string root, string content)
                     {
                         bool cleanupFailed = _cleanup != null || attempt.Startup.Cleanup != null;
                         if (_cleanup != null) attempt.AppendCleanup(_cleanup);
+                        attempt.AppendExit(previousExit, _exitTiming);
                         _cleanup = null;
                         pending = attempt.Detail;
                         failure = error is not OperationCanceledException || !change.IsCancellationRequested || _lost || cleanupFailed;
@@ -643,6 +655,8 @@ internal sealed class SessionController(string root, string content)
         }
         catch (Exception error)
         {
+            failure = true;
+            pending = $"{pending} sessionSwitch {RecentLog.ExceptionDetail(error)}".TrimStart();
             if (_closingShell != null && _childId > 0)
             {
                 await CloseWorker(progress);
@@ -656,7 +670,7 @@ internal sealed class SessionController(string root, string content)
             if (pending != null)
             {
                 if (_quitting && progress.IsVisible) status.Text = T("exit.logs");
-                if (_exitTiming != null) pending += " | " + _exitTiming;
+                if (!connect && _exitTiming != null) pending += " | " + _exitTiming;
                 try { await RecordAsync(pending, failure); }
                 catch (Exception ex) { Trace.TraceError("Session exit log: {0}", ex.GetType().Name); }
             }
@@ -665,7 +679,15 @@ internal sealed class SessionController(string root, string content)
             if (_shell == old)
             {
                 if (_quitting || _lost) _ = SwitchAsync(false);
-                else old.IsEnabled = true;
+                else
+                {
+                    try { old.BlockSessionInput(false); }
+                    catch (Win32Exception error)
+                    {
+                        _local?.RecordSession($"session.restore {RecentLog.ExceptionDetail(error)}", true);
+                        Report(old, error);
+                    }
+                }
             }
             else if (_quitting)
             {
@@ -679,6 +701,7 @@ internal sealed class SessionController(string root, string content)
     private static void Report(Window owner, Exception error)
     {
         string key = error is DataError problem ? problem.Key : error.Message.Split('\n')[0].Trim();
-        WorkbenchDialog.Notify(owner, "session.failed", T(key) == key ? T("session.failed") + " · " + error.GetType().Name : T(key));
+        WorkbenchDialog.Notify(owner, "session.failed", T(key) == key ? T("session.failed") + " · " + error.GetType().Name : T(key),
+            error is Win32Exception ? RecentLog.ExceptionDetail(error) : null);
     }
 }

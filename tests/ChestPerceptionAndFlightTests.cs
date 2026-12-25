@@ -318,26 +318,26 @@ internal static partial class Program
         try { new ChestHandoffOptions { MaxWalkTurns = 0 }.Validate(); } catch (DataError) { badWalkTurnsRejected = true; }
         Check(badWalkTurnsRejected, "invalid MaxWalkTurns rejected");
 
-        Check(cfg.DashMaxMs == 1200 && cfg.DashMinSegments == 2 && cfg.DashMaxSegments == 8 && Math.Abs(cfg.DashSegmentMeters - 3.5) < 1e-6,
-            "segmented dash caps each W hold at 1.2s with 3.5m steps and 8-segment cap");
+        Check(cfg.DashMaxMs == 1100 && cfg.DashMinSegments == 2 && cfg.DashMaxSegments == 8 && Math.Abs(cfg.DashSegmentMeters - 3.5) < 1e-6,
+            "segmented dash caps each W hold at 1.1s with 3.5m steps and 8-segment cap");
         Check(ChestFlightMath.PlanDashSegments(2.0, cfg) == 0,
             "within dash stop radius needs zero dash segments");
         Check(ChestFlightMath.PlanDashSegments(6.0, cfg) == 2 &&
             ChestFlightMath.PlanDashSegments(7.5, cfg) == 3 &&
             ChestFlightMath.PlanDashSegments(11.0, cfg) == 4,
-            "typical 6-11m viewpoints allocate 2-4 segments of up to 1.2s");
+            "typical 6-11m viewpoints allocate 2-4 segments of up to 1.1s");
         Check(ChestFlightMath.PlanDashSegments(15.6, cfg) == 5 &&
             ChestFlightMath.PlanDashSegments(27.8, cfg) == 8 &&
             ChestFlightMath.PlanDashSegments(50.0, cfg) == 8,
             "far override viewpoints scale segments up to configured 8-segment cap");
         Check(ChestFlightMath.PlanDashSegmentMs(2.0, cfg) == 0 &&
-            ChestFlightMath.PlanDashSegmentMs(9.0, cfg) == 1200 &&
-            ChestFlightMath.PlanDashSegmentMs(28.3, cfg) == 1200,
-            "every single dash burst stays capped at 1.2s at 900 base speed");
-        Check(ChestFlightMath.PlanDashSegmentMs(9.0, cfg, effectiveSpeed: 1026) is >= 1000 and < 1100 &&
-            ChestFlightMath.PlanDashSegmentMs(9.0, cfg, effectiveSpeed: 850) == 1200 &&
-            ChestFlightMath.PlanDashSegmentMs(9.0, cfg, effectiveSpeed: 700) == 1200,
-            "dash burst scales down for fast mounts and enforces hard 1.2s cap for slow mounts");
+            ChestFlightMath.PlanDashSegmentMs(9.0, cfg) == 1100 &&
+            ChestFlightMath.PlanDashSegmentMs(28.3, cfg) == 1100,
+            "every single dash burst stays capped at 1.1s at 900 base speed");
+        Check(ChestFlightMath.PlanDashSegmentMs(9.0, cfg, effectiveSpeed: 1026) is >= 900 and < 1000 &&
+            ChestFlightMath.PlanDashSegmentMs(9.0, cfg, effectiveSpeed: 850) == 1100 &&
+            ChestFlightMath.PlanDashSegmentMs(9.0, cfg, effectiveSpeed: 700) == 1100,
+            "dash burst scales down for fast mounts and enforces hard 1.1s cap for slow mounts");
         int shortDashMs = ChestFlightMath.PlanDashSegmentMs(2.6, cfg);
         Check(shortDashMs is >= 400 and < 1000,
             "short remaining distance scales dash burst down to prevent overshoot");
