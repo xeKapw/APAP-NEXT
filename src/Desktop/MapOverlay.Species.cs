@@ -26,7 +26,7 @@ internal sealed partial class MapOverlay
             WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, AllowsTransparency = true,
             Background = Brushes.Transparent, FontFamily = new("Microsoft YaHei UI"), FontSize = 14,
             Width = Math.Min(400, _area.Width / dpi.DpiScaleX), Height = Math.Min(486, _area.Height / dpi.DpiScaleY),
-            Left = (_area.X + 16) / dpi.DpiScaleX, Top = (_area.Bottom - 64 * _scale) / dpi.DpiScaleY - Math.Min(486, (_area.Height - 64 * _scale) / dpi.DpiScaleY)
+            Left = (_area.X + _origin.X) / dpi.DpiScaleX, Top = _area.Y / dpi.DpiScaleY + Math.Max(0, (_origin.Y + 492 * _scale) / dpi.DpiScaleY - 486)
         };
         var panel = new DockPanel { Width = 360, Height = 444 };
         dialog.Content = new Border { Background = Paper, CornerRadius = new(18), BorderBrush = Edge.Brush, BorderThickness = new(1),
@@ -34,12 +34,12 @@ internal sealed partial class MapOverlay
         void Top(UIElement element) { DockPanel.SetDock(element, Dock.Top); panel.Children.Add(element); }
         Button ActionButton(string key, Action? action = null, bool primary = false)
         {
-            var button = new Button { Content = Program.Text(key), Foreground = primary ? Paper : Green,
-                Background = primary ? Green : Pale, BorderThickness = new(0), Padding = new(12, 6, 12, 6), Cursor = Cursors.Hand };
+            var button = new Button { Content = Program.Text(key), Foreground = primary ? OnPrimary : Green,
+                Background = primary ? Primary : Pale, BorderThickness = new(0), Padding = new(12, 6, 12, 6), Cursor = Cursors.Hand };
             if (action != null) button.Click += (_, _) => action();
             return button;
         }
-        var all = new CheckBox { Content = Program.Text("hud.showAll"), IsChecked = options.ShowAllSpecies, VerticalAlignment = VerticalAlignment.Center };
+        var all = new CheckBox { Content = Program.Text("hud.showAll"), Foreground = Fore, IsChecked = options.ShowAllSpecies, VerticalAlignment = VerticalAlignment.Center };
         var header = new DockPanel();
         DockPanel.SetDock(all, Dock.Right);
         header.Children.Add(all);
@@ -49,10 +49,10 @@ internal sealed partial class MapOverlay
         Top(hint);
         var grid = new UniformGrid { Columns = 4, Rows = 2, Height = 76 };
         Top(grid);
-        var search = new TextBox { MaxLength = 48, BorderBrush = Green, Padding = new(6), Margin = new(0, 6, 0, 6) };
+        var search = new TextBox { MaxLength = 48, BorderBrush = Green, Background = Paper, Foreground = Fore, Padding = new(6), Margin = new(0, 6, 0, 6) };
         Top(new TextBlock { Text = Program.Text("hud.search"), Foreground = Muted, FontSize = 12, Margin = new(2, 8, 0, 0) });
         Top(search);
-        var results = new ListBox { BorderBrush = Edge.Brush, FontSize = 15 };
+        var results = new ListBox { BorderBrush = Edge.Brush, Background = Paper, Foreground = Fore, FontSize = 15 };
         var empty = new TextBlock { Foreground = Muted, Margin = new(6), IsHitTestVisible = false };
         var footer = new DockPanel { Margin = new(0, 12, 0, 0) };
         DockPanel.SetDock(footer, Dock.Bottom);
@@ -97,7 +97,7 @@ internal sealed partial class MapOverlay
                 button.Content = $"{i + 1}  {(slots[i].Length == 0 ? "+" : slots[i])}";
                 button.Background = i == active ? Pale : Paper;
                 button.BorderBrush = i == active ? Green : Edge.Brush;
-                button.Foreground = i == active ? Green : Ink;
+                button.Foreground = i == active ? Green : Fore;
             }
             if (search.Text.Length == 0) Suggest(); else search.Clear();
             search.Focus();

@@ -1,5 +1,5 @@
 import { useRelief } from './TerrainMap'
-import { Layers, X } from 'lucide-react'
+import { ChevronRight, Layers, Map as MapIcon, X } from 'lucide-react'
 import { desktop, receive, request, useSnapshot, useTaskActive } from '../bridge'
 import type { Atlas, ExploreOptions } from '../model'
 import { pointLabel, t } from '../text'
@@ -28,9 +28,9 @@ export function ExploreStatus() {
 }
 
 export function ExploreControls({ menu, change, atlas, follow }: {
-  menu?: string; change: (key?: 'cursor' | 'explore') => void; atlas?: Atlas; follow: () => void
+  menu?: string; change: (key?: 'cursor' | 'explore' | 'overlay') => void; atlas?: Atlas; follow: () => void
 }) {
-  const { home, starting, switchingMap, resources } = useWorkspace()
+  const { home, starting, switchingMap, resources, page, disabledPlugins, go, setPluginFocus } = useWorkspace()
   const { cursor, item, range } = usePlayer()
   const task = useTaskActive()
   const data = useSnapshot()
@@ -48,6 +48,14 @@ export function ExploreControls({ menu, change, atlas, follow }: {
     })
   }
   const count = Object.values(mode).filter(Boolean).length
+  const overlay = page === 'map' && !home?.sessionChild && !disabledPlugins.includes('overlay') ? data?.overlayOptions : undefined
+  function option(key: 'enabled' | 'mini' | 'large' | 'planned' | 'trail' | 'hideCollected') {
+    if (!overlay) return null
+    return <Switch label={t(key === 'hideCollected' ? 'hud.hide' : 'hud.' + key)} checked={overlay[key] ?? true}
+      disabled={!desktop || action.busy} onChange={value => void action.run(async () => {
+        receive(await request('mapOverlay', { ...overlay, [key]: value }))
+      })} />
+  }
   return <>
     <span className="map-divider"/>
     <button className="icon-button explore-toggle" aria-expanded={menu === 'explore'} aria-pressed={count > 0}
@@ -55,6 +63,28 @@ export function ExploreControls({ menu, change, atlas, follow }: {
       onClick={() => change(menu === 'explore' ? undefined : 'explore')}>
       <Layers size={17}/>{count > 0 && <b>{count}</b>}
     </button>
+    {overlay && <>
+      <span className="map-divider"/>
+      <button className="icon-button overlay-toggle" aria-expanded={menu === 'overlay'} aria-pressed={overlay.enabled}
+        aria-label={t('hud.title')} title={t('hud.title')} onClick={() => change(menu === 'overlay' ? undefined : 'overlay')}>
+        <MapIcon size={17}/>
+      </button>
+      {menu === 'overlay' && <section className="explore-pop overlay-pop float" aria-label={t('hud.title')}>
+        <div className="caption"><h3>{t('hud.title')}</h3>
+          <IconButton icon={X} label={t('common.close')} onClick={() => change()} />
+        </div>
+        {option('enabled')}
+        <div className="overlay-group">{option('mini')}{option('large')}
+          {overlay.enabled && data?.overlayStatus === 'hud.suspended' && <small>{t('hud.suspended')}</small>}
+        </div>
+        <div className="overlay-group">{option('planned')}{option('trail')}{option('hideCollected')}</div>
+        <button className="h-stack overlay-details" disabled={action.busy} onClick={() => {
+          change()
+          setPluginFocus('overlay')
+          go('tools')
+        }}>{t('hud.details')}<ChevronRight size={16}/></button>
+      </section>}
+    </>}
     <span className="map-divider"/>
     <button className="icon-button cursor-toggle" aria-expanded={menu === 'cursor'} aria-pressed={!!item}
       aria-label={t('map.cursor')} title={item?.name ?? t('map.cursor')}
