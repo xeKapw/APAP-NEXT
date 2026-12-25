@@ -154,15 +154,9 @@ public sealed partial class FarmEngine
         var point = _route.Points[_index];
         var area = point.Station!;
         var limit = area.Limit(point.Position, _here, _route.Fences);
-        if (limit == StationLimit.Hard)
+        if (limit != StationLimit.Inside && (_mode != Mode.Exit || _afterUnlock != FarmStep.ReturnToStation))
         {
-            run.Release();
-            run.Status("farm.boundary");
-            return FarmStep.Review;
-        }
-        if (limit == StationLimit.Soft && (_mode != Mode.Exit || _afterUnlock != FarmStep.ReturnToStation))
-        {
-            run.Log.Add("farm.back", _here.DistanceTo(point.Position).ToString("F1"));
+            run.Log.Add(limit == StationLimit.Excluded ? "farm.exitZone" : "farm.back", _here.DistanceTo(point.Position).ToString("F1"));
             return EndStation(run, FarmStep.ReturnToStation);
         }
         return null;
@@ -172,6 +166,8 @@ public sealed partial class FarmEngine
     // so a confirmed special on the deciding frame takes precedence over healing.
     private bool WatchMixed(Frame frame, Scene scene, RunContext run)
     {
+        // Keep the callback installed so ordinary stations still use the shared combat watch.
+        if (_route.FindAction == "off") return false;
         if (_mode is not (Mode.Origin or Mode.Exit) && !_game.CheckingPartial) return false;
         if (frame.Sequence == _watchFrame) return false;
         _watchFrame = frame.Sequence;

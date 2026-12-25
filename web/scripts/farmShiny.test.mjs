@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { appendJobs, compile, farmPreferences, defaultFarmLoop, farmJobLoop, farmJobs, fromJob, groundDraft, playlistForExport, readChecked, readFarmLoop, row, valid } from '../src/workflowPlan.ts'
 import { editorGroup, editorRoutes } from '../src/routes.ts'
+import { sortedRoutes, restoreOrder, selectRoutes, reorderRoutes } from '../src/map/routeOrder.ts'
 import { parseQueue } from '../src/queueMemory.ts'
 import { FIGHT_LEASH_M } from '../src/farmShinyRange.ts'
 import { readFileSync } from 'node:fs'
@@ -47,6 +48,26 @@ test('playlist preview lists each packed route at first use across maps and batc
   assert.deepEqual(live[1].party, { main: 2 })
   assert.deepEqual(live[1].farmSettings, { scan: true })
   assert.throws(() => playlistForExport(workflow, [], lines, checked, loop), /wf.missingRoutes/)
+})
+
+test('farm checks keep rows in place and use the patrol list order for each map', () => {
+  const rows = sortedRoutes([...lines, { ...lines[0], id: 'a3', name: 'A3', purpose: 'farm_mixed' }])
+  const ids = rows.map(r => r.id)
+  const jobs = selected => farmJobs(selected.map(id => rows.find(r => r.id === id)), farm.loop).map(job => job.lines)
+  let checked = ['b1', 'a3']
+  assert.deepEqual(restoreOrder(rows, [], checked), [])
+  checked = selectRoutes(rows, checked, ['a1', 'x'], true)
+  assert.deepEqual(jobs(checked), [['b1'], ['a1', 'a3']])
+  assert.deepEqual(rows.map(r => r.id), ids)
+  const moved = reorderRoutes(rows, checked, 'sprout-valley', ['a3', 'a1'])
+  assert.deepEqual(jobs(moved.checked), [['b1'], ['a3', 'a1']])
+  assert.deepEqual(restoreOrder(rows, [], moved.checked), moved.order)
+  const saved = sortedRoutes(rows, moved.order)
+  checked = selectRoutes(saved, moved.checked, ['a3'], false)
+  checked = selectRoutes(saved, checked, ['a2', 'a3'], true)
+  assert.deepEqual(jobs(checked), [['b1'], ['a3', 'a2', 'a1']])
+  assert.deepEqual(restoreOrder(rows, moved.order, checked), moved.order)
+  assert.deepEqual(jobs(reorderRoutes(saved, checked, 'sprout-valley', ids).checked), [['b1'], ['a1', 'a2', 'a3']])
 })
 
 test('the farm batch is the checked lines of its page, one batch per map', () => {
@@ -163,6 +184,22 @@ test('shared farm settings apply to mixed batches and linked ground steps, witho
   assert.deepEqual(readFarmLoop('{"settings":{"axis":[],"smart":true,"delay":-1,"minimapScore":2}}'), defaultFarmLoop)
 })
 
+test('find policy follows each map, workflow and queue without changing shared routes', () => {
+  const selected = [{ ...lines[0], purpose: 'farm_mixed' }, lines[2]]
+  for (const findAction of ['skip', 'pause', 'off']) {
+    const loop = farmPreferences(readFarmLoop(JSON.stringify({ settings: { findAction, pauseOnFind: true } })))
+    const jobs = farmJobs(selected, loop)
+    assert.deepEqual(jobs.map(j => j.farmSettings.findAction), [findAction, findAction])
+    assert.deepEqual(jobs[1].farmSettings, { findAction })
+    assert.equal('pauseOnFind' in loop.settings, false)
+    assert.deepEqual(parseQueue(JSON.stringify(jobs)).jobs, jobs)
+    assert.deepEqual(compile(plan(row('farm_shiny')), [], '', [], { lines: selected, loop }).jobs, jobs)
+    assert.ok(playlistForExport(plan(row('farm_shiny')), [], selected, selected, loop).jobs.every(j => !j.farmSettings))
+  }
+  for (const settings of [{ pauseOnFind: true }, { pauseOnFind: false }, { findAction: 'bad' }])
+    assert.equal(farmPreferences(readFarmLoop(JSON.stringify({ settings }))).settings.findAction, 'skip')
+})
+
 test('ground defaults preserve authored rounds until explicitly overridden', () => {
   const defaults = { ...row('farm'), rounds: 3 }
   const preset = { smart: false, axis: ['R'], delay: 300, rounds: 5, deathRetryCount: 2 }
@@ -176,14 +213,15 @@ test('farm settings migrate slots and reset skill and combat preferences indepen
   const loop = farmPreferences({ ...defaultFarmLoop, party: { pull: 0, entry: 3, main: 2 } })
   assert.equal(loop.settings.rotation.smart_mash_main_char, 2)
   assert.equal(loop.settings.rotation.ranged_pull_char, 0)
-  assert.equal(loop.settings.pauseOnFind, true)
-  loop.settings.pauseOnFind = false
-  assert.equal(farmPreferences(readFarmLoop(JSON.stringify(loop))).settings.pauseOnFind, false)
-  assert.equal(farmPreferences(loop, 'general').settings.pauseOnFind, true)
+  assert.equal(loop.settings.findAction, 'skip')
+  loop.settings.findAction = 'pause'
+  assert.equal(farmPreferences(readFarmLoop(JSON.stringify(loop))).settings.findAction, 'pause')
+  assert.equal(farmPreferences(loop, 'general').settings.findAction, 'skip')
   loop.settings.shinyAxis = true
   loop.settings.scan = true
   const fresh = farmPreferences(loop, 'axis').settings
   assert.equal(fresh.scan, true)
+  assert.equal(fresh.findAction, 'pause')
   assert.equal(fresh.shinyAxis, false)
   assert.deepEqual(fresh.rotation, farmPreferences(defaultFarmLoop).settings.rotation)
   assert.deepEqual(fresh.rotation.smart_mash_chars, [1])

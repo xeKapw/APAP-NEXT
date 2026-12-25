@@ -45,7 +45,7 @@
   width: 11px; height: 11px; rotate: 45deg; border-radius: 3px; border: 1.5px solid white;
   background: #318e8e; box-shadow: 0 0 0 1.4px #56b4b2, 0 0 0 2.4px #15243d;
 }
-.site-symbol.tp::after {
+.site-symbol.tp::after, .site-symbol.boss.teleport:not(.with-portrait)::after {
   content: ''; width: 4px; height: 4px; border-radius: 1px; background: #e4fffb;
 }
 .map-symbol .site-symbol.with-portrait {

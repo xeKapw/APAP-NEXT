@@ -1,3 +1,4 @@
+import { isFarm } from './map/discoveryFilters'
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { desktop, receive, request } from './bridge'
 import type { Atlas, Discovery, HistoryGroup, HistoryRow, Home, Job, ReviewState, Settings, Summary, TrackPage, SavedPlan, UpdateStatus, WorkflowResult } from './model'
@@ -72,6 +73,7 @@ export function useWorkspaceState() {
   const [savingSettings, setSavingSettings] = useState(false)
   const [historyTab, setHistoryTab] = useState<HistoryTab>('history')
   const [discoveryTarget, setDiscoveryTarget] = useState<DiscoveryTarget>({})
+  const [eggTarget, setEggTarget] = useState<{ mapId: string; nestId: string; takenAt: string }>()
   const [allDates, setAllDates] = useState(false)
   const [selected, setSelected] = useState('')
   const [starting, setStarting] = useState(false)
@@ -87,7 +89,7 @@ export function useWorkspaceState() {
   const previous = useRef(new Map<string, string>())
   const patrol = usePatrol(home)
   const farmShiny = useFarmShiny(home)
-  const today = useToday(!!home && (page === 'home' || page === 'map' || page === 'farm' || page === 'farm_shiny' || (page === 'history' && historyTab === 'discoveries')), markRevision,
+  const today = useToday(!!home && (page === 'home' || page === 'editor' || page === 'map' || page === 'farm' || page === 'farm_shiny' || (page === 'history' && historyTab === 'discoveries')), markRevision,
     page === 'history' && historyTab === 'discoveries' && allDates, home?.settings.gameLocale === 'ja-JP')
 
   useEffect(() => {
@@ -114,7 +116,7 @@ export function useWorkspaceState() {
     go('settings')
   }
   function showDiscoveries(mapId?: string, mark?: Discovery) {
-    setDiscoveryTarget({ mapId, mark, group: (mark ? mark.farm : page === 'farm') ? 'farm' : 'patrol' })
+    setDiscoveryTarget({ mapId, mark, group: (mark ? isFarm(mark) : page === 'farm' || page === 'farm_shiny') ? 'farm' : 'patrol' })
     setAllDates(!!mark && Date.parse(mark.time) < scanStart())
     setHistoryTab('discoveries')
     setHighlight(undefined)
@@ -166,11 +168,13 @@ export function useWorkspaceState() {
       switchBusy.current = false
     }
   }
+  const [routeFocus, requestRouteFocus] = useState<{ id: string }>()
   async function focusRoute(row: Summary, reveal = true) {
     if (switchBusy.current || !home) return
     if (home.atlas.id !== row.mapId) await selectMap(row.mapId)
     setSelected(row.id)
     patrol.preview(row.id)
+    if (reveal) requestRouteFocus({ id: row.id })
     if (reveal && patrol.hidden.includes(row.id)) patrol.visibility(row.id)
     go('map')
   }
@@ -206,6 +210,7 @@ export function useWorkspaceState() {
     } finally { setSavingSettings(false) }
   }
   function go(next: Page) {
+    if (next !== 'egg' || disabledPlugins.includes('egg')) setEggTarget(undefined)
     if (next !== 'resources') setShareId('')
     if (next !== 'session') setSessionLogin(false)
     if (next !== 'history') setHighlight(undefined)
@@ -276,8 +281,8 @@ export function useWorkspaceState() {
     updateStatus, setUpdateStatus, resources, japanese, switchJapanese, sessionLogin,
     page, go, shareId, setShareId, tab, setTab, configure, scrollToAtlas, historyTab, setHistory, home, patrol, farmShiny, today, failure, retry: () => retry(n => n + 1),
     settingsEdits, setSettingsEdits, savingSettings, saveSettings,
-    discoveryTarget, showDiscoveries, allDates, setAllDates,
-    selected, setSelected, focusRoute, refreshRoutes, refreshLibrary, setAtlas, selectMap, switchingMap, disabledPlugins, togglePlugin, pluginFocus, setPluginFocus, workflowLibrary, storePlans, enqueue, start, starting, markRevision, deleteMark, reviewDiscovery,
+    discoveryTarget, showDiscoveries, allDates, setAllDates, eggTarget, setEggTarget,
+    selected, setSelected, focusRoute, routeFocus, requestRouteFocus, refreshRoutes, refreshLibrary, setAtlas, selectMap, switchingMap, disabledPlugins, togglePlugin, pluginFocus, setPluginFocus, workflowLibrary, storePlans, enqueue, start, starting, markRevision, deleteMark, reviewDiscovery,
     historyTarget, highlight, setHighlight, inspect, editRequest, edit,
     clearEdit: () => setEditRequest(undefined), mapDialog, showMapDialog, downloadingMap, downloadMissingMap, draftChanged, setDraftChanged,
   }

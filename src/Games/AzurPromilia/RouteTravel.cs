@@ -12,15 +12,6 @@ public interface IRouteTravel
 
 public static partial class RouteMovement
 {
-    public static bool StopOutsideBoundary(Route route, WorldPoint measured, RunContext run)
-    {
-        if (route.Boundary == null || Geometry.Inside(measured, route.Boundary)) return false;
-        run.Release();
-        run.Status("farm.boundary");
-        run.Log.Add("farm.boundary", $"({measured.X:F1}, {measured.Y:F1})");
-        return true;
-    }
-
     // Known landing height from a verified TP or from a completed ground interaction.
     public static IRouteTravel Depart(GameSession game, AtlasInfo atlas, Route route, double originZ)
     {

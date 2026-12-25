@@ -60,14 +60,16 @@ public static class EggTargets
 
     // The ledger is newest first and already restricted to one map. Keep the
     // most recent success of every visible egg reachable beyond the first page.
-    public static IEnumerable<EggResult> PreviewHistory(IEnumerable<EggResult> history, DateTime day)
+    public static IEnumerable<EggResult> PreviewHistory(IEnumerable<EggResult> history, DateTime day,
+        string? nestId = null, DateTimeOffset? takenAt = null)
     {
         HashSet<string> shown = [];
         int count = 0;
         foreach (var row in history)
         {
             bool firstSuccess = row.Reason == "egg.taken" && DiscoverySnapshot.ScanDay(row.Time) == day && shown.Add(row.Id);
-            if (count++ < 100 || firstSuccess) yield return row;
+            if (count++ < 100 || firstSuccess ||
+                (row.Id == nestId && row.Time == takenAt && row.Reason == "egg.taken")) yield return row;
         }
     }
 
@@ -76,18 +78,22 @@ public static class EggTargets
         item.Kind is "discovery.egg" or "discovery.suspectEgg";
 
     public static IEnumerable<long> Captured(IEnumerable<MappedDiscovery> items, IEnumerable<EggResult> history,
+        KiboMap map, AtlasInfo atlas) => Receipts(items, history, map, atlas).Select(pair => pair.Id);
+
+    public static IEnumerable<(long Id, EggResult Receipt)> Receipts(IEnumerable<MappedDiscovery> items, IEnumerable<EggResult> history,
         KiboMap map, AtlasInfo atlas)
     {
         var taken = history.Where(r => r.Reason == "egg.taken" && r.Map == map.MapId)
-            .ToLookup(r => DiscoverySnapshot.ScanDay(r.Time), r => r.Id);
+            .GroupBy(r => (DiscoverySnapshot.ScanDay(r.Time), r.Id))
+            .ToDictionary(group => group.Key, group => group.MaxBy(r => r.Time)!);
         if (taken.Count == 0) yield break;
         var sites = Sites(map);
         foreach (var item in items)
         {
             if (!CanAssociate(item) || item.MapId != map.MapId) continue;
             var day = DiscoverySnapshot.ScanDay(item.Time);
-            if (taken.Contains(day) && Match(sites, atlas, item.Position) is { } nest && taken[day].Contains(nest.Id))
-                yield return item.Id;
+            if (Match(sites, atlas, item.Position) is { } nest && taken.TryGetValue((day, nest.Id), out var receipt))
+                yield return (item.Id, receipt);
         }
     }
 

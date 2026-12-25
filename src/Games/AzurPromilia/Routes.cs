@@ -40,10 +40,10 @@ public sealed record VerticalTarget(double Tolerance, double? Z = null, double? 
         double.IsFinite(z) ? z : null;
 }
 
-public enum StationLimit { Inside, Soft, Hard }
+public enum StationLimit { Inside, Soft, Excluded }
 
-public sealed record FarmStation(int Seconds, int Soft, int Hard, string Mode = "auto",
-    WorldPoint[]? Inner = null, WorldPoint[]? Outer = null, WorldPoint[]? Sweep = null, int Laps = 1,
+public sealed record FarmStation(int Seconds, int Soft, string Mode = "auto",
+    WorldPoint[]? Inner = null, WorldPoint[]? Sweep = null, int Laps = 1,
     int BossCampKills = 5, double BossRespawnS = 60, int BossDailyLimit = 5,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ClosedSweep = false,
     string? Search = null, string? Combat = null)
@@ -70,18 +70,11 @@ public sealed record FarmStation(int Seconds, int Soft, int Hard, string Mode = 
         vertices is { Length: >= 3 } ? !Geometry.Inside(position, vertices) :
         radius > 0 && center.DistanceTo(position) > radius;
 
-    // Checked routes bind the same array to each station. Only Route owns it on disk.
-    [JsonIgnore] internal WorldPoint[]? RouteBoundary { get; init; }
-
-    public bool OutsideHard(WorldPoint center, WorldPoint here) =>
-        RouteBoundary != null && !Geometry.Inside(here, RouteBoundary) || Outside(Outer, Hard, center, here);
-
     public StationLimit Limit(WorldPoint center, WorldPoint here, WorldPoint[][]? fences)
     {
-        if (OutsideHard(center, here)) return StationLimit.Hard;
         if (fences != null)
             foreach (var polygon in fences)
-                if (Geometry.Inside(here, polygon)) return StationLimit.Hard;
+                if (Geometry.Inside(here, polygon)) return StationLimit.Excluded;
         return Outside(Inner, Soft, center, here) ? StationLimit.Soft : StationLimit.Inside;
     }
 
@@ -101,7 +94,7 @@ public sealed record FarmStation(int Seconds, int Soft, int Hard, string Mode = 
             }
             return distance;
         }
-        return Math.Clamp(Math.Min(Fit(RouteBoundary, 0), Math.Min(Fit(Inner, Soft), Fit(Outer, Hard))), .5, radius);
+        return Math.Clamp(Fit(Inner, Soft), .5, radius);
     }
 
     // Check the whole segment for concave boundaries and narrow exclusions.
@@ -109,16 +102,15 @@ public sealed record FarmStation(int Seconds, int Soft, int Hard, string Mode = 
     internal bool CanStep(WorldPoint center, WorldPoint here, WorldPoint to, WorldPoint[][]? fences)
     {
         bool Crosses(WorldPoint[]? polygon) => Geometry.Crosses(here, to, polygon);
-        if (Limit(center, to, fences) != StationLimit.Inside || Crosses(Inner) || Crosses(Outer) ||
-            Crosses(RouteBoundary)) return false;
+        if (Limit(center, to, fences) != StationLimit.Inside || Crosses(Inner)) return false;
         if (fences != null)
             foreach (var polygon in fences)
                 if (Crosses(polygon)) return false;
         return true;
     }
 
-    public bool AtBoss(WorldPoint center, WorldPoint position, WorldPoint boss, WorldPoint[] sites) =>
-        !OutsideHard(center, position) && ResolveBoss(position, sites) == boss;
+    public bool AtBoss(WorldPoint position, WorldPoint boss, WorldPoint[] sites) =>
+        ResolveBoss(position, sites) == boss;
 
     public bool HasCircuit() => Search != "rotate" && Laps > 0 && Sweep is { Length: >= 2 } ring &&
         (!ClosedSweep && Combat != "s" || ring.Any(p => p.DistanceTo(ring[0]) > 1e-6));
@@ -159,16 +151,15 @@ public sealed record FarmStation(int Seconds, int Soft, int Hard, string Mode = 
             throw new DataError("farm.badCamp");
         if (Mode is not ("auto" or "normal" or "boss") || Laps < (mixed ? 0 : 1) || Laps > 20 ||
             Sweep is { Length: < 2 or > 128 }) throw new DataError("farm.badZone");
-        foreach (var path in new[] { Inner, Outer })
-            if (path != null && (path.Length is < 3 or > 128 || !path.All(atlas.Contains) ||
-                !Geometry.Inside(center, path))) throw new DataError("farm.badZone");
+        if (Inner is { } path && (path.Length is < 3 or > 128 || !path.All(atlas.Contains) ||
+            !Geometry.Inside(center, path))) throw new DataError("farm.badZone");
         // Retain the unused path when editing a stationary search. Recheck it
         // against the current fences as soon as the author enables it again.
         bool active = !mixed || HasCircuit();
         foreach (var p in Sweep ?? [])
         {
             if (!atlas.Contains(p)) throw new DataError("farm.badZone");
-            if (active && (Outside(Outer, Hard, center, p) || Outside(Inner, Soft, center, p)))
+            if (active && Outside(Inner, Soft, center, p))
                 throw new DataError("farm.sweepOutside");
         }
     }
@@ -208,6 +199,10 @@ public sealed record Waypoint(double X, double Y, WaypointKind Kind = WaypointKi
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool AutoPass { get; init; }
 
+    // Incoming mixed ground leg only. Local returns always use the planner.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DirectGround { get; init; }
+
     // A private return owns no teleport, interaction or departure action.
     public Waypoint CenterStop() => new(X, Y, Layer: Layer, Height: Height, Station: Station,
         Radius: Station?.CenterRadius(Position, Radius) ?? Radius);
@@ -230,6 +225,9 @@ public sealed record Route(
     string? SourceId = null, int? SpatialVersion = null, FlightDefaults? Defaults = null,
     int? FarmVersion = null, string? FarmOrigin = null, JsonObject? V92Profile = null)
 {
+    // Execution-only choice. A downloaded route cannot opt out of protection.
+    [JsonIgnore] public string FindAction { get; init; } = FarmOptions?.PauseOnFind == true ? "pause" : "skip";
+
     // Reject retired calibration files before either legacy migration or mixed route conversion.
     [JsonInclude, JsonPropertyName("flightSurvey")]
     internal bool LegacySurvey { init { if (value) throw new DataError("route.invalid"); } }
@@ -248,30 +246,6 @@ public sealed record Route(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? FlightReference { get; init; }
     [JsonIgnore] internal string? MigrationError { get; init; }
-
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public WorldPoint[]? Boundary { get; init; }
-
-    internal static void CheckBoundary(WorldPoint[]? polygon, AtlasInfo atlas)
-    {
-        if (polygon == null) return;
-        if (polygon.Length is < 3 or > 128 || !polygon.All(atlas.Contains))
-            throw new DataError("route.boundaryShape");
-        for (int i = 0; i < polygon.Length; i++)
-        {
-            var a = polygon[i];
-            var b = polygon[(i + 1) % polygon.Length];
-            var previous = polygon[(i + polygon.Length - 1) % polygon.Length];
-            if (Geometry.Distance(previous, a, b) <= 1e-7 || Geometry.Distance(b, previous, a) <= 1e-7)
-                throw new DataError("route.boundaryShape");
-            for (int j = i + 2; j < polygon.Length; j++)
-            {
-                if (i == 0 && j == polygon.Length - 1) continue;
-                if (Geometry.Intersects(a, b, polygon[j], polygon[(j + 1) % polygon.Length]))
-                    throw new DataError("route.boundaryShape");
-            }
-        }
-    }
 
     // Checked XYZ files carry a compatibility flag for older, timed-only clients.
     public string? PreviewReason(Func<(string Version, TerrainGrid? Terrain)>? terrain = null)
@@ -369,10 +343,8 @@ public sealed record Route(
             throw new DataError("route.spatialVersion");
         bool mixed = Purpose == RoutePurpose.Mixed;
         if (mixed) MixedRoute.Check(this);
-        else if (FarmVersion != null || FarmOrigin != null || V92Profile != null ||
-            Boundary != null && (Points.Length == 0 || Points.Any(p => p == null) || !MixedRoute.GroundStations(this)))
+        else if (FarmVersion != null || FarmOrigin != null || V92Profile != null)
             throw new DataError("route.purpose");
-        CheckBoundary(Boundary, atlas);
         if (Defaults is { } d && (!mixed && SpatialVersion == null || !(d.Radius is >= .5 and <= 60) ||
             !new VerticalTarget(d.Tolerance, AboveGround: d.AboveGround).Valid))
             throw new DataError("route.verticalTarget");
@@ -390,16 +362,6 @@ public sealed record Route(
             if (point == null || !atlas.Contains(point.Position) ||
                 (point.Teleport is { } anchor && !atlas.Contains(anchor)))
                 throw new DataError("route.bounds");
-            if (Boundary != null)
-            {
-                // The teleport icon may be outside. Only the actual landing is visited.
-                bool Outside(WorldPoint p) => !Geometry.Inside(p, Boundary) || Geometry.Crosses(p, p, Boundary);
-                if (Outside(point.Position) || point.Station is { } stop && stop.HasCircuit() && stop.Sweep!.Any(Outside))
-                    throw new DataError("route.boundaryPoints");
-                if (!editing && i > 0 && point.Travel == Travel.Air &&
-                    Geometry.Crosses(Points[i - 1].Position, point.Position, Boundary))
-                    throw new DataError("route.boundaryFlight");
-            }
             if (!mixed && (point.Actions != null || point.PointId != null || point.V92Options != null ||
                 point.Station is { Search: not null } or { Combat: not null } or { ClosedSweep: true }))
                 throw new DataError("route.purpose");
@@ -437,7 +399,7 @@ public sealed record Route(
             if (point.Station is { } site &&
                 (point.Kind != WaypointKind.Stop || !mixed && point.Travel != Travel.Ground ||
                 site.Seconds < (mixed ? 0 : 1) || site.Seconds > 600
-                || site.Soft is < 0 or > 500 || site.Hard is < 0 or > 500 || site.Hard > 0 && site.Soft >= site.Hard))
+                || site.Soft is < 0 or > 500))
                 throw new DataError("farm.zoneError");
             if (!double.IsFinite(point.AltitudeSeconds) || Math.Abs(point.AltitudeSeconds) > FlightSpeed.MaxReferenceSeconds ||
                 (point.AltitudeSeconds != 0 && !Flight)) throw new DataError("route.flight");
@@ -447,8 +409,7 @@ public sealed record Route(
                 throw new DataError("route.flight");
             points[i] = point with
             {
-                Station = point.Station is { } station && station.RouteBoundary != Boundary
-                    ? station with { RouteBoundary = Boundary } : point.Station,
+                DirectGround = mixed && i > 0 && point.Travel == Travel.Ground && point.DirectGround,
                 Radius = Math.Clamp(point.Radius, .5, 60),
                 Interaction = (point.Interaction ?? "").Trim(),
                 BossName = i == 0 && point.Travel == Travel.Ground && point.Teleport.HasValue

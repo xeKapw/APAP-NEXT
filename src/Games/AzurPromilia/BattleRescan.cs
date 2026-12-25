@@ -12,7 +12,7 @@ public sealed partial class GameSession
         if (_watchedBoss is not { } boss || _station is not { Station: { } area } anchor) return;
         var fix = Locator?.LocateMini(frame, scene, boss, false, cancel);
         if (fix?.Position is not { } position || fix.Ambiguous || !IsCurrent(frame) || run.NowMs >= _reviewUntil) return;
-        if (!area.AtBoss(anchor.Position, position, boss, _sites)) return;
+        if (!area.AtBoss(position, boss, _sites)) return;
         cancel.ThrowIfCancellationRequested();
         if (!FaceBoss(scene, run, position, boss, ref _faceTurns)) return;
         Act(run, scene, new(InputKind.Click, "middle", 60, frame.Content.Center), 330);
@@ -101,7 +101,7 @@ public sealed partial class GameSession
         if (now < _retryLockAt) return _relockTurns > 0 || _retryLockAt - now > 1250;
         _retryLockAt = now + 1800;
         if (!MeasureFence(frame, scene, site, run, cancel).HasValue || run.Live.Pose is not { } here ||
-            !area.AtBoss(anchor.Position, here, site, _sites)) return false;
+            !area.AtBoss(here, site, _sites)) return false;
         cancel.ThrowIfCancellationRequested();
         if (!IsCurrent(frame)) return true;
         run.Release();

@@ -7,7 +7,9 @@ import { Caption, Fact, IconButton, notify, useAction } from './ui'
 import { useWorkspace } from './workspace'
 import './jobs.css'
 
-export function ImportRoute({ compact = false, onImported }: { compact?: boolean; onImported?: (id: string) => void }) {
+export function ImportRoute({ compact = false, onImported, short = false }: {
+  compact?: boolean; onImported?: (id: string) => void; short?: boolean
+}) {
   const { refreshRoutes } = useWorkspace()
   const { busy, run } = useAction()
   const click = () => run(async () => {
@@ -18,7 +20,8 @@ export function ImportRoute({ compact = false, onImported }: { compact?: boolean
     notify(t('editor.imported'))
   })
   if (compact) return <IconButton icon={FileInput} label={t('editor.import')} onClick={click} disabled={!desktop || busy} />
-  return <button className="button" disabled={!desktop || busy} onClick={click}><FileInput size={15} />{t('editor.import')}</button>
+  return <button className="button" disabled={!desktop || busy} onClick={click} title={t('editor.import')}>
+    <FileInput size={15} />{t(short ? 'editor.importShort' : 'editor.import')}</button>
 }
 
 function NestTimes({ data }: { data?: Snapshot }) {
@@ -40,25 +43,29 @@ export function StateTag({ snapshot }: { snapshot?: Snapshot }) {
   </span>
 }
 
+function RejoinNotice({ data }: { data: Snapshot }) {
+  const manual = data.status.startsWith('nav.returnManual')
+  const anchor = data.rejoin?.at(-1)
+  if (!manual && data.status !== 'nav.returnPoint' && data.rejoinHeight == null) return null
+  return <section className={manual ? 'warning' : undefined}>
+    {manual && <div role="status">{t(data.status)}</div>}
+    {!!data.rejoinAreas?.length && <div>{t('nav.returnAreas')}</div>}
+    {anchor && <div>{t('nav.returnPoint')} · {pointXY(anchor)}</div>}
+    {data.rejoinHeight != null && <strong>{t('height.rejoin')} {t('unit.m', { n: data.rejoinHeight.toFixed(1) })}</strong>}
+  </section>
+}
+
 export function HeightReadout({ data }: { data: Snapshot }) {
   const h = data.heightObservation
   const chest = h ? h.model === 'chest' : data.plugin === 'daily-chests'
-  const manual = data.status.startsWith('nav.returnManual')
-  const anchor = data.rejoin?.at(-1)
-  const returning = manual || data.status === 'nav.returnPoint' || data.rejoinHeight != null
-  if (!returning && !['patrol', 'daily-chests', 'farm', 'farm_shiny'].includes(data.plugin)) return null
+  if (!['patrol', 'daily-chests', 'farm', 'farm_shiny'].includes(data.plugin)) return <RejoinNotice data={data}/>
   const empty = t('common.empty')
   const measure = (value?: number | null, unit = 'unit.m') =>
     value == null ? empty : t(unit, { n: value.toFixed(1) })
   const reading = (label: string, value: string) =>
     <small><span>{t(label)}</span><strong>{value}</strong></small>
   return <>
-    {returning && <section className={manual ? 'warning' : undefined}>
-      {manual && <div role="status">{t(data.status)}</div>}
-      {!!data.rejoinAreas?.length && <div>{t('nav.returnAreas')}</div>}
-      {anchor && <div>{t('nav.returnPoint')} · {pointXY(anchor)}</div>}
-      <strong>{t('height.rejoin')} {measure(data.rejoinHeight)}</strong>
-    </section>}
+    <RejoinNotice data={data}/>
     <section className="height-observation">
       <header><b>{t('height.title')}</b><small>{h ? t('patrol.' + h.model) : empty}</small></header>
       <div className="height-values">
@@ -82,32 +89,42 @@ export function HeightReadout({ data }: { data: Snapshot }) {
   </>
 }
 
-export function Progress({ data, preview = false }: { data: Snapshot; preview?: boolean }) {
+export function Progress({ data, preview = false, view = 'full' }: {
+  data: Snapshot; preview?: boolean; view?: 'full' | 'home' | 'patrol'
+}) {
   const current = Math.min(data.goalIndex, data.goalCount)
+  const home = view === 'home'
+  const height = data.heightObservation
+  const panel = height?.speedSource === 'estimate' ? height.effectivePanel : null
+  const target = data.target && current < data.goalCount
+    ? t('task.pointNumber', { n: current + 1 }) + ' · ' + pointXY(data.target) : undefined
   const route = preview && (data.plugin === 'patrol' || data.plugin === 'farm') ? data.routeId : undefined
   return <div className="run-progress" data-preview-route={route} tabIndex={route ? 0 : undefined}>
     <div className="caption">
-      <b className="line">{data.routeName || t(data.plugin === 'daily-chests' ? 'task.dailyChests' : 'task.' + data.plugin)}</b>
+      <b className="line fill" title={data.routeName}>{data.routeName || t(data.plugin === 'daily-chests' ? 'task.dailyChests' : 'task.' + data.plugin)}</b>
+      {view !== 'full' && panel != null && panel > 0 && <small className="mount-speed">
+        {t('height.mountSpeed', { n: Math.round(panel) })}
+      </small>}
       {data.rounds > 0 && <small>{t('task.roundInfo', { n: data.round, all: data.rounds })}</small>}
       {data.rounds === 0 && data.round > 0 && <small>{t('task.roundInfo', { n: data.round, all: '∞' })}</small>}
     </div>
-    {data.plugin === 'mill' && <small>{t('home.count', { n: data.completedActions ?? 0 })} · {t(data.status)}</small>}
+    {data.plugin === 'mill' && <small>{t('home.count', { n: data.completedActions ?? 0 })}{!home && ' · ' + t(data.status)}</small>}
     {data.plugin === 'mill' && data.millProgress && <small>
       {data.millProgress.recipe != null && t('recipe.' + data.millProgress.recipe) + ' · '}
       {t('home.millProgress', { n: data.millProgress.completed, all: data.millProgress.total, slots: data.millProgress.occupied })}
     </small>}
-    {data.plugin === 'farm' && <small>{t('farm.confirmedCount', { n:data.completedActions ?? 0 })}{!data.status.startsWith('nav.returnManual') && ' · ' + t(data.status)}
+    {data.plugin === 'farm' && <small>{t('farm.confirmedCount', { n:data.completedActions ?? 0 })}{!home && !data.status.startsWith('nav.returnManual') && ' · ' + t(data.status)}
       {data.status === 'farm.respawn' && !!data.remainingSeconds && t('farm.remaining', {sec:data.remainingSeconds})}
     </small>}
-    {data.plugin === 'farm_shiny' && !data.status.startsWith('nav.returnManual') && <small>{t(data.status)}</small>}
-    {data.plugin === 'egg' && <small>{t('egg.collected', { n: data.completedActions ?? 0 })} · {t(data.status)}</small>}
-    {data.plugin === 'hatch' && <div className="stack"><small>{t(data.status)}</small><NestTimes data={data} /></div>}
-    {data.goalCount > 0 && <div className="h-stack">
+    {!home && data.plugin === 'farm_shiny' && !data.status.startsWith('nav.returnManual') && <small>{t(data.status)}</small>}
+    {data.plugin === 'egg' && <small>{t('egg.collected', { n: data.completedActions ?? 0 })}{!home && ' · ' + t(data.status)}</small>}
+    {data.plugin === 'hatch' && <div className="stack">{!home && <small>{t(data.status)}</small>}<NestTimes data={data} /></div>}
+    {data.goalCount > 0 && <div className="h-stack" title={home ? target : undefined}>
       <progress aria-label={t('task.progress')} className="fill" value={current} max={data.goalCount} />
       <span>{t('unit.range', { current, total: data.goalCount })}</span>
     </div>}
-    {!!data.target && <small>{t('task.pointNumber', { n: current + 1 })} · {pointXY(data.target)}</small>}
-    <HeightReadout data={data}/>
+    {!home && target && <small>{target}</small>}
+    {view === 'full' ? <HeightReadout data={data}/> : <RejoinNotice data={data}/>}
   </div>
 }
 export function Frame({ snapshot }: { snapshot?: Snapshot }) {

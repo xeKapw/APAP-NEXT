@@ -234,15 +234,16 @@ internal sealed partial class Workbench
         if (!page.Items.Any(EggTargets.CanAssociate)) return page;
         var history = DiscoveryReceipts(IsJapanese, out _);
         if (history.Length == 0) return page;
-        HashSet<long> ids = [];
+        Dictionary<long, EggResult> receipts = [];
         foreach (var group in page.Items.Where(EggTargets.CanAssociate).GroupBy(d => d.MapId))
         {
             var map = KiboCatalog(group.Key);
             if (map.Sites.Length == 0) continue;
-            ids.UnionWith(EggTargets.Captured(group, history, map, _library.AssetsFor(group.Key).Atlas));
+            foreach (var (key, receipt) in EggTargets.Receipts(group, history, map, _library.AssetsFor(group.Key).Atlas))
+                receipts[key] = receipt;
         }
-        return ids.Count == 0 ? page : page with { Items = page.Items.Select(d => ids.Contains(d.Id)
-            ? d with { Review = "caught", EggThief = true } : d).ToArray() };
+        return receipts.Count == 0 ? page : page with { Items = page.Items.Select(d => receipts.TryGetValue(d.Id, out var r)
+            ? d with { Review = "caught", EggThief = true, EggNestId = r.Id, EggTakenAt = r.Time } : d).ToArray() };
     }
 
     private object EggPreview(JsonElement body)
@@ -258,6 +259,8 @@ internal sealed partial class Workbench
             saving = !_eggWriter.IsCompleted;
         }
         var (sites, history, day, done, failed) = EggCandidates(target, file);
+        var nest = body.TryGetProperty("nestId", out var nestId) ? nestId.GetString() : null;
+        DateTimeOffset? takenAt = body.TryGetProperty("takenAt", out var time) && time.TryGetDateTimeOffset(out var at) ? at : null;
         var ids = body.TryGetProperty("targets", out var values) ? values.Deserialize<string[]>()?.ToHashSet() : null;
         var selected = sites.Where(n => ids?.Contains(n.Id) ?? !n.Suspect).ToArray();
         var state = _engine.View(false, false);
@@ -270,7 +273,7 @@ internal sealed partial class Workbench
             mapId = id, day = day.ToString("yyyy-MM-dd"), sites, profile = IsJapanese ? JapaneseClient.Locale : "default",
             todayCount = done.Count, retryIds = sites.Where(n => failed.Contains(n.Id)).Select(n => n.Id), unsaved, saving,
             taken = EggTargets.Sites(KiboCatalog(id)).Where(n => done.Contains(n.Id)),
-            history = EggTargets.PreviewHistory(history, day)
+            history = EggTargets.PreviewHistory(history, day, nest, takenAt)
                 .Select(r => new { result = r, today = DiscoverySnapshot.ScanDay(r.Time) == day }),
             stops = plan.Select(p => new
             {

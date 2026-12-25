@@ -3,53 +3,75 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { Egg, History, ListChecks, Play, SkipForward, Square } from 'lucide-react'
 import { request, useDiscoveryRevision, useSnapshot, useTaskActive } from '../bridge'
-import type { Atlas, EggPhoto, EggPreview, Job } from '../model'
+import type { Atlas, EggPhoto, EggPreview, Job, Point } from '../model'
 import { mapName, t } from '../text'
 import { Blank, Dialog, report, useAction } from '../ui'
 import { emergencyStop, useWorkspace } from '../workspace'
-import { latLng, mapPanes } from './Drawing'
+import { latLng, mapPanes, planStroke } from './Drawing'
 import { plannedColor } from '../routeSketch'
 import { TerrainMap } from './TerrainMap'
-import { useAtlasMap } from './useAtlasMap'
+import { TaskMapControls, useTaskMap } from './TaskMap'
+import { KiboSites, useKibo } from './KiboCatalog'
+import { eggMarkers } from './mapLayers'
 import './canvas.css'
 import './workspace.css'
 import './patrol.css'
 import './eggs.css'
 
-function EggMap({ atlas, data, current, focus, toggle, showRecord }: {
+function EggMap({ atlas, data, current, focus, hovered, toggle, showRecord, jump, changeMap, running }: {
+  changeMap: (id: string) => void; running: boolean
+  hovered?: string
+  jump?: { mapId?: string; points: Point[] }
   atlas?: Atlas; data?: EggPreview; current?: string; focus: string; toggle: (id: string) => void; showRecord: (id: string) => void
 }) {
-  const { map, box, coords } = useAtlasMap(atlas, true)
-  const state = useSnapshot()
-  const pose = state?.plugin === 'egg' && state.mapId === atlas?.id ? state.pose : null
+  const view = useTaskMap(atlas, 'egg')
+  const { map, box, prefs: { layers } } = view
+  const { sites } = useKibo(layers.eggSites ? atlas?.id : undefined)
+  const reveal = layers.nests ? '' : focus
+  const markers = useMemo(() => eggMarkers(data, layers.nests, layers.taken, reveal), [data, layers.nests, layers.taken, reveal])
+  const fixed = useMemo(() => ({
+    visible: sites.filter(site => site.kind === 'egg' && !markers.covered.has(site.id)),
+    chosen: new Set<string>(),
+  }), [sites, markers])
+  const pinned = view.card?.item
   useEffect(() => {
-    if (!map || !pose) return
-    const pin = L.circleMarker(latLng(pose), { pane: mapPanes.track, radius: 6, color: '#fff', weight: 2,
-      fillColor: '#217be5', fillOpacity: 1, interactive: false }).addTo(map)
-    return () => { pin.remove() }
-  }, [map, pose])
+    if (pinned?.kind === 'egg' && !fixed.visible.some(site => site.id === pinned.id)) view.close()
+  }, [pinned, fixed])
+  const target = data?.sites.find(site => site.id === (focus || current)) ?? data?.taken.find(site => site.id === focus)
+  const points = target ? [target.at] : data?.stops.flatMap(stop => stop.path) ?? []
   useEffect(() => {
-    if (!map || !data) return
+    if (!map || !data || !layers.path) return
     const group = L.layerGroup().addTo(map)
     for (const stop of data.stops) {
-      const hot = stop.id === current || stop.id === focus
-      L.polyline(stop.path.map(latLng), { pane: mapPanes.route, color: plannedColor,
-        interactive: false, weight: hot ? 4 : 2.3, opacity: hot ? 1 : .78 }).addTo(group)
+      if (!stop.path.length) continue
+      L.polyline(stop.path.map(latLng), planStroke('air', false)).addTo(group)
       L.circleMarker(latLng(stop.path[0]), { pane: mapPanes.route, color: '#fff', weight: 1.4,
         radius: 3.5, fillOpacity: 1, fillColor: plannedColor, interactive: false }).addTo(group)
     }
-    for (const site of data.taken) {
+    return () => { group.remove() }
+  }, [map, data, layers.path])
+  useEffect(() => {
+    if (!map || !layers.path || !hovered) return
+    const stop = data?.stops.find(s => s.id === hovered)
+    if (!stop?.path.length) return
+    const line = L.polyline(stop.path.map(latLng), planStroke('air', true)).addTo(map)
+    return () => { line.remove() }
+  }, [map, data, layers.path, hovered])
+  useEffect(() => {
+    if (!map || !data) return
+    const group = L.layerGroup().addTo(map)
+    for (const site of markers.receipts) {
       const icon = L.divIcon({ className: 'taken-egg' + (site.id === focus ? ' focused' : ''),
         iconSize: [20, 24], iconAnchor: [10, 12] })
       const title = t('find.eggThief') + ' · ' + site.id.split(':').at(-1)
       L.marker(latLng(site.at), { icon, title })
         .on('click', () => showRecord(site.id)).addTo(group)
     }
-    for (const site of data.sites) {
-      const n = data.stops.findIndex(s => s.id === site.id)
+    for (const site of markers.targets) {
+      const number = markers.order.get(site.id)
       const hot = site.id === current || site.id === focus
       const icon = L.divIcon({ className: 'egg-pin' + (site.suspect ? ' suspect' : '') +
-        (n >= 0 ? ' selected' : '') + (hot ? ' hot' : ''), html: n < 0 ? '' : String(n + 1),
+        (number ? ' selected' : '') + (hot ? ' hot' : ''), html: number ? String(number) : '',
         iconSize: [19, 22], iconAnchor: [9, 11] })
       const label = document.createElement('span')
       label.textContent = site.name + ' · ' + site.id.split(':').at(-1)
@@ -58,10 +80,13 @@ function EggMap({ atlas, data, current, focus, toggle, showRecord }: {
         .on('click', () => toggle(site.id)).addTo(group)
     }
     return () => { group.remove() }
-  }, [map, data, focus, current, toggle, showRecord])
+  }, [map, data, focus, current, toggle, showRecord, markers])
   return <div className="canvas">
     <div ref={box} className="map-surface" aria-label={t('map.title')} />
-    <div className="map-info"><span className="map-coords" ref={coords}>{t('common.empty')}</span></div>
+    {map && layers.eggSites && <KiboSites map={map} data={fixed} events={view.events} pane={mapPanes.features}
+      selected={pinned?.kind === 'egg' && !view.menu ? String(pinned.id) : undefined}/>}
+    <TaskMapControls view={view} changeMap={changeMap} mapLocked={running} points={points}
+      request={jump?.mapId === atlas?.id ? jump?.points : undefined}/>
   </div>
 }
 
@@ -111,7 +136,7 @@ export default function EggWorkspace() {
 }
 
 function EggView() {
-  const { home, enqueue, go, start, starting } = useWorkspace()
+  const { home, enqueue, go, start, starting, eggTarget, setEggTarget } = useWorkspace()
   const active = useTaskActive()
   const state = useSnapshot()
   const running = active && state?.plugin === 'egg'
@@ -119,17 +144,19 @@ function EggView() {
   const revision = useDiscoveryRevision()
   const { run, busy } = useAction()
   const locked = active || busy || starting
-  const [mapId, setMap] = useState((running && state.mapId) || home?.atlas.id)
+  const [mapId, setMap] = useState(eggTarget?.mapId || (running && state.mapId) || home?.atlas.id)
   const atlas = home?.atlases.find(a => a.id === mapId) ?? home?.atlas
   const [data, setData] = useState<EggPreview>()
-  const [history, setHistory] = useState(false)
-  const [focus, setFocus] = useState('')
+  const [history, setHistory] = useState(!!eggTarget)
+  const [focus, setFocus] = useState(eggTarget?.nestId ?? '')
+  const [jump, setJump] = useState<{ mapId?: string; points: Point[]; id: string }>()
   const highlighted = useRef<HTMLDivElement>(null)
   const showRecord = useCallback((key: string) => {
+    setEggTarget(undefined)
     setHistory(true)
     setFocus(key)
     requestAnimationFrame(() => highlighted.current?.scrollIntoView({ block: 'center' }))
-  }, [])
+  }, [setEggTarget])
   const [image, setImage] = useState('')
   const id = atlas?.id
   const visible = data?.mapId === id ? data : undefined
@@ -151,18 +178,20 @@ function EggView() {
   const eggRun = state?.plugin === 'egg' ? state.runId : undefined
   const changeMap = useCallback((next: string) => {
     if (next === id) return
+    setEggTarget(undefined)
     setMap(next)
+    setJump(undefined)
     setDraft(undefined)
     setFocus('')
-  }, [id])
+  }, [id, setEggTarget])
   useEffect(() => {
-    if (running && state.mapId) changeMap(state.mapId)
-  }, [running, state?.mapId, changeMap])
+    if (!eggTarget && running && state.mapId) changeMap(state.mapId)
+  }, [running, state?.mapId, changeMap, eggTarget])
   useEffect(() => {
     if (!id) return
     let live = true
     setLoading(true)
-    void request('eggPlan', { mapId: id, targets: draft?.targets }).then(plan => {
+    void request('eggPlan', { mapId: id, targets: draft?.targets, nestId: eggTarget?.nestId, takenAt: eggTarget?.takenAt }).then(plan => {
       if (!live) return
       const key = draftKey(plan)
       // Never expose a plan computed with another profile's or business day's selection.
@@ -178,7 +207,7 @@ function EggView() {
       setLoading(false)
     }, e => { if (live) { setData(undefined); setLoading(false); report(e) } })
     return () => { live = false }
-  }, [id, draft, revision, current, completed, active, eggRun, cycle, history])
+  }, [id, draft, revision, current, completed, active, eggRun, cycle, history, eggTarget])
   useEffect(() => {
     // The final progress tick can precede the async photo or ledger write.
     if (!visible?.saving) return
@@ -194,10 +223,10 @@ function EggView() {
         if (match && match[1] < day) localStorage.removeItem(old)
       }
     } catch { /* Storage is optional. */ }
-    const timer = window.setTimeout(() => { setDraft(undefined); setFocus(''); refresh() },
+    const timer = window.setTimeout(() => { setDraft(undefined); if (!eggTarget) setFocus(''); refresh() },
       Math.max(1000, Date.parse(day + 'T04:00:00+08:00') + 86400250 - Date.now()))
     return () => clearTimeout(timer)
-  }, [day, refresh])
+  }, [day, refresh, eggTarget])
   const selected = useMemo(() => visible?.stops.map(s => s.id) ?? [], [visible])
   const toggle = useCallback((key: string) => {
     if (locked || loading) return
@@ -206,17 +235,22 @@ function EggView() {
   const sites = visible?.sites ?? []
   const records = visible?.history ?? []
   const focusedRecord = history && focus ? records.find(({ result, today }) =>
-    today && result.id === focus && result.reason === 'egg.taken')?.result : undefined
+    (eggTarget ? result.time === eggTarget.takenAt : today) && result.id === focus && result.reason === 'egg.taken')?.result : undefined
+  const linkedTime = focusedRecord?.time
+  useEffect(() => {
+    if (linkedTime) highlighted.current?.scrollIntoView({ block: 'center' })
+  }, [linkedTime, focus])
   const photos = useEggPhotos(records, history, refresh)
   const retry = visible?.retryIds ?? []
   const failed = new Set(retry)
-  const rows = [...sites].sort((a, b) => (selected.indexOf(a.id) + 1 || 999) - (selected.indexOf(b.id) + 1 || 999))
   const seconds = Math.round(visible?.stops.reduce((sum, s) => sum + s.seconds, 0) ?? 0)
   const jobs: Job[] = [{ plugin: 'egg', category: id ?? '', targets: selected,
     rescan: sites.some(s => s.suspect && selected.includes(s.id)), routeId: '', rounds: 1, resume: false }]
   const disabled = locked || loading || !selected.length
   return <TerrainMap atlas={atlas}><div className="map-workspace patrol-view egg-workspace">
-    <EggMap key={id} atlas={atlas} data={visible} current={current} focus={focus} toggle={toggle} showRecord={showRecord}/>
+    <EggMap key={id} atlas={atlas} changeMap={changeMap} running={running}
+      data={visible} current={current} jump={jump} hovered={history ? undefined : focus}
+      focus={focus || (jump?.mapId === id ? jump?.id : undefined) || ''} toggle={toggle} showRecord={showRecord}/>
     <aside className="inspector patrol-panel">
       <div className="patrol-top">
         <div className="caption"><h2>{t('task.egg')}</h2>
@@ -228,7 +262,7 @@ function EggView() {
             onClick={() => changeMap(a.id)}>{mapName(a.id)}</button>)}
         </div>
         <div className="segments">
-          <button aria-pressed={!history} onClick={() => { setHistory(false); setFocus('') }}><ListChecks size={15}/>{t('egg.plan')}</button>
+          <button aria-pressed={!history} onClick={() => { setEggTarget(undefined); setHistory(false); setFocus('') }}><ListChecks size={15}/>{t('egg.plan')}</button>
           <button aria-pressed={history} onClick={() => setHistory(true)}><History size={15}/>{t('egg.history')}</button>
         </div>
         {!history && <div className="patrol-selection">
@@ -243,7 +277,8 @@ function EggView() {
         </div>}
       </div>
       <div className="route-list panel-scroll">
-        {!(history ? records : rows).length && !loading &&
+        {eggTarget && !loading && visible && !focusedRecord && <div className="warning">{t('egg.missingReceipt')}</div>}
+        {!(history ? records : sites).length && !loading &&
           <Blank icon={Egg} title={t(history ? 'egg.noHistory' : 'egg.empty')}/>}
         {history ? records.map(({ result: r, today }) => {
           const photo = r.evidence ? photos[r.evidence] : undefined
@@ -251,31 +286,43 @@ function EggView() {
           const stamp = new Date(r.time)
           const matched = r === focusedRecord
           return <div key={r.time + r.id} ref={matched ? highlighted : undefined}
-            className={'egg-row egg-record' + (matched ? ' live' : '')}>
+            className={'route-card egg-record' + (matched ? ' current checked' : '')}>
             {r.evidence && photo ? <button className="egg-thumb" title={t('egg.photo')} aria-label={t('egg.photo') + ' · ' + name}
               onClick={() => void request('eggEvidence', { name: r.evidence! }).then(setImage, report)}>
               {photo.image ? <img src={photo.image} alt={name} loading="lazy"/> : <Egg size={20}/>}
             </button> : <span className="egg-thumb"><Egg size={20}/></span>}
-            <div><strong title={name}>{name}</strong>
+            <div className="route-brief"><strong className="line" title={name}>{name}</strong>
               <small>{r.id.split(':').at(-1)} · {today ? stamp.toLocaleTimeString() : stamp.toLocaleString()}</small>
               <small>{t('egg.attempts', { n: r.attempts })}{r.interactions != null && ' · ' + t('egg.interactions', { n: r.interactions })}</small>
               {r.attemptId != null && <small>{t('history.attemptId', { id: r.attemptId })}</small>}
             </div>
             <span className={'egg-result' + (r.reason === 'egg.taken' ? ' taken' : '')}>{t(r.reason)}</span>
           </div>
-        }) : rows.map(site => {
+        }) : sites.map(site => {
             const index = selected.indexOf(site.id)
             const stop = visible?.stops[index]
-            return <label key={site.id} className={'egg-row' + (site.id === current ? ' live' : '')}
-              onMouseEnter={() => setFocus(site.id)} onMouseLeave={() => setFocus('')}>
-              <input type="checkbox" disabled={locked || loading} checked={index >= 0} onChange={() => toggle(site.id)}/>
-              <div><strong>{site.name} · {site.id.split(':').at(-1)}</strong>
-                <small>{[site.suspect && t('egg.uncertain'), failed.has(site.id) && t('egg.failed'),
-                  stop && t(stop.connect ? 'egg.connection' : 'egg.tp'), stop?.sideEntry && t('egg.side'),
-                  stop?.narrow && t('egg.precise'), Math.round(site.z) + ' m'].filter(Boolean).join(' · ')}</small>
+            const title = site.name + ' · ' + site.id.split(':').at(-1)
+            const summary = [site.suspect && t('egg.uncertain'), failed.has(site.id) && t('egg.failed'),
+              stop && t(stop.connect ? 'egg.connection' : 'egg.tp'), stop?.sideEntry && t('egg.side'),
+              stop?.narrow && t('egg.precise'), Math.round(site.z) + ' m'].filter(Boolean).join(' · ')
+            return <div key={site.id} className={'route-card' + (index >= 0 ? ' checked' : '') +
+              (site.id === current || site.id === focus ? ' current' : '')}
+              onPointerEnter={e => { if (!e.buttons && e.pointerType !== 'touch') setFocus(site.id) }}
+              onPointerLeave={() => setFocus('')} onPointerCancel={() => setFocus('')}>
+              <div className="route-check">
+                <input type="checkbox" disabled={locked || loading} aria-label={title} checked={index >= 0} onChange={() => toggle(site.id)}/>
               </div>
-              {index >= 0 && <b>{index + 1}</b>}
-            </label>
+              <div className="route-brief">
+                <div className="route-title">
+                  <button className="line fill" title={title} onClick={() => setJump({ mapId: id, id: site.id, points: [site.at] })}>
+                    {title}</button>
+                </div>
+                <div className="route-description">
+                  <span className="line" title={summary}>{summary}</span>
+                  {index >= 0 && <b>#{index + 1}</b>}
+                </div>
+              </div>
+            </div>
           })}
       </div>
       <div className="patrol-footer">

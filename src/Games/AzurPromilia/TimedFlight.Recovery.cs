@@ -53,9 +53,9 @@ public sealed partial class TimedFlight
             _game.Pin == null || run.NowMs < _nextPadCheck) return null;
         // An ambiguous takeoff may not have a flag site until we leave the cliff.
         _nextPadCheck = run.NowMs + 1500;
-        if (!_terrain!.PinCandidates(here, null).Any()) return null;
+        if (!_terrain!.PinCandidates(here, null, initial: true).Any()) return null;
+        if (!recovery.Measure(here, run, initial: true)) return null;
         _initialTried = true;
-        if (!recovery.Measure(here, run)) return null;
         _wasControlling = false;
         return Arrival.Approaching;
     }

@@ -15,7 +15,7 @@ internal static partial class Program
         Job[] queue = [batch, new("patrol", "c"), new("farm", "c"), new("rewards")];
         Dictionary<string, Route> source = new() { ["a"] = a, ["b"] = b, ["c"] = c };
         Check(PlaylistRoutes.Map([batch], id => source[id]) == "felis", "S-only playlist carries its map");
-        var mix = MixedRoute.FromFarm(c with { Points = [new Waypoint(1, 2, Station: new(10, 0, 0))] });
+        var mix = MixedRoute.FromFarm(c with { Points = [new Waypoint(1, 2, Station: new(10, 0))] });
         source["mix"] = mix;
         Check(PlaylistRoutes.Map([batch with { Lines = ["b", "mix", "a"] }], id => source[id]) == "felis",
             "one S batch can reference a mixed station between two original S lines");

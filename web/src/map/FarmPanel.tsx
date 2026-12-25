@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Eye, EyeOff, FileInput, Focus, FolderInput, History, PencilLine, Play, Plus, Search, Settings2, Square, Swords, Waypoints, X } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { Eye, EyeOff, FileInput, Focus, FolderInput, History, PencilLine, Play, Plus, RotateCcw, Search, Settings2, Square, Swords, Waypoints, X } from 'lucide-react'
 import { desktop, request, useActive, useSnapshot, useTaskActive } from '../bridge'
 import { DragHandle } from '../DragHandle'
 import type { FoundEvents } from '../FarmShinyRecords'
@@ -13,14 +13,15 @@ import { emergencyStop, useWorkspace } from '../workspace'
 import { FIT_FARM_SHINY } from './FarmShinyDrawing'
 import { FarmDetails } from './FarmShinyPanel'
 import { FarmSettings, groundKey, readGround } from './FarmSettings'
+import { sortedRoutes } from './routeOrder'
 import './patrol.css'
 import './farmPanel.css'
 
 type Popup = 'axis' | 'general' | 'records' | 'details' | 'logs'
-export function FarmPanel({ atlas, route: loaded, records, locate }: { locate: (point: Point) => void; atlas?: Atlas; route?: Route; records: FoundEvents }) {
-  const { home, page, go, farmShiny, selected, setSelected, edit, start, enqueue, starting,
+export function FarmPanel({ atlas, route: loaded, records, locate, hover }: { hover: (id: string) => void; locate: (point: Point) => void; atlas?: Atlas; route?: Route; records: FoundEvents }) {
+  const { home, page, go, farmShiny, selected, setSelected, requestRouteFocus, edit, start, enqueue, starting,
     switchingMap, selectMap, refreshRoutes } = useWorkspace()
-  const { loop, checked, order, hidden, check } = farmShiny
+  const { loop, checked, order, hidden, toggle: check } = farmShiny
   const active = useTaskActive()
   const mapLocked = useActive()
   const live = useSnapshot()
@@ -36,25 +37,24 @@ export function FarmPanel({ atlas, route: loaded, records, locate }: { locate: (
   const current = live?.plugin === page && live.state !== 'idle' ? live : undefined
   const running = !!current && active
   const lines = batch ? farmShiny.routes : routesFor(home?.routes, 'farm')
-  const here = lines.filter(row => row.mapId === map)
+  const here = useMemo(() => lines.filter(row => row.mapId === map), [lines, map])
+  const custom = useMemo(() => batch && sortedRoutes(here).some((row, i) => row.id !== here[i].id), [batch, here])
+  const protect = loop.settings?.findAction !== 'off'
   const held = new Set(records.events.filter(event => !event.state).map(event => event.line))
   const rank = new Map(order.map((id, i) => [id, i + 1]))
-  if (batch) here.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity))
-  const showing = running ? current.activeLine || current.routeId || selected : selected
+  const showing = running ? current.activeLine || current.routeId || selected :
+    batch && (hidden.includes(selected) || !here.some(row => row.id === selected)) ? checked.find(row => row.mapId === map && !hidden.includes(row.id))?.id ?? selected : selected
   const summary = here.find(row => row.id === showing)
   const route = summary && loaded?.id === showing ? loaded : undefined
   const match = query.trim().toLowerCase()
   const visible = here.filter(row => (!filter || row.source === filter) &&
     (!only || rank.has(row.id)) && (row.name + row.id).toLowerCase().includes(match))
   const runnable = visible.filter(row => !row.previewOnly).map(row => row.id)
-  const movable = visible.filter(row => rank.has(row.id))
-  const slots = new Map(movable.map((row, i) => [row.id, i]))
   const remote = checked.filter(row => row.mapId !== map).map(row => row.id)
   const all = !!runnable.length && runnable.every(id => rank.has(id))
   const over = batch && order.length > 256 && farmShiny.jobs().some(job => job.lines!.length > 256)
   const draft = groundDraft(ground, route?.farmOptions)
-  const invalid = !batch && !!draft.hard && (draft.soft ?? 0) >= draft.hard
-  const disabled = locked || over || (batch ? !order.length : !route || summary?.previewOnly !== false || invalid)
+  const disabled = locked || over || (batch ? !order.length : !route || summary?.previewOnly !== false)
   const stops = route && batch ? farmStops(route) : []
   const info = !route ? '' : !batch ? t('farm.summary', { n: route.points.length, count: route.points.filter(p => p.station).length })
     : route.purpose !== 'farm_shiny' ? t('mixed.info', { points: route.points.length,
@@ -80,7 +80,7 @@ export function FarmPanel({ atlas, route: loaded, records, locate }: { locate: (
   function jobs(): Job[] {
     return batch ? farmShiny.jobs() : [{ plugin: 'farm', category: 'daily', routeId: selected, rounds: draft.rounds || 1,
       resume: false, deathRetryCount: draft.deathRetryCount, smart: draft.smart, axis: draft.axis, delay: draft.delay,
-      cooldown: draft.cooldown, dwell: draft.dwell, soft: draft.soft, hard: draft.hard, collect: draft.collect ?? true,
+      cooldown: draft.cooldown, dwell: draft.dwell, soft: draft.soft, collect: draft.collect ?? true,
       fightSeconds: draft.seconds, farmSettings: loop.settings }]
   }
   const importButton = <IconButton icon={FileInput} label={t('editor.import')} disabled={!desktop || locked} onClick={() => run(importLine)} />
@@ -92,6 +92,8 @@ export function FarmPanel({ atlas, route: loaded, records, locate }: { locate: (
             <Waypoints size={15}/>{t('editor.pickSpawns')}</button>}
           {batch && <IconButton icon={Focus} label={t('farmShiny.showAll')} disabled={!here.length}
             onClick={() => window.dispatchEvent(new Event(FIT_FARM_SHINY))}/>}
+          {custom && <IconButton icon={RotateCcw} label={t('patrol.restoreOrder')} disabled={locked}
+            onClick={() => map && farmShiny.resetOrder(map)}/>}
           {importButton}
           <IconButton icon={Plus} label={t('editor.create')} disabled={locked || !home} onClick={() => edit('')}/>
           <IconButton icon={PencilLine} label={t('editor.open')} disabled={locked || !summary} onClick={() => edit(showing)}/>
@@ -119,7 +121,7 @@ export function FarmPanel({ atlas, route: loaded, records, locate }: { locate: (
       <div className="patrol-selection">
         {batch ? <>
           <label className="check"><input type="checkbox" disabled={locked || !runnable.length} checked={all}
-            ref={el => { if (el) el.indeterminate = !all && movable.length > 0 }}
+            ref={el => { if (el) el.indeterminate = !all && runnable.some(id => rank.has(id)) }}
             onChange={e => check(runnable, e.currentTarget.checked)}/>{t('common.selectAll')} · {runnable.length}</label>
           <button className="link" aria-pressed={only} onClick={() => showOnly(!only)}>{t(only ? 'patrol.showAll' : 'patrol.onlyChecked')}</button>
           <span className="fill"/>
@@ -128,32 +130,35 @@ export function FarmPanel({ atlas, route: loaded, records, locate }: { locate: (
       </div>
     </div>
     <div data-sort-list className="route-list panel-scroll" aria-label={t('task.route')}>
-      {visible.map(line => {
+      {visible.map((line, index) => {
         const chosen = batch ? rank.has(line.id) : line === summary
         const invisible = hidden.includes(line.id)
         function focus() {
           setSelected(line.id)
           if (batch && invisible) farmShiny.visibility(line.id)
         }
-        return <div key={line.id} className="route-wrap">
-          <div data-sort-row={batch && chosen ? slots.get(line.id)! : undefined}
+        return <div key={line.id} className="route-wrap"
+          onPointerEnter={e => { if (!e.buttons && e.pointerType !== 'touch') hover(line.id) }}
+          onPointerLeave={() => hover('')} onPointerCancel={() => hover('')}>
+          <div data-sort-row={batch ? index : undefined}
             className={'route-card' + (chosen ? ' checked' : '') + (line === summary ? ' current' : '')}>
             <div className="route-check">
               <input type={batch ? 'checkbox' : 'radio'} aria-label={line.name} checked={chosen}
                 disabled={locked || batch && line.previewOnly} onChange={e => {
                   if (batch) check([line.id], e.target.checked)
-                  if (e.target.checked) focus()
+                  else if (e.target.checked) focus()
                 }}/>
             </div>
             <div className="route-brief">
               <div className="route-title">
                 <button className="line fill" title={line.name} disabled={locked} aria-current={line === summary || undefined}
-                  onClick={focus}>{line.name}</button>
+                  onClick={() => { focus(); requestRouteFocus({ id: line.id }) }}>{line.name}</button>
                 {line.previewOnly && <small className="warn-ink" title={t(line.previewReason ?? 'route.previewOnly')}>{t('patrol.preview')}</small>}
-                {batch && held.has(line.id) && <button className="link farm-held" onClick={() => open('records')}>{t('farmShiny.held')}</button>}
+                {batch && held.has(line.id) && <button className="link farm-held" onClick={() => open('records')}>{t(protect ? 'farmShiny.held' : 'farmShiny.unprotected')}</button>}
                 {batch && <div className="route-tools">
                   <IconButton icon={invisible ? Eye : EyeOff} label={t(invisible ? 'patrol.show' : 'patrol.hide')}
-                    onClick={() => invisible ? focus() : farmShiny.visibility(line.id)} disabled={locked}/>
+                    onClick={() => farmShiny.visibility(line.id)} disabled={locked}/>
+                  <IconButton icon={PencilLine} label={t('nav.editor')} disabled={locked} onClick={() => edit(line.id)}/>
                 </div>}
               </div>
               <div className="route-description">
@@ -161,8 +166,8 @@ export function FarmPanel({ atlas, route: loaded, records, locate }: { locate: (
                 {batch && chosen && <b title={t('patrol.orderHelp')}>#{rank.get(line.id)}</b>}
               </div>
             </div>
-            {batch && chosen && <DragHandle index={slots.get(line.id)!} count={movable.length} label={line.name}
-              disabled={locked} onMove={(from, to) => farmShiny.move(movable, from, to)}/>}
+            {batch && <DragHandle index={index} count={visible.length} label={line.name}
+              disabled={locked} onMove={(from, to) => farmShiny.move(visible, from, to)}/>}
           </div>
           {batch && line === summary && route?.points.some(p => p.station) &&
             <details className="farm-station-list"><summary>{t('farm.details')}</summary>
@@ -183,7 +188,7 @@ export function FarmPanel({ atlas, route: loaded, records, locate }: { locate: (
       </div>}
       {summary?.previewOnly && <small className="warn-ink">{t(summary.previewReason ?? 'route.previewOnly')}</small>}
       {!batch && route && !route.points[0]?.teleport && <small className="warn-ink">{t('convert.startHere')}</small>}
-      {(invalid || over) && <small className="danger">{t(over ? 'farm.batchLimit' : 'farm.zoneError')}</small>}
+      {over && <small className="danger">{t('farm.batchLimit')}</small>}
       <div className="selection-info">
         {batch && <><span>{t('patrol.checked', { n: order.length })}</span>
           {!!remote.length && <button className="patrol-other" disabled={locked} title={t('patrol.otherMap')}
@@ -200,7 +205,7 @@ export function FarmPanel({ atlas, route: loaded, records, locate }: { locate: (
       </div>
       <div className="job-buttons h-stack">
         {running ? <button className="button stop fill" onClick={emergencyStop}><Square size={13} fill="currentColor"/>{t('task.stop')}</button>
-          : <button className="button primary fill" disabled={disabled || batch && !order.some(id => !held.has(id))}
+          : <button className="button primary fill" disabled={disabled || batch && protect && !order.some(id => !held.has(id))}
             onClick={() => run(() => start(jobs()))}><Play size={14} fill="currentColor"/>{t('farm.run')}</button>}
         <button className="button" disabled={locked} onClick={() => open('axis')}><Swords size={14}/>{t('farm.sharedAxis')}</button>
         <button className="button" disabled={locked} onClick={() => open('general')}><Settings2 size={14}/>{t('farm.general')}</button>

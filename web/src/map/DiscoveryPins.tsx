@@ -31,8 +31,8 @@ export function discoverySymbol(kind: Category, batch = false) {
   return node
 }
 
-export function DiscoveryPins({ map, items, selected, events }: {
-  map: LeafletMap; items: Discovery[]; selected?: number; events: PointEvents
+export function DiscoveryPins({ map, items, selected, events, passive }: {
+  map: LeafletMap; items: Discovery[]; selected?: number; events: PointEvents; passive?: boolean
 }) {
   const relief = useRelief()
   const group = useGroup(map)
@@ -53,24 +53,24 @@ export function DiscoveryPins({ map, items, selected, events }: {
       const title = t(item.kind) + destination + ' · ' + pointLabel(point, relief) + ' · ' + time(item.time, true)
       const marker = pin(group, point, node, '', {
         zIndexOffset: order,
-        interactive: true, keyboard: true, bubblingMouseEvents: false, riseOnHover: true,
+        interactive: !passive, keyboard: !passive, bubblingMouseEvents: false, riseOnHover: !passive,
       }, taken ? 26 : kind === 'special' ? 32 : kind === 'egg' ? 26 : 20)
       toggle.current.set(item.id, focus => {
         marker.setZIndexOffset(focus ? 2400 : order)
         node.classList.toggle('focused', focus)
       })
-      bindPoint(marker, item, title, latest)
+      if (!passive) bindPoint(marker, item, title, latest)
     }
     return () => {
       toggle.current.clear()
       group.clearLayers()
     }
-  }, [items, group, relief])
+  }, [items, group, relief, passive])
   useEffect(() => {
     if (selected == null) return
     const update = toggle.current.get(selected)
     update?.(true)
     return () => update?.(false)
-  }, [items, selected, group, relief])
+  }, [items, selected, group, relief, passive])
   return null
 }

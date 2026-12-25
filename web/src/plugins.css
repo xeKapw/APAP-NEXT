@@ -8,3 +8,6 @@
 .plugin-options details { padding:12px; background:var(--panel); border-radius:12px }
 .plugin-options summary { cursor:pointer; color:var(--green-text) }
 .plugin-options details label { margin-block:8px }
+
+.plugins .plugin-section > h2 { margin: 8px 0 12px; font-size: 14px; color: var(--sub); }
+.plugins .plugin-grid { grid-template-columns: repeat(auto-fill, minmax(min(342px,100%), 1fr)); }

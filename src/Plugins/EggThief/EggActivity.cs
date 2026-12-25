@@ -48,7 +48,7 @@ public sealed class EggActivity : IActivity
     public string Label => _label;
     public string MapId => _atlas.Id;
     private Nest Current => _plan[_index].Nest;
-    private WorldPoint Aim => _stage == Stage.Center ? _leg.Route.Points[_waypoint - 1].Position : Current.At;
+    private WorldPoint Aim => _stage is Stage.Center or Stage.Hover ? _leg.Route.Points[_waypoint - 1].Position : Current.At;
 
     public EggActivity(GameSession game, AtlasInfo atlas, EggStop[] plan, DateTime day, string label,
         string content, Action<EggResult, byte[]?> record, Func<WorldPoint?, EggStop[]> rank)
@@ -143,7 +143,10 @@ public sealed class EggActivity : IActivity
     {
         if (_retries >= 1 || _interactions >= 3) return Miss(run, reason);
         run.Release();
-        run.Stage("egg.retry", $"{Current.Id} {reason}");
+        double? error = (run.Live.Pose ?? _hint) is { } location ? _atlas.DistanceMeters(location, Current.At) : null;
+        int point = _stage == Stage.Travel ? _waypoint + 1 : _waypoint;
+        run.Stage("egg.retry", $"{Current.Id} {reason} stage={_stage} point={point} " +
+            $"lastNestDistance={error:F2} steps={_steps} interactions={_interactions} landings={_landings}");
         _alternate = _leg.Route.Points[0].Teleport.HasValue && _stage == Stage.Travel;
         _retries++;
         Reset(run.NowMs);
@@ -237,6 +240,18 @@ public sealed class EggActivity : IActivity
         if (arrival == Arrival.Approaching) return StepResult.Continue;
         if (arrival == Arrival.Review) return StepResult.Review;
         if (_game.BlockedReason is { } blocked) return run.Unavailable(blocked);
+        // The mount may touch down during the final vertical hold. Recheck on site before another TP.
+        if (arrival == Arrival.Unavailable && run.FailureReason == "nav.flightLost" &&
+            _waypoint == points.Length - 1 && points[^1].Position != Current.At &&
+            run.Live.Spatial is { Flying: false } fix && fix.CapturedMs == frame?.CapturedMs &&
+            _atlas.DistanceMeters(fix.Position, points[^1].Position) <= .65)
+        {
+            _hint = fix.Position;
+            _waypoint++;
+            Settle(fix.Mounted ? Stage.Hover : Stage.Ground, run, fix.Mounted ? 18000 : 20500);
+            run.Stage("egg.align", $"{Current.Id} touchdown={_stage} d={_atlas.DistanceMeters(fix.Position, Current.At):F2}");
+            return StepResult.Continue;
+        }
         if (arrival != Arrival.Confirmed) return Retry(run, run.FailureReason.Length > 0 ? run.FailureReason : "egg.flightFailed");
         _hint = run.Live.Pose;
         _assigned = false;
@@ -291,7 +306,10 @@ public sealed class EggActivity : IActivity
         }
         run.Measure(p, fix.Score, run.Live with { CameraDeg = scene.CameraDeg, HeadingDeg = scene.HeadingDeg });
         _hint = p;
-        var stable = _fine.Stable(p, frame.CapturedMs, _leg.Narrow ? .22 : .35);
+        bool offset = _stage == Stage.Hover && Aim != Current.At;
+        bool offsetDescent = _stage == Stage.Center && _waypoint == _leg.Route.Points.Length - 1 && Aim != Current.At;
+        bool precise = _leg.Narrow || offset || offsetDescent;
+        var stable = _fine.Stable(p, frame.CapturedMs, precise ? .22 : .35);
         if (stable is not { } here) return StepResult.Continue;
         _measured = here;
         double distance = _atlas.DistanceMeters(here, Aim);
@@ -299,7 +317,7 @@ public sealed class EggActivity : IActivity
         bool prompt = ground && distance <= 6 && await _reader.Prompt(frame, token).ConfigureAwait(false);
         var cone = _game.Locator.ReadCamera(frame, scene, p, fix.Score);
         double? camera = cone is { Reliable: true } seen ? seen.Angle : scene.CameraDeg ?? cone?.Angle;
-        double bearing = Geometry.Bearing(here, Aim);
+        double bearing = Geometry.Bearing(here, offset ? Current.At : Aim);
         double? yaw = camera is { } facing ? Geometry.Turn(facing, bearing) : null;
         if (ground && !_groundChecked)
         {
@@ -329,7 +347,7 @@ public sealed class EggActivity : IActivity
             return StepResult.Continue;
         }
         if (!Usable(frame, run)) return StepResult.Continue;
-        if (_stage == Stage.Center && distance <= (_leg.Narrow || _leg.SideEntry ? .65 : 1.1))
+        if (_stage == Stage.Center && distance <= (offsetDescent ? .4 : _leg.Narrow || _leg.SideEntry ? .65 : 1.1))
         {
             _stage = Stage.Travel;
             _deadline = run.NowMs + 85000;
@@ -337,7 +355,7 @@ public sealed class EggActivity : IActivity
         }
         // Re-read the camera after each bounded turn. Neither turn nor walk on a visible prompt.
         if ((_stage == Stage.Hover || ground && _steps == 0) && !perched && _turns < 4 &&
-            distance is >= .18 and <= 1.6 && yaw is { } angle && Math.Abs(angle) > 30 &&
+            (offset ? distance <= .32 : distance is >= .18 and <= 1.6) && yaw is { } angle && Math.Abs(angle) > 30 &&
             (cone is { Reliable: true } || scene.CameraDeg.HasValue) && run.NowMs + 1600 < _deadline)
         {
             _turns++;
@@ -347,12 +365,13 @@ public sealed class EggActivity : IActivity
             run.Stage("egg.align", $"{Current.Id} {_stage} d={distance:F2} yaw={angle:F0} turn={_turns}");
             return StepResult.Continue;
         }
-        bool aligned = _stage == Stage.Hover &&
+        // Offset waypoints already account for dismount drift. Do not shorten this approach a second time.
+        bool aligned = _stage == Stage.Hover && !offset &&
             _fine.AlignedLanding(distance, bearing, camera, scene.HeadingDeg, _leg.Narrow);
-        if (_stage == Stage.Hover && (aligned || distance <= (_leg.Narrow ? .32 : .62) ||
-            !_leg.Narrow && _steps >= 9 && distance <= 1.4))
+        if (_stage == Stage.Hover && (aligned || distance <= (precise ? .32 : .62) || perched && offset && distance <= .4 ||
+            !precise && _steps >= 9 && distance <= 1.4))
         {
-            run.Stage("egg.land", $"{Current.Id} d={distance:F2} bearing={bearing:F0} camera={camera:F0} " +
+            run.Stage("egg.land", $"{Current.Id} d={_atlas.DistanceMeters(here, Current.At):F2} releaseError={distance:F2} bearing={bearing:F0} camera={camera:F0} " +
                 $"heading={scene.HeadingDeg:F0} yaw={yaw:F0} aligned={aligned}");
             Dismount(scene, run);
             return StepResult.Continue;
@@ -360,7 +379,7 @@ public sealed class EggActivity : IActivity
         if (perched) return Retry(run, "egg.unstable");
         // A nearly centred narrow landing may only need a few more short pulses. Keep the
         // original hover deadline and the same landing tolerance.
-        int limit = ground ? 10 : _stage == Stage.Hover && _leg.Narrow && distance <= .65 ? 18 : 14;
+        int limit = ground ? 10 : _stage == Stage.Hover && precise && distance <= .65 ? 18 : 14;
         if (_steps >= limit || ground && distance > (_leg.Narrow ? 2 : 4.5))
             return Retry(run, ground ? "egg.noPrompt" : "egg.unstable");
         if (ground && !_leg.Narrow && _steps >= 6 && !_jumped && distance > .8)
@@ -371,9 +390,9 @@ public sealed class EggActivity : IActivity
             _fine.Clear();
             return StepResult.Continue;
         }
-        var aim = _stage == Stage.Hover && yaw is >= -30 and <= 30 && _steps < 8
+        var aim = _stage == Stage.Hover && !offset && yaw is >= -30 and <= 30 && _steps < 8
             ? _fine.Approach(here, Aim, _leg.Narrow) : Aim;
-        var step = _fine.Step(here, aim, camera, _steps++, _leg.Narrow);
+        var step = _fine.Step(here, aim, camera, _steps++, precise);
         foreach (var key in step.Keys)
             run.Send(new(InputKind.Tap, _game.Settings.Bindings[key], step.Ms));
         _until = run.NowMs + step.Ms + (ground ? 295 : 410);

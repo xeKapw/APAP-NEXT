@@ -1,5 +1,6 @@
 .map-controls .map-divider { width: 21px; height: 1px; margin-block: 1px; background: var(--stroke); }
 .map-controls .cursor-toggle { --cursor-size: 24px; }
+.canvas .map-controls .cursor-toggle > .measured-heading { width: 22px; height: 22px; }
 .map-controls .explore-toggle { position: relative; }
 .map-controls > button[aria-expanded=true] { color: var(--green-text); background: var(--active); }
 .map-controls .explore-toggle b {

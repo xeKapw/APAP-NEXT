@@ -12,8 +12,9 @@ export function BatchCard({ batch, selected, slot, mapId, group, choose }: Props
   const { entries, status, done, failed, partial } = summarize(batch)
   const maps = [...new Set(batch.jobs.map(j => j.mapId).filter(Boolean))]
   const duration = batch.attempts.reduce((sum, a) => sum + a.run.durationMs, 0)
-  const name = entries.length === 1 ? entries[0].job.name || t('task.' + group)
-    : t('history.batch', { name: t('task.' + group), n: entries.length })
+  const title = t(group === 'farm' ? 'task.farm_shiny' : 'task.' + group)
+  const name = entries.length === 1 ? entries[0].job.name || title
+    : t('history.batch', { name: title, n: entries.length })
   const first = entries[0]?.last?.run
   const simple = entries.length === 1 && entries[0].attempts.length <= 1 && entries[0].job.rounds === 1
   return <section className={selected ? 'batch-open' : undefined}>
@@ -55,7 +56,7 @@ export function BatchCard({ batch, selected, slot, mapId, group, choose }: Props
         return <div className="batch-entry" key={job.index}>
           <button className="batch-line" aria-pressed={slot === job.index} onClick={() => choose(job.index)}>
             <span className="fill">
-              <span className="line">{entries.length === 1 ? t('history.progress') : job.name || job.routeId}</span>
+              <span className="line">{entries.length === 1 ? t('history.progress') : job.name || job.routeId || title}</span>
               <small>{[job.rounds > 1 && t('task.roundInfo', { n: last?.round ?? 0, all: job.rounds }),
                 !!run?.goalCount && t('unit.range', { current: Math.min(run.goalCount, run.goalIndex), total: run.goalCount }),
                 !!retries && t('history.retryCount', { n: retries }), run && elapsed(run.durationMs)].filter(Boolean).join(' · ')}</small>

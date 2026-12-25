@@ -51,7 +51,19 @@ internal static partial class Program
         var layers = new GroundLayers(atlas, mesh, overlap, (_, _) => true, _ => false);
         var start = At(0);
         var goal = At(6);
-        Waypoint Station(int x) => new(At(x).X, At(x).Y, Station: new(30, 0, 0, Search: "sweep", Combat: "normal"));
+        Waypoint Station(int x) => new(At(x).X, At(x).Y, Station: new(30, 0, Search: "sweep", Combat: "normal"));
+        bool Free(WorldPoint p) => p == start || p == goal;
+        var retreat = new GroundLayers(atlas, mesh, overlap, (a,b) => Free(a) && Free(b), _ => false);
+        retreat.Target(true, 165.5);
+        retreat.TrackGround(start);
+        retreat.TrackGround(At(2));
+        Check(retreat.ExitZone(At(2), Free, (_,_) => true, default) == start,
+            "an accidental entry retains the last measured safe position");
+        Check(retreat.ExitZone(At(2), Free, (a,b) => b.X >= a.X, default) == goal,
+            "a blocked return searches the connected lower road for another exit");
+        retreat.Target(true, 198.2);
+        Check(retreat.ExitZone(At(2), p => p == goal, (_,_) => true, default) == null,
+            "an exit must not jump from the roof to a disconnected road");
         var pad = new Waypoint(start.X, start.Y, Height: 165.5);
         var picked = new Route("", "test", atlas.Id, atlas.Version, 0, [pad, Station(8), Station(4)],
             Purpose: RoutePurpose.Mixed, FarmVersion: 1);
@@ -63,8 +75,10 @@ internal static partial class Program
         var blocked = new GroundLayers(atlas, mesh, overlap, (a,b) => b != At(3), _ => false);
         var ordered = picked with { Points = [pad, Station(2), Station(3), Station(0)] };
         var near = SpawnRoute.Connect(ordered with { Points = [.. ordered.Points] }, [pad], blocked, 1, default, true);
-        Check(near.Points[1].Position == At(2) && near.Points[2].Position == At(0) && near.Points[3].Position == At(3),
-            "prefer the next accessible habitat without dropping a blocked selection or changing the first");
+        Check(near.Points[1].Position == At(0) && near.Points[2].Position == At(2) && near.Points[3].Position == At(3),
+            "rank from landing even at zero distance and keep a blocked selection visible");
+        Check(!layers.ShareSpawn(At(1), At(2)) && !blocked.ShareSpawn(At(4), At(3)),
+            "stacked floors and exclusion edges prevent sharing a station");
         Check(SpawnRoute.Connect(ordered, [pad], blocked, 1, default).Points[2].Position == At(3),
             "explicit selection order is preserved across a disconnected leg");
         Check(layers.Find(start, goal, 2, null, default, true).SequenceEqual([start, goal]) &&
@@ -82,16 +96,69 @@ internal static partial class Program
             "a fresh landing can select the other surface");
         Check(layers.Find(At(1), goal, 2, null, default, true).Length == 0,
             "an observed roof must not fall through to the single-layer road");
+        Check(layers.Exit(At(1), Station(6), default, out _) == null,
+            "an exposed landing too far below a high bridge cannot be used as a step");
+        var ledge = new LayerGrid(key =>
+        {
+            var tile = Enumerable.Repeat(Array.Empty<Layer>(), Cell.TileSize * Cell.TileSize).ToArray();
+            if (key != default) return tile;
+            tile[0] = [new(1737, 3, 2)];
+            tile[1] = [new(1638, 3, 1), new(1737, 3, 0x100)];
+            tile[2] = [new(1641, 3, 0x101)];
+            tile[3] = [new(1644, 3, 0x100)];
+            return tile;
+        });
+        var recovery = new GroundLayers(atlas, mesh, ledge, (_, _) => true, _ => false);
+        recovery.TrackGround(start);
+        Check(recovery.Exit(start, Station(3), default, out var way) == At(2) && way == "down" &&
+            recovery.CurrentHeight == 173.7 && !recovery.Rejoined(At(1), At(2)),
+            "steer past the overhang without treating an ambiguous XY fix as a landing");
+        Check(recovery.Rejoined(At(2), At(2)) && recovery.Find(At(2), At(3), 0, null, default, true).Length == 2 &&
+            recovery.CurrentHeight == 164.1, "a measured landing reopens the lower route");
+        Check(recovery.Exit(At(2), Station(0), default, out _) == null, "a drop is not a climb");
+        recovery.Target(true, null);
+        recovery.TrackGround(At(3));
+        recovery.TrackGround(start);
+        recovery.Target(false, null);
+        recovery.Observe(start);
+        var straight = Station(0) with { DirectGround = true };
+        Check(!recovery.Matches(Station(0)) && recovery.Matches(straight) &&
+            !recovery.Matches(straight with { Height = 173.7 }),
+            "only a direct walk without a specified floor can finish across a grid gap");
+        Check(recovery.CurrentHeight == 164.4 &&
+            recovery.Exit(start, Station(3), default, out way) == At(2) && way == "rejoin" &&
+            recovery.Exit(start, Station(3), default, out _, At(2)) == null &&
+            recovery.Find(start, At(3), 0, null, default, true).Length > 1 && recovery.EndHeight == 164.4,
+            "retain the last connected ground across a gap during combat");
+        var wall = new GroundLayers(atlas, mesh, ledge, (a,b) => a.X >= At(2).X || b.X < At(2).X, _ => false);
+        wall.TrackGround(start);
+        Check(wall.Exit(start, Station(3), default, out _) == null, "a fence blocks the whole step down");
+        recovery.Target(true, null);
+        recovery.TrackGround(At(3));
+        recovery.TrackGround(At(6));
+        recovery.TrackGround(At(9));
+        Check(recovery.Exit(At(9), Station(1), default, out way) == At(6) && way == "back" &&
+            recovery.Exit(At(6), Station(1), default, out _) == At(3), "consume recorded ground fixes in reverse order");
+        recovery.TrackGround(At(9));
+        recovery.Target(true, null);
+        Check(recovery.Exit(At(9), Station(1), default, out _) == null, "registration forgets old combat positions");
+        Check(MixedRoute.CanBypassGround(picked, 1) && !MixedRoute.CanBypassGround(picked, 0) &&
+            !MixedRoute.CanBypassGround(picked with { Points = [pad, straight, Station(3)] }, 1) &&
+            !MixedRoute.CanBypassGround(picked with { Points = [pad, Station(1), straight] }, 1) &&
+            !MixedRoute.CanBypassGround(picked, 2) &&
+            !MixedRoute.CanBypassGround(picked with { Points = [pad, Station(1), Station(3) with { Travel = Travel.Air }] }, 1) &&
+            !MixedRoute.CanBypassGround(picked with { Points = [pad, Station(1) with { Kind = WaypointKind.Interact }, Station(3)] }, 1),
+            "only intermediate ground stops before another walk can be bypassed");
         var fenced = new GroundLayers(atlas, mesh, overlap,
             (a,b) => !(a.X < At(3).X && b.X >= At(3).X), _ => false);
         Check(fenced.Find(start, goal, 2, null, default, false).Length == 0,
-            "neither a shortcut nor a radius approach can cross a hard fence");
+            "neither a shortcut nor a radius approach can cross an exclusion edge");
         Check(layers.Find(start, goal, 0, [At(3)], default, false).Length == 0,
             "remembered obstructions also block layered edges");
         Check(layers.Find(start, goal, 0, null, default, false).Length == 2 &&
             layers.CurrentHeight == 198.2, "preview does not overwrite the measured layer");
 
-        var area = new CombatArea(new(start.X, start.Y, Station: new(0, 0, 0)), null, start, 20);
+        var area = new CombatArea(new(start.X, start.Y, Station: new(0, 0)), null, start, 20);
         var chase = new CombatGround(new(atlas, mesh, overlap, (_, _) => true, _ => false), layers);
         var dodge = new CombatGround(null, null);
         Check(dodge.DodgeSide(area with { Radius = 2 }, start, 0, 900, out var blockedBy) == null &&
@@ -135,9 +202,8 @@ internal static partial class Program
         Check(walk.Plan(area with { Fences = [gate] }, start, 90, forward, default) == null,
             "a narrow exclusion crossing the only detour closes the path");
         Check(walk.Plan(area with { Radius = 2 }, start, 0, forward, default) == null &&
-            walk.Plan(area with { Point = area.Point with { Station = new(0, 0, 2) } }, start, 0, forward, default) == null &&
-            walk.Plan(area with { Point = area.Point with { Station = new(0, 2, 0) } }, start, 0, forward, default) == null,
-            "leash, hard and soft radius independently constrain an otherwise clear step");
+            walk.Plan(area with { Point = area.Point with { Station = new(0, 2) } }, start, 0, forward, default) == null,
+            "leash and soft radius independently constrain an otherwise clear step");
         walk.Health(90, 100);
         walk.Sent(start, 0, forward, 280);
         walk.Observe(start, 379);

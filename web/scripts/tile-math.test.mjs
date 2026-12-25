@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  atlasOverviewUrl, atlasTileUrl, coverZoom, TILE_CSS_SIZE, TILE_MAX_ZOOM, TILE_MIN_ZOOM, tileZoomRange,
+  atlasOverviewUrl, atlasTileUrl, coverZoom, overviewZoom, TILE_CSS_SIZE, TILE_MAX_ZOOM, TILE_MIN_ZOOM, tileZoomRange,
 } from '../src/map/tileMath.ts'
 
 test('cover leaves no gap and crops only the longer dimension after resize', () => {
@@ -42,4 +42,13 @@ test('tile and overview URLs encode map id, revision, and calibration scale', ()
   )
   const overview = atlasOverviewUrl({ id: 'felis', revision: 'rev9' })
   assert.equal(overview, 'https://atlas.next.invalid/overview.jpg?map=felis&v=rev9')
+})
+
+test('overview includes both edges even for narrow and wide viewports', () => {
+  const atlas = { width: 8192, height: 6144, metersPerPixel: 0.5 }
+  for (const [w, h] of [[390, 790], [1800, 620], [960, 720]]) {
+    const px = atlas.metersPerPixel * 2 ** overviewZoom(atlas, w, h)
+    assert.ok(atlas.width * px <= w && atlas.height * px <= h)
+    assert.ok(overviewZoom(atlas, w, h) < coverZoom(atlas, w, h))
+  }
 })
