@@ -31,7 +31,7 @@ internal sealed partial class Workbench
         bool DeveloperMode,
         string MapId,
         TaskCompletionSource<Diagnostics.MarkResult> Result,
-        string? Failure, long? CachedAge);
+        string? Failure, long? CachedAge, bool CaptureOnDemand = false);
 
     private volatile ShotResult _shot = new(0, null, null);
     private volatile FeedbackMarkResult _feedbackMark = new(0, null, false);
@@ -127,7 +127,7 @@ internal sealed partial class Workbench
 
     internal void MarkAnomaly()
     {
-        if (_shotStop.IsCancellationRequested) return;
+        if (_shotStop.IsCancellationRequested || !_settings.Developer) return;
         int index = Interlocked.Increment(ref _anomalyMarkIndex);
         var now = DateTimeOffset.Now;
         var current = _engine == null ? null : ReadMarkContext();
@@ -142,7 +142,8 @@ internal sealed partial class Workbench
         var device = _device.Status;
         var live = current == null ? null : _device.Acquire();
         long? age = current == null ? Environment.TickCount64 - state.ViewedMs : null;
-        string? failure = current == null ? "engineBusy" : live == null ? "diagnostics.noFrame" : null;
+        bool captureOnDemand = live == null;
+        string? failure = null;
         var after = live == null ? null : ReadMarkContext();
         if (live != null && (after == null || after.State.StartId != state.StartId || after.State.RunId != state.RunId ||
             after.State.Plugin != state.Plugin || after.State.RouteId != state.RouteId || after.MapId != map ||
@@ -160,11 +161,12 @@ internal sealed partial class Workbench
             {
                 live?.Dispose();
                 live = null;
+                captureOnDemand = false;
                 failure ??= "exportBusy";
             }
             var result = new TaskCompletionSource<Diagnostics.MarkResult>(TaskCreationOptions.RunContinuationsAsynchronously);
             if (_anomalyMarks.Writer.TryWrite(new(index, now, device, live, state,
-                _settings.Developer, map, result, failure, age)))
+                _settings.Developer, map, result, failure, age, captureOnDemand)))
             {
                 if (entered) _diagnostics.RegisterMark(state.StartId, result.Task);
                 return;
@@ -192,12 +194,21 @@ internal sealed partial class Workbench
         var cancel = _shotStop.Token;
         await foreach (var item in _anomalyMarks.Reader.ReadAllAsync().ConfigureAwait(false))
         {
-            using var frame = item.Frame;
+            var captured = item.Frame;
+            string? failure = item.Failure;
+            if (captured == null && item.CaptureOnDemand)
+            {
+                try { captured = _device.CaptureOnce(_settings.Device, cancel); }
+                catch (OperationCanceledException) { failure = "cancelled"; }
+                catch (Exception ex) { failure = ex is DataError issue ? issue.Key : ex.GetType().Name; }
+            }
+            using var frame = captured;
             string detail = MarkDetail(item.Index, item.CapturedAt, item.State, item.MapId, item.Device, item.CachedAge);
             if (frame == null)
             {
-                item.Result.SetResult(new(item.Index, detail, null, item.Failure));
-                _log.Add("diagnostics.markFailed", $"{detail} reason={item.Failure}");
+                failure ??= "diagnostics.noFrame";
+                item.Result.SetResult(new(item.Index, detail, null, failure));
+                _log.Add("diagnostics.markFailed", $"{detail} reason={failure}");
                 continue;
             }
             detail += $" capture={frame.CaptureId} frame={frame.Sequence}";

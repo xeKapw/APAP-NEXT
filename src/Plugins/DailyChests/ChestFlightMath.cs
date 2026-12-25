@@ -63,7 +63,7 @@ public sealed record ChestHandoffOptions
     public int PromptBrakeMs { get; init; } = 140;
     public int BrakeSettleMs { get; init; } = 400;
     public int PromptBrakeSettleMs { get; init; } = 220;
-    public int DashMaxMs { get; init; } = 1200;
+    public int DashMaxMs { get; init; } = 1100;
     public int DashPulseMs { get; init; } = 350;
     public double DashSegmentMeters { get; init; } = 3.5;
     public int DashMinSegments { get; init; } = 2;
@@ -82,6 +82,7 @@ public sealed record ChestHandoffOptions
     public int WalkVisualMaxSteps { get; init; } = 6;
     public int WalkVisualMinStepMs { get; init; } = 220;
     public int WalkVisualMaxStepMs { get; init; } = 450;
+    public int WalkVisualBackoffMaxStepMs { get; init; } = 780;
     public int WalkVisualBlindFollowMaxSteps { get; init; } = 1;
     public double WalkBearingFilterMinDistMeters { get; init; } = 2.0;
     public double WalkBearingMaxOffsetDeg { get; init; } = 95.0;
@@ -173,6 +174,7 @@ public sealed record ChestHandoffOptions
             !double.IsFinite(WalkVisualStepDeg) || WalkVisualStepDeg is <= 0 or > 90 ||
             WalkVisualMaxTurns is < 1 or > 16 || WalkVisualMaxSteps is < 1 or > 12 ||
             WalkVisualMinStepMs is < 80 or > 1500 || WalkVisualMaxStepMs < WalkVisualMinStepMs || WalkVisualMaxStepMs > 2000 ||
+            WalkVisualBackoffMaxStepMs < WalkVisualMaxStepMs || WalkVisualBackoffMaxStepMs > 1500 ||
             WalkVisualBlindFollowMaxSteps is < 0 or > 3 ||
             !double.IsFinite(WalkBearingFilterMinDistMeters) || WalkBearingFilterMinDistMeters is < 0.5 or > 8.0 ||
             !double.IsFinite(WalkBearingMaxOffsetDeg) || WalkBearingMaxOffsetDeg is < 45.0 or > 180.0 ||
@@ -484,7 +486,7 @@ public static class ChestFlightMath
 
     public static WalkVisualPlan PlanWalkVisual(
         ChestDetectionBox? box, int scanTurns, int visualSteps, int aimTurns, ChestHandoffOptions options,
-        int blindSteps = 0, double distanceMeters = double.PositiveInfinity)
+        int blindSteps = 0, double distanceMeters = double.PositiveInfinity, bool afterBackoff = false)
     {
         if (box != null)
         {
@@ -494,8 +496,9 @@ public static class ChestFlightMath
             if (Math.Abs(offset) > options.AimToleranceDeg * 1.5 && aimTurns < 3)
                 return new("turn", offset, 0);
             double farFactor = Math.Clamp((0.82 - box.CenterY) / 0.35, 0, 1);
+            int maxStepMs = afterBackoff && visualSteps == 0 ? options.WalkVisualBackoffMaxStepMs : options.WalkVisualMaxStepMs;
             int ms = (int)Math.Round(options.WalkVisualMinStepMs +
-                farFactor * (options.WalkVisualMaxStepMs - options.WalkVisualMinStepMs));
+                farFactor * (maxStepMs - options.WalkVisualMinStepMs));
             return new("forward", 0, ms);
         }
         if (visualSteps > 0 && visualSteps < options.WalkVisualMaxSteps &&
@@ -519,7 +522,7 @@ public static class ChestFlightMath
     {
         if (!double.IsFinite(distanceMeters) || distanceMeters <= options.DashStopRadiusMeters)
             return 0;
-        // Scale down for faster mounts while keeping DashMaxMs (1200ms) as a hard upper cap for all speeds.
+        // Scale down for faster mounts while keeping DashMaxMs (1100ms) as a hard upper cap for all speeds.
         double speedScale = effectiveSpeed is { } s && double.IsFinite(s) && s is > 300 and < 2500
             ? Math.Clamp(900.0 / s, 0.75, 1.0) : 1.0;
         int scaledMaxMs = Math.Clamp((int)Math.Round(options.DashMaxMs * speedScale), 400, options.DashMaxMs);

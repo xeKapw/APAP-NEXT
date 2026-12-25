@@ -42,6 +42,17 @@ internal static partial class Program
         var noSecondBlind = ChestFlightMath.PlanWalkVisual(null, 0, visualSteps: 1, aimTurns: 0, calOpts, blindSteps: 1, distanceMeters: 2.2);
         Check(noSecondBlind.Action == "turn",
             "grounded walk limits blind follow-up to WalkVisualBlindFollowMaxSteps");
+        var farBox = new ChestDetectionBox(0.46, 0.48, 0.08, 0.1, 0.88);
+        var closeBox = new ChestDetectionBox(0.50, 0.80, 0.10, 0.12, 0.90);
+        var normalFarStep = ChestFlightMath.PlanWalkVisual(farBox, 0, visualSteps: 0, aimTurns: 0, calOpts);
+        var backoffFarStep = ChestFlightMath.PlanWalkVisual(farBox, 0, visualSteps: 0, aimTurns: 0, calOpts, afterBackoff: true);
+        var backoffCloseStep = ChestFlightMath.PlanWalkVisual(closeBox, 0, visualSteps: 0, aimTurns: 0, calOpts, afterBackoff: true);
+        var backoffSecondStep = ChestFlightMath.PlanWalkVisual(farBox, 0, visualSteps: 1, aimTurns: 0, calOpts, afterBackoff: true);
+        Check(normalFarStep is { Action: "forward", DurationMs: <= 450 } &&
+              backoffFarStep is { Action: "forward", DurationMs: > 700 and <= 780 } &&
+              backoffCloseStep is { Action: "forward", DurationMs: < 300 } &&
+              backoffSecondStep is { Action: "forward", DurationMs: <= 450 },
+            "backoff visual reopen boosts first far forward W step to clear turn-around and backup gap without overshooting close or follow-up steps");
         Check(ChestFlightMath.IsAboveBottomHud(new ChestDetectionBox(0.57, 0.61, 0.08, 0.1, 0.90), 0.87),
             "normal in-world chest above bottom HUD passes filter");
         Check(!ChestFlightMath.IsAboveBottomHud(new ChestDetectionBox(0.12, 0.92, 0.04, 0.05, 0.77), 0.87),
