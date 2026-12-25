@@ -6,6 +6,13 @@ internal sealed class TeleportWindow(long clickedAt)
     public long ClickedAt { get; } = clickedAt;
     private long? _unknownSince;
     private long? _worldAt;
+    public long? NextCrestAt { get; private set; }
+
+    public void ObserveCrest(long now, bool visible)
+    {
+        NextCrestAt = visible ? now + 1000 : null;
+        if (visible) _unknownSince = null;
+    }
 
     public bool Locating => _worldAt.HasValue;
     public bool Expired(long now) => now - _worldAt >= 60000;
