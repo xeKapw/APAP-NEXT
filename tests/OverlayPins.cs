@@ -46,6 +46,15 @@ internal static partial class Program
         Check(Geometry.AwaitTeleport(100, 1768) && Geometry.AwaitTeleport(100, 3099) &&
             !Geometry.AwaitTeleport(100, 3100), "allow three seconds of captured frames after a teleport click");
         var trip = new TeleportWindow(100);
+        Check(trip.NextCrestAt == null && trip.WaitForLoading(600, false), "observe full scenes until a crest appears");
+        trip.ObserveCrest(900, true);
+        Check(trip.NextCrestAt == 1900, "first crest starts one-second polling");
+        trip.ObserveCrest(1900, true);
+        Check(trip.NextCrestAt == 2900, "continued loading renews only the crest poll");
+        trip.ObserveCrest(2900, false);
+        Check(trip.NextCrestAt == null && trip.WaitForLoading(2900, false) && trip.WaitForLoading(5899, false),
+            "a missed crest resumes full observation immediately with fresh fade tolerance");
+        trip = new TeleportWindow(100);
         Check(trip.WaitForLoading(600, false) && trip.WaitForLoading(1100, true) &&
             trip.WaitForLoading(201000, true) && !trip.Expired(201000), "confirmed loading has no time limit");
         Check(trip.WaitForLoading(202000, false) && trip.WaitForLoading(204999, false) &&

@@ -334,6 +334,21 @@ public sealed partial class GameSession : IDisposable
         }
         // A static window is a valid observation. It cannot confirm a change caused by a later command.
         if (frame.Sequence == _afterFrame && now - _waitUntil < 800) return null;
+        bool crestChecked = false;
+        if (position?.Teleport is { Locating: false, NextCrestAt: long due } loadingTrip)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (now < due || !IsCurrent(frame)) return null;
+            bool visible = _vision.TeleportCrest(frame);
+            loadingTrip.ObserveCrest(now, visible);
+            if (visible)
+            {
+                Interrupt(run, "nav.teleporting");
+                return null;
+            }
+            // Resume full recognition on this same frame, without matching the crest twice.
+            crestChecked = true;
+        }
         seekMap |= readingPin || position?.InMap == true;
         acceptTeleport |= readingPin || position?.AwaitingDetail == true;
         string? target = homeTarget ?? (lookForInteraction ? "ap.interact" : Navigation.Goal ?? (seekMap ? "ap.map" : null));
@@ -360,16 +375,21 @@ public sealed partial class GameSession : IDisposable
             Mounted = scene.Mounted, Flying = scene.Flying });
         if (position?.Teleport is { } trip)
         {
-            bool loading = inTransit && scene.MiniMap == null && scene.Overlay is null or "ap.unknown" &&
-                (scene.Page == "ap.loading" || _vision.TeleportCrest(frame));
+            bool crest = inTransit && !crestChecked && scene.MiniMap == null && scene.Overlay is null or "ap.unknown" &&
+                _vision.TeleportCrest(frame);
+            bool loading = inTransit && (scene.Page == "ap.loading" || crest);
             if (inTransit && scene is { Page: "ap.world", Overlay: null, MiniMap: not null })
                 position.BeginLanding(run, now);
             else if (OverlayRegion.LoadingView(scene.Page, scene.Overlay, scene.MiniMap != null,
                 scene.Hits.ContainsKey("danger"), loading))
             {
                 Interrupt(run, inTransit ? "nav.teleporting" : "nav.landing");
-                if (inTransit && !trip.WaitForLoading(run.NowMs, loading)) BlockedReason = "nav.locationFailed";
-                _waitUntil = run.NowMs + 180;
+                if (crest) trip.ObserveCrest(run.NowMs, true);
+                else
+                {
+                    if (inTransit && !trip.WaitForLoading(run.NowMs, loading)) BlockedReason = "nav.locationFailed";
+                    _waitUntil = run.NowMs + 180;
+                }
                 return null;
             }
         }
