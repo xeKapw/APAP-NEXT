@@ -12,7 +12,8 @@ public sealed record EggStop(Nest Nest, EggLeg Direct, EggLeg? Connection, EggLe
 
 public static class EggPlanner
 {
-    private sealed record Approach(double[][] Via, double? Roof, Dictionary<string, double> Legs, bool Level = false);
+    private sealed record Approach(double[][] Via, double? Roof, Dictionary<string, double> Legs, bool Level = false,
+        double[]? LandingOffsetPx = null);
     private static readonly Dictionary<string, Approach> Baked = Read();
 
     private static Dictionary<string, Approach> Read()
@@ -98,7 +99,8 @@ public static class EggPlanner
         var via = data?.Via ?? [];
         bool side = via.Length != 0;
         WorldPoint At(double[] p) => new(p[0] * atlas.MetersPerPixel, p[1] * atlas.MetersPerPixel);
-        var exterior = side ? At(via[0]) : nest.At;
+        var release = FineApproach.ReleasePoint(atlas, nest.At, data?.LandingOffsetPx);
+        var exterior = side ? At(via[0]) : release;
         bool narrow = mesh.TryGroundHeight(atlas, nest.At, out float floor) && Math.Abs(floor - nest.Z) > 1.8;
         // A roost on a branch or a small rooftop may have no walkable support on one or more sides.
         int support = 0;
@@ -127,7 +129,7 @@ public static class EggPlanner
         WorldPoint? bend = null;
         // Preserve all surveyed roof approaches, including the height change at the outer lip.
         if (!side)
-            (height, bend) = FlightPlanner.LevelCruise(atlas, mesh, start, nest.At,
+            (height, bend) = FlightPlanner.LevelCruise(atlas, mesh, start, release,
                 Math.Max(originZ, nest.Z) + 12, height, data?.Legs.ContainsKey(startId) == true);
         var points = new List<Waypoint>();
         double z = originZ + FlightSpeed.GroundRise, seconds = pin == null ? 4 : 17;
@@ -156,8 +158,8 @@ public static class EggPlanner
         if (data?.Roof is double roof) hover = Math.Min(hover, roof - 3);
         // Stop horizontally before any long descent. The activity checks a precise stationary
         // fix here, then hands the second point at the same XY back to the vertical controller.
-        Add(nest.At, z);
-        Add(nest.At, hover);
+        Add(release, z);
+        Add(release, hover);
         var route = new Route(nest.Id, nest.Name, atlas.Id, atlas.Version, 1, [.. points],
             Flight: true, SpatialVersion: 1) { FlightReference = FlightSpeed.ReferencePanel };
         return new(route.Checked(atlas), originZ, seconds, narrow, side);

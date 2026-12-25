@@ -117,6 +117,12 @@ internal static partial class Program
                 pending.ReviewChange(raw[0] with { Review = "falsePositive" }, toggle: true) == null,
                 "egg.receiptOverrideAndStaleMark");
             var fine = new FineApproach(atlas, true);
+            Check(FineApproach.ReleasePoint(atlas, At(0), null) == At(0) &&
+                FineApproach.ReleasePoint(atlas, At(0), [0, 0]) == At(0), "egg.noDropBias");
+            var drop = FineApproach.ReleasePoint(atlas, At(0), [1.8, 1.8]);
+            Close(Geometry.Bearing(drop, At(0)), 315, "egg.releaseFacesNorthWest");
+            Close(atlas.DistanceMeters(drop, At(0)) - .52,
+                1.8 * Math.Sqrt(2) * atlas.MetersPerPixel / u, "egg.offsetInAtlasPixels");
             Check(fine.AlignedLanding(.74, 168, 163, 160, true) &&
                 fine.AlignedLanding(.77, 3, 355, 358, true), "egg.forwardShift");
             Check(!fine.AlignedLanding(.75, 100, 100, 10, true) &&
