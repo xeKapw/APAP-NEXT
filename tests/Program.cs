@@ -168,14 +168,14 @@ internal static partial class Program
         Check(!BossOutcome.MayReview(0,.01,true,true,false,100), "brief loss excluded");
         Check(!BossOutcome.MayReview(0,.01,false,true,false,1600), "no engagement excluded");
         Check(!BossOutcome.MayReview(1,.5,true,true,false,1800), "ordinary disengagement excluded");
-        var station = new FarmStation(30, 12, 24);
+        var station = new FarmStation(30, 12);
         WorldPoint centerSite = new(100, 100);
         WorldPoint farSite = new(180, 100);
         WorldPoint nearSite = new(135, 100);
         Check(station.ResolveBoss(centerSite, [farSite, nearSite]) == nearSite, "auto includes boundary");
         Check(station.ResolveBoss(centerSite, [farSite]) == null, "auto ignores remote boss");
         Check((station with { Mode = "normal" }).ResolveBoss(centerSite, [centerSite]) == null, "ordinary bypasses boss");
-        var wideAuto = station with { Soft = 65, Hard = 0 };
+        var wideAuto = station with { Soft = 65 };
         Check(wideAuto.ResolveBoss(centerSite, [farSite]) == farSite, "auto expands with radius");
         Check(wideAuto.ResolveBoss(centerSite, [new(181,100)]) == null, "auto ignores beyond radius plus 15");
         var forcedSite = station with { Mode = "boss" };
@@ -183,7 +183,7 @@ internal static partial class Program
         Check(forcedSite.ResolveBoss(centerSite, [farSite]) == farSite, "forced includes 80m boundary");
         Check(forcedSite.ResolveBoss(centerSite, [new(181,100)]) == null, "forced rejects remote site");
         Check(forcedSite.ResolveBoss(centerSite, [farSite,nearSite]) == nearSite, "closest wins");
-        Check((forcedSite with { Soft = 70, Hard = 0 }).ResolveBoss(centerSite, [new(205,100)]) != null, "large radius");
+        Check((forcedSite with { Soft = 70 }).ResolveBoss(centerSite, [new(205,100)]) != null, "large radius");
         TextAndPacks();
         var remaining = new FlowRule("a", "remainingTime", "gt", "3600");
         var fields = new Dictionary<string, OutputField[]> { ["a"] = [OutputField.Remaining, OutputField.Visit] };
@@ -246,6 +246,9 @@ internal static partial class Program
         held.UnionWith(["C", "D"]);
         Check(lines.AllLinesHeld(maps, 1, "farm_shiny", held) && !sequence.Groups[0].AllLinesHeld(maps, 1, "farm_shiny", held),
             "only an exhausted line group stops; explicit waits still run");
+        var unprotected = maps[1] with { FarmSettings = new(FindAction: "off") };
+        Check(!lines.AllLinesHeld([maps[0], unprotected, maps[2]], 1, "farm_shiny", held),
+            "an unprotected step keeps its lines eligible across maps and repeated workflow groups");
         held.Remove("B");
         Check(!lines.AllLinesHeld(maps, 1, "farm_shiny", held), "resolving B makes it eligible again");
         Check(sequence.Passes().Select(p => p.Index).SequenceEqual([0, 0, 2, 0, 0, 2, 2]), "reuse prepared route ranges");

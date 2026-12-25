@@ -63,6 +63,7 @@
 .farm-settings .farm-toggle .switch-field { gap: 10px; }
 .farm-settings .farm-setting, .farm-settings .field { grid-template-columns: max-content minmax(0,1fr); gap: 6px 10px; }
 .farm-settings > :is(.field,.farm-setting) { grid-template-columns: 100px minmax(0,1fr); }
+.farm-settings .farm-encounter small { grid-column: 1/-1; }
 .farm-settings .segments, .farm-settings .segments > button { border-radius: 20px; }
 .farm-settings .segments { background: var(--muted); }
 .farm-settings .segments > button[aria-pressed=true] { box-shadow: 0 1px 3px #132a2420; }

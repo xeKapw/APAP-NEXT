@@ -13,6 +13,9 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     private long _nextBearingLog;
     private readonly MouseCourse _course = new();
     private PathCursor? _path;
+    private string? _groundExit;
+    private WorldPoint? _blockedExit;
+    private int _exitSteps;
     internal FlightTerrain? Terrain { get; set; }
     internal double? FlightZ { get; set; }
     internal bool AllowClimb { get; set; }
@@ -63,12 +66,15 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     public void Reset(bool newTarget = false, bool keepMotion = false, bool keepBearing = false)
     {
         _path = null;
+        _groundExit = null;
         _bypass = false;
         _scanAt = 0;
         _passed = false;
         _drift.Reset(newTarget);
         if (newTarget)
         {
+            _exitSteps = 0;
+            _blockedExit = null;
             _nudged = false;
             _recovery = 0;
             _stuck.Reset();
@@ -182,12 +188,24 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     private void NewPath(WorldPoint p, Waypoint target, RunContext run, CancellationToken token, string reason = "target")
     {
         var goal = target.Position;
+        _groundExit = null;
         var line = planner.Find(p, goal, token, _obstructions, target);
         // A remembered obstacle must not turn a reachable target into a dead end.
         if (line.Length <= 1 && _obstructions.Count != 0) line = planner.Find(p, goal, token, liveTarget: target);
         if (planner.Layers is { } layers)
             run.Log.Add("nav.layerPath", $"#{run.Live.GoalIndex + 1} Z={layers.CurrentHeight:F1}->{layers.EndHeight:F1} nodes={line.Length} reason={reason} distance={p.DistanceTo(goal):F1}m");
-        if (line.Length <= 1 && target.Travel == Travel.Ground)
+        string mode = "zone";
+        bool excluded = target.Travel == Travel.Ground && planner.Excluded(p);
+        if (line.Length <= 1 && target.Travel == Travel.Ground && _exitSteps < 6 &&
+            (excluded ? planner.ExitZone(p, _blockedExit, token) :
+             !target.DirectGround && target.Teleport == null ? planner.Layers?.Exit(p, target, token, out mode, _blockedExit) : null) is { } exit)
+        {
+            _exitSteps++;
+            _groundExit = mode;
+            line = [p, exit];
+            run.Log.Add("nav.groundExit", $"#{run.Live.GoalIndex + 1} {mode} step={_exitSteps} distance={p.DistanceTo(exit):F1}m");
+        }
+        else if (line.Length <= 1 && target.Travel == Travel.Ground)
             run.Log.Add("nav.pathMissing", $"#{run.Live.GoalIndex + 1} ({p.X:F1},{p.Y:F1})->({goal.X:F1},{goal.Y:F1}) layers={planner.Layers != null}");
         _bypass = false;
         _path = line.Length > 1 ? new PathCursor(line) : null;
@@ -224,10 +242,37 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         long now = run.NowMs;
         var goal = target.Position;
         SprintReady = false;
-        planner.Layers?.Observe(p);
+        bool excluded = target.Travel == Travel.Ground && planner.Excluded(p);
+        if (excluded != (_groundExit == "zone"))
+        {
+            Halt(run, false);
+            _path = null;
+            _passed = false;
+            _groundExit = null;
+        }
+        var groundMap = planner.Layers;
+        if (groundMap != null || excluded)
+        {
+            if (_groundExit != null && _path != null)
+            {
+                var exit = _path.Path[1];
+                if ((_groundExit is not ("back" or "zone") && p.DistanceTo(_path.Path[0]) >= .5 && groundMap?.Rejoined(p, exit) == true) ||
+                    p.DistanceTo(exit) < (excluded ? .15 : .5) || !excluded && !planner.Clear(p, exit) ||
+                    Geometry.Distance(p, _path.Path[0], exit) > 1.2 ||
+                    Geometry.Project(p, _path.Path[0], exit) >= 1)
+                {
+                    Halt(run, true);
+                    _path = null;
+                    _groundExit = null;
+                }
+                groundMap?.Observe(p);
+            }
+            else if (_exitSteps > 0 && _path == null) groundMap?.Observe(p);
+            else groundMap?.TrackGround(p);
+        }
         // A spatial pass can become a mandatory stop after a height correction.
         if (target.Kind != WaypointKind.Pass) _passed = false;
-        double distance = p.DistanceTo(goal);
+        double distance = excluded && _path != null ? p.DistanceTo(_path.Path[1]) : p.DistanceTo(goal);
         var flight = target.Travel == Travel.Air && scene.Flying
             ? _flight ??= new FlightProgress() : null;
         if (flight != null) flight.Measure(frame.CapturedMs);
@@ -259,7 +304,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             return DriveResult.Moving;
         }
         double maxStep = 2 + elapsed * Math.Max(_speed, settings.MoveMetersPerSecond) * 2;
-        bool reached = planner.Reaches(target, p, old, maxStep);
+        bool reached = _groundExit == null && planner.Reaches(target, p, old, maxStep);
         bool crossed = reached && target.Kind == WaypointKind.Pass;
         // Keep the measured segment for closely spaced pass points. Never carry it past a stop or bend.
         if (crossed && canContinue && old.HasValue)
@@ -299,11 +344,13 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         }
         double look = Math.Clamp(_speed * 1.7, 4, 22);
         bool walking = !scene.Mounted && !scene.Flying && target.Travel == Travel.Ground;
-        var aim = _path.Aim(p, look, delta, walking && planner.Layers is { } layers ? layers.CanAim :
+        bool direct = target.DirectGround && target.Travel == Travel.Ground;
+        var aim = _groundExit != null ? _path.Path[1] : _path.Aim(p, look, delta, walking && !direct && planner.Layers is { } layers ? layers.CanAim :
             _bypass && Terrain != null && FlightZ.HasValue ? ClearFlightBend : null);
-        bool clear = planner.Layers?.CanAim(p, aim) ?? planner.Clear(p, aim);
+        bool clear = excluded ? planner.ExitSegment(p, aim) : _groundExit != null || direct ? planner.Clear(p, aim) :
+            planner.Layers?.CanAim(p, aim) ?? planner.Clear(p, aim);
         // A lookahead may cut across a pillar. Keep the reachable bend before replanning.
-        if (!clear && planner.Layers is { } ground && ground.CanAim(p, _path.Path[_path.Segment + 1]))
+        if (!clear && !direct && !excluded && planner.Layers is { } ground && ground.CanAim(p, _path.Path[_path.Segment + 1]))
         {
             aim = _path.Path[_path.Segment + 1];
             clear = true;
@@ -443,7 +490,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             return DriveResult.Moving;
         }
 
-        if (settings.TravelSprint && !planned && !precise && !Returning && !_bypass && !Recovering &&
+        if (settings.TravelSprint && !planned && !precise && !Returning && !_bypass && !Recovering && _groundExit == null &&
             Cruising(now) && now - _forwardSince >= 1000 && now - _turnUntil >= 500 &&
             now - _lastProgress < 420 && _travelHeading is double heading &&
             Math.Abs(yaw) <= 6 && Math.Abs(Geometry.Turn(heading, direction)) <= 10)
@@ -455,6 +502,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         // Inside the approach band, let the bounded pulse run until a measured arrival or expiry.
         if (now < _pulseUntil - (precise ? walking ? 100 : 0 : 450)) return DriveResult.Moving;
         double duration = Geometry.PulseSeconds(walking, distance, aim.DistanceTo(p), aim.DistanceTo(goal) < .01, target.Radius, _speed);
+        if (_groundExit != null) duration = Math.Min(.3, duration);
         if (!_moving)
         {
             if (_stuck.Update(p, true, now / 1000d, distance) != StuckSeverity.None)
@@ -487,6 +535,13 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         _drift.Reset(false);
         _stuck.RecoveryCompleted();
         if (Returning) return DriveResult.Blocked;
+        if (_groundExit != null && _path != null)
+        {
+            _blockedExit = _path.Path[1];
+            run.Log.Add("nav.stallDetected", $"exit={_groundExit} step={_exitSteps} reason={reason}");
+            NewPath(p, target, run, token, "exitBlocked");
+            return _path == null ? DriveResult.NoPath : DriveResult.Moving;
+        }
         _recovery++;
         if (flying && MixedFlight && Terrain != null && FlightZ.HasValue && LastClimb == null)
         {

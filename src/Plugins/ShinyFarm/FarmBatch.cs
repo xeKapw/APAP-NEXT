@@ -27,19 +27,21 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
 
     // Lines held for a found special kibo are left out. Their engines are never built.
     private readonly IReadOnlySet<string> _held = journal.OpenLines(Id);
+    private bool Held(Route line) => line.FindAction != "off" && _held.Contains(line.Id);
     private long? _finishedFrame;
     private FarmLine? _line;
     private (WorldPoint Pin, int Slots, bool Restoring)? _healing;
     private int _index = -1, _goals, _finished, _restarts;
     private bool _gaveUp, _worked, _departed;
 
-    public string Label => lines.Count <= 3 ? string.Join(" · ", lines.Select(line => line.Name))
+    public string Label => LineLabel(lines);
+    public static string LineLabel(IReadOnlyList<Route> lines) => lines.Count <= 3 ? string.Join(" · ", lines.Select(line => line.Name))
         : string.Join(" · ", lines.Take(2).Select(line => line.Name)) + " · +" + (lines.Count - 2);
     public string MapId => lines[0].MapId;
     // A line handles its own blocked points, so a batch is never started over as a whole.
     public int RetryLimit => 0;
     /// <summary>Goals of the lines that are not held. A round in which every line is held has nothing to do.</summary>
-    public int Count => lines.Where(line => !_held.Contains(line.Id)).Sum(FarmLine.Goals);
+    public int Count => lines.Where(line => !Held(line)).Sum(FarmLine.Goals);
 
     private string LineDetail(int index) => $"line={lines[index].Id} index={index + 1}/{lines.Count} name={lines[index].Name}";
 
@@ -49,7 +51,7 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
         if (line == null)
         {
             int next = _restarts > 0 || _healing != null ? _index : _index + 1;
-            while (next < lines.Count && _held.Contains(lines[next].Id))
+            while (next < lines.Count && Held(lines[next]))
             {
                 run.Stage("farmShiny.avoided", LineDetail(next));
                 next++;
@@ -64,7 +66,7 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
             run.Update(new(GoalIndex: _goals, CompletedActions: run.Live.CompletedActions, ActiveLine: lines[next].Id));
             run.Stage("farmShiny.lineStart", $"map={MapId} offset={_goals} {LineDetail(next)}");
             var game = session();
-            bool last = run.LastInBatch && !lines.Skip(next + 1).Any(l => !_held.Contains(l.Id));
+            bool last = run.LastInBatch && !lines.Skip(next + 1).Any(l => !Held(l));
             try { line = _line = new FarmLine(lines[next], game, journal, shots, atlas, station, cooldowns, onCleared, _goals, _healing, last); }
             catch { game.Dispose(); throw; }
             _healing = null;
@@ -86,7 +88,7 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
             run.Warn("farmShiny.lineFailed");
         }
         if (result is StepResult.Continue or StepResult.Review) return result;
-        if (result != StepResult.Done)
+        if (result is not (StepResult.Done or StepResult.Partial))
             run.Stage("farmShiny.lineFailed", $"result={result} reached={line.Reached}/{line.Count} {LineDetail(_index)}");
         _restarts = 0;
         _finishedFrame = frame?.Sequence;

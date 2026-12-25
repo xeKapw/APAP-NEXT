@@ -16,7 +16,7 @@ namespace Apap.Desktop;
 internal sealed partial class Workbench : IAsyncDisposable
 {
     private static readonly Version Build = typeof(Workbench).Assembly.GetName().Version!;
-    private static readonly string VersionText = Build.ToString(3);
+    internal static readonly string VersionText = Build.ToString(3);
     private readonly string _root;
     private readonly bool _child;
     private readonly HomeSchedule _homeSchedule = new();
@@ -702,16 +702,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             }
             catch { session.Dispose(); throw; }
         }
-        var queue = jobs.Select(job =>
-        {
-            if (job.StartError != null) return job;
-            if (job.Plugin == EggActivity.Spec.Id) return job with { ReadsJournal = true };
-            bool patrol = job.Plugin == Patrol.Spec.Id;
-            if ((!patrol && job.Plugin != Farm.Spec.Id) || !routes.TryGetValue(job.RouteId, out var route)) return job;
-            var plan = new JobPlan(route.Name, route.MapId, () => JsonSerializer.Serialize(route, JsonFile.Options),
-                patrol, patrol ? PatrolDuration.Key(route) : null);
-            return job with { Plan = plan };
-        }).ToArray();
+        var queue = jobs.Select(job => PrepareHistory(job, routes)).ToArray();
         lock (_control)
         {
             if (_interactive) throw new DataError("session.hideFirst");

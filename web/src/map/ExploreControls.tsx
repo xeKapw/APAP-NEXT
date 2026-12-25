@@ -1,5 +1,5 @@
 import { useRelief } from './TerrainMap'
-import { Layers, X } from 'lucide-react'
+import { Bot, X } from 'lucide-react'
 import { desktop, receive, request, useSnapshot, useTaskActive } from '../bridge'
 import type { Atlas, ExploreOptions } from '../model'
 import { pointLabel, t } from '../text'
@@ -27,8 +27,8 @@ export function ExploreStatus() {
   </span>
 }
 
-export function ExploreControls({ menu, change, atlas, follow }: {
-  menu?: string; change: (key?: 'cursor' | 'explore') => void; atlas?: Atlas; follow: () => void
+export function ExploreControls({ menu, change, atlas, reveal }: {
+  menu?: string; change: (key?: 'cursor' | 'explore') => void; atlas?: Atlas; reveal: () => void
 }) {
   const { home, starting, switchingMap, resources } = useWorkspace()
   const { cursor, item, range } = usePlayer()
@@ -44,20 +44,18 @@ export function ExploreControls({ menu, change, atlas, follow }: {
       const next = await request('explore', { mapId: atlas.id, mode: { ...mode, [key]: enabled } }).catch(resources.handleStartError)
       if (!next) return
       receive(next)
-      if (enabled && key !== 'rotate' && next.explore) follow()
+      if (enabled && key !== 'rotate' && next.explore) reveal()
     })
   }
-  const count = Object.values(mode).filter(Boolean).length
+  const assistant = [t('explore.title'), t('explore.locate'), t('explore.scan'), t('explore.rotate')].join(' · ')
+  const reason = !desktop ? 'shell.desktopOnly' : task ? 'explore.busy' : !atlas ? 'explore.switchMap'
+    : !atlas.hasImage ? 'explore.map' : undefined
   return <>
     <span className="map-divider"/>
-    <button className="icon-button explore-toggle" aria-expanded={menu === 'explore'} aria-pressed={count > 0}
-      aria-label={t('explore.title')} title={t('explore.title')}
-      onClick={() => change(menu === 'explore' ? undefined : 'explore')}>
-      <Layers size={17}/>{count > 0 && <b>{count}</b>}
-    </button>
-    <span className="map-divider"/>
-    <button className="icon-button cursor-toggle" aria-expanded={menu === 'cursor'} aria-pressed={!!item}
-      aria-label={t('map.cursor')} title={item?.name ?? t('map.cursor')}
+    <IconButton icon={Bot} label={t('explore.title')} title={assistant} active={mode.locate || mode.scan || mode.rotate}
+      aria-expanded={menu === 'explore'} onClick={() => change(menu === 'explore' ? undefined : 'explore')}/>
+    <button className="icon-button cursor-toggle" aria-expanded={menu === 'cursor'}
+      aria-label={t('map.cursor')} title={[t('map.cursor'), item?.name].filter(Boolean).join(' · ')}
       onClick={() => change(menu === 'cursor' ? undefined : 'cursor')}>
       <PreviewCursor id={cursor} item={item}/>
     </button>
@@ -66,18 +64,17 @@ export function ExploreControls({ menu, change, atlas, follow }: {
       <div className="caption"><h3>{t('explore.title')}</h3>
         <IconButton icon={X} label={t('common.close')} onClick={() => change()} />
       </div>
-      <Switch label={t('explore.locate')} help={t('explore.locateHelp')} checked={mode.locate}
-        disabled={locked || !atlas?.hasImage} onChange={v => toggle('locate', v)} />
+      <Switch label={t('explore.locate')} help={t(mode.scan ? 'explore.scanLocation' : 'explore.locateHelp')}
+        checked={mode.locate || mode.scan} disabled={locked || !atlas?.hasImage || mode.scan} onChange={v => toggle('locate', v)} />
       <Switch label={t('explore.scan')} help={t('explore.scanHelp')} checked={mode.scan}
         disabled={locked || !atlas?.hasImage} onChange={v => toggle('scan', v)} />
-      <div className="explore-range"><small>{t('explore.coverage')}</small>
-        <Segments<Range> items={ranges} value={range} label={t('explore.coverage')} onChange={range => savePlayer({ range })}/>
-      </div>
       <Switch label={t('explore.rotate')} checked={mode.rotate} disabled={locked}
         help={settings ? t('explore.rotateHelp', { s: settings.switchSeconds, keys: settings.partyKeys }) : t('explore.rotatePreview')}
         onChange={v => toggle('rotate', v)} />
-      <small className="explore-note">{!desktop ? t('shell.desktopOnly') : task ? t('explore.busy') : !atlas?.hasImage ? t('explore.map')
-        : t('explore.hint', { key: settings?.device.stopKey ?? '' })}</small>
+      <div className="explore-range"><small>{t('explore.coverage')}</small>
+        <Segments<Range> items={ranges} value={range} label={t('explore.coverage')} onChange={range => savePlayer({ range })}/>
+      </div>
+      <small className="explore-note">{reason ? t(reason) : t('explore.hint', { key: settings?.device.stopKey ?? '' })}</small>
     </section>}
   </>
 }

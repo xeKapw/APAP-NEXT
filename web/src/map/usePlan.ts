@@ -70,8 +70,7 @@ export function usePlan(route: Route | undefined, revision?: string, row?: Summa
   // pending or a fence is temporarily invalid. Never reuse distance, gaps in
   // altered circuits or action order in the inspector.
   const drawingPlan = useMemo(() => {
-    if (plan || !route || !zoneBase || result?.base !== zoneBase || result.revision !== revision ||
-      route.boundary !== result.route.boundary) return plan
+    if (plan || !route || !zoneBase || result?.base !== zoneBase || result.revision !== revision) return plan
     const circuits = result.plan.circuits?.filter(leg =>
       route.points[leg.from].station?.sweep === result.route.points[leg.from].station?.sweep)
     return { legs: result.plan.legs, distance: 0, circuits }

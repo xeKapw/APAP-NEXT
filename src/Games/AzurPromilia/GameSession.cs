@@ -66,6 +66,7 @@ public sealed partial class GameSession : IDisposable
     internal IReadOnlyList<TextHit> RecheckText(Frame frame, PixelRect area, CancellationToken token) =>
         _vision.RecheckText(frame, area, token);
     private readonly KiboSite[] _teleports;
+    private readonly KiboSite[] _bossStarts;
     private readonly double _metersPerPixel;
 
     internal KiboSite? TeleportAt(WorldPoint point) => _teleports.FirstOrDefault(n =>
@@ -73,7 +74,7 @@ public sealed partial class GameSession : IDisposable
 
     internal FlightTerrain? FlightTerrainFor(AtlasInfo atlas) =>
         NavMesh is { Layers: { } layers } mesh && mesh.MapId == atlas.Id && layers.Matches(atlas)
-            ? new(atlas, mesh, layers, _teleports) : null;
+            ? new(atlas, mesh, layers, _teleports, _bossStarts) : null;
 
     internal double? LaunchGround(WorldPoint here, Waypoint? departure)
     {
@@ -137,6 +138,7 @@ public sealed partial class GameSession : IDisposable
         TargetMap = assets.Atlas.Id;
         NavigationPolicy = navigation;
         _teleports = assets.Teleports;
+        _bossStarts = assets.BossStarts;
         _metersPerPixel = assets.Atlas.MetersPerPixel;
         _device = device;
         _startClient = startClient;

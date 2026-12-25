@@ -80,6 +80,12 @@ internal static partial class Program
             Check(Eligible(Row(9, 3.1, "discovery.suspectEgg")) is [{ Id: "b", Suspect: true }], "egg.suspect");
             var found = new MappedDiscovery(10, reset, "discovery.egg", At(0), id, "patrol", "", null, null, null, null);
             var receipt = new EggResult(reset, id, "a", "", "egg.taken", null, null, 1);
+            var later = receipt with { Time = reset.AddMinutes(1) };
+            Check(EggTargets.Receipts([found], [receipt, later, later with { Time = reset.AddDays(1) },
+                later with { Time = reset.AddMinutes(2), Reason = "egg.skipped" }], catalog, atlas)
+                .Single().Receipt == later, "egg.discoveryLinksLatestSuccessOnSameDay");
+            Check(EggTargets.PreviewHistory(Enumerable.Repeat(later, 101).Append(receipt), DiscoverySnapshot.ScanDay(reset.AddDays(1)),
+                receipt.Id, receipt.Time).Last() == receipt, "egg.discoveryLinkBeyondPreview");
             var results = new[] { receipt, receipt with { Id = "c", Map = "other" },
                 receipt with { Id = "c", Reason = "egg.skipped" } };
             Check(EggTargets.Captured([found, found with { Id = 11, Kind = "discovery.suspectEgg" },

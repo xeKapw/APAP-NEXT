@@ -20,6 +20,11 @@
 .editor-head select, .editor-name .field { flex: 1; }
 .editor-head .actions, .waypoint-row .actions { gap: 0; flex: none; }
 .editor fieldset { padding: 0; margin: 0; min-width: 0; border: 0; }
+.editor fieldset.editor-files {
+  display: grid; grid-template-columns: 1fr 1fr 1.65fr; gap: 5px; padding: 7px var(--section) 0;
+}
+.editor-files .button { height: 29px; padding: 0 4px; gap: 5px; font-size: 12px; white-space: nowrap; }
+.editor-files .button:last-child { color: var(--green-text); }
 .editor .panel-scroll { flex: 1; overflow-anchor: none; }
 .editor .manual-height { grid-column: 1 / -1; font-size: 12px; }
 .manual-height > div { color: var(--green-text); }
@@ -205,6 +210,8 @@
 .tool-guide div svg:last-child { margin-left: auto; }
 .tool-guide small { font-size: 12px; }
 @container (max-width: 390px) {
+  .travel-segment { gap: 8px; }
+  .travel-segment button { padding-inline: 6px; }
   .editor .panel-section, .editor-head, .editor .panel-footer { padding-inline: 8px; }
   .editor .waypoint-body { padding-inline: 7px; }
   .editor .field, .editor input:not([type=checkbox]), .editor select { font-size: 12px; }
@@ -219,6 +226,8 @@
   .point-position, .point-travel { gap: 4px; }
 }
 @container (max-width: 322px) {
+  .travel-segment { gap: 6px; }
+  .travel-segment button { gap: 3px; padding-inline: 4px; }
   .point-position { grid-template-columns: 1.1fr 1.1fr 1fr; }
   .point-flight { grid-template-columns: 1fr 1fr 1.12fr; }
   .station-values:has(> :nth-child(4)) { grid-template-columns: repeat(2, minmax(0,1fr)); }

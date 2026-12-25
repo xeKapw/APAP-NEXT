@@ -65,6 +65,7 @@
     <Compile Include="../src/Games/AzurPromilia/LayerGrid.cs" Link="LayerGrid.cs"/>
     <Compile Include="../src/Games/AzurPromilia/CombatGround.cs" Link="CombatGround.cs"/>
     <Compile Include="../src/Games/AzurPromilia/GroundLayers.cs" Link="GroundLayers.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/GroundLayers.Recovery.cs" Link="GroundLayers.Recovery.cs"/>
     <Compile Include="../src/Games/AzurPromilia/GroundPlanner.cs" Link="GroundPlanner.cs"/>
     <Compile Include="../src/Games/AzurPromilia/TeleportNode.cs" Link="TeleportNode.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Farm/SpawnRoute.cs" Link="Farm/SpawnRoute.cs"/>

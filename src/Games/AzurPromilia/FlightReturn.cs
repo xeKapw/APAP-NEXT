@@ -68,7 +68,8 @@ internal sealed class FlightReturn(GameSession _game, FlightTerrain _terrain, Mo
         _correction.Clear();
     }
 
-    internal bool Measure(WorldPoint here, RunContext run, double? expected = null, bool waitForClear = false)
+    internal bool Measure(WorldPoint here, RunContext run, double? expected = null, bool waitForClear = false,
+        bool initial = false)
     {
         if (_game.Pin is not { } vision || Retained || _terrain.Floor(here) == null)
         {
@@ -80,7 +81,7 @@ internal sealed class FlightReturn(GameSession _game, FlightTerrain _terrain, Mo
         _movement.Reset();
         _game.Scanner?.Reset();
         _game.Navigation.Reset();
-        Pin = new(_game, _terrain, here, TargetZ ?? expected, run.NowMs, vision, waitForClear || Point != null);
+        Pin = new(_game, _terrain, here, TargetZ ?? expected, run.NowMs, vision, waitForClear || Point != null, initial);
         run.Log.Add("nav.pinMeasure", $"point={run.Live.GoalIndex + 1} return={Point != null} XY={here.X:F1},{here.Y:F1} target={TargetZ ?? expected:F2}");
         return true;
     }
@@ -108,7 +109,7 @@ internal sealed class FlightReturn(GameSession _game, FlightTerrain _terrain, Mo
         if (pin.Measured != null) _sample = pin;
         else
         {
-            if (!error) run.Log.Add(pin.Busy ? "nav.pinBusy" : "nav.pinMiss", pin.Progress);
+            if (!error && !pin.Deferred) run.Log.Add(pin.Busy ? "nav.pinBusy" : "nav.pinMiss", pin.Progress);
             _missedReading = Point != null;
         }
         if (scene.Page != "ap.world") _position.Reset(null);

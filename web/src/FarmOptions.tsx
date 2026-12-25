@@ -11,7 +11,7 @@ export function FarmOptions({ r, patch, direct }: { direct?: boolean; r: Row; pa
   const available = routesFor(patrol.routes, 'farm').filter(s => !s.previewOnly)
   const routes = r.farmRoutes ?? (r.route ? [r.route] : [])
   const replace = (ids: string[]) => patch({ farmRoutes: ids, route: ids[0] ?? '' })
-  function field(key: 'soft' | 'hard' | 'dwell' | 'delay' | 'cooldown', initial: number, min: number, max: number) {
+  function field(key: 'soft' | 'dwell' | 'delay' | 'cooldown', initial: number, min: number, max: number) {
     return <label>{t('farm.' + key)}<input type="number" min={min} max={max}
       defaultValue={r[key] ?? initial} onBlur={event => {
         const value = Math.max(min, Math.min(max, Math.trunc(Number(event.target.value))))
@@ -46,7 +46,7 @@ export function FarmOptions({ r, patch, direct }: { direct?: boolean; r: Row; pa
     {ownBattle && !!r.deathRetryCount && <small>{t('farm.deathHelp')}</small>}
     <details><summary>{t('farm.zone')}</summary>
       <p>{t('farm.zoneHelp')}</p>
-      {field('soft',0,0,500)}{field('hard',0,0,500)}
+      {field('soft',0,0,500)}
       <label><input type="checkbox" checked={r.collect ?? (r.smart === undefined)} onChange={() => patch({collect:!r.collect})}/>{t('farm.collect')}</label>
       <small>{t('farm.pickup')}</small>
     </details>

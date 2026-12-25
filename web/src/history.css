@@ -25,6 +25,8 @@
 .record-facts:empty { display: none; }
 .record-facts span + span::before { content: '·'; margin-right: 7px; }
 .record-samples { padding: 11px 16px; border-top: 1px solid var(--stroke); }
+.record-warning { flex: none; padding-block: 7px; color: var(--amber); }
+.record-warning span { overflow-wrap: anywhere; max-height: 3em; overflow: auto; }
 .records footer { font-size: 13px; color: var(--sub); padding-block: 9px; }
 .review-map .review-notice {
   position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); pointer-events: none;

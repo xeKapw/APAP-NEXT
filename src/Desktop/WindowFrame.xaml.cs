@@ -13,10 +13,12 @@ internal partial class WindowFrame : Grid
 {
     private const double Grip = 5;
 
-    internal WindowFrame(Window owner)
+    internal WindowFrame(Window owner, bool childSession)
     {
         InitializeComponent();
         DesktopTheme.ApplyTo(Resources);
+        SessionMode.Text = Program.Text(childSession ? "session.event" : "window.localSession");
+        VersionLabel.Text = Program.Text("unit.version").Replace("{version}", Workbench.VersionText);
         WindowChrome.SetWindowChrome(owner, new WindowChrome
         {
             CaptionHeight = Caption.Height - Grip,

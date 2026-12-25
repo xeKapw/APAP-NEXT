@@ -12,10 +12,25 @@ internal sealed partial class Shell
     private WebView2? _hub;
     private bool _hubReady;
     private string? _hubTheme;
+    private int _hubRadiusPx;
+    private (int Width, int Height, int Radius) _hubClip;
+
+    private void ClipHub(WebView2 view)
+    {
+        if (_hub != view || !view.IsVisible || view.Handle == 0) return;
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(view);
+        int width = (int)Math.Round(view.ActualWidth * dpi.DpiScaleX);
+        int height = (int)Math.Round(view.ActualHeight * dpi.DpiScaleY);
+        var clip = (width, height, _hubRadiusPx);
+        if (clip != _hubClip && width > 0 && height > 0 &&
+            WindowAppearance.RoundChildBottom(view.Handle, width, height, _hubRadiusPx))
+            _hubClip = clip;
+    }
 
     // WebView2 hosts sibling HWNDs. WPF Grid child order alone cannot place one over the other.
     private void ShowHubLayer(WebView2 view)
     {
+        ClipHub(view);
         if (_hub == view && view.IsVisible && view.CoreWebView2 != null &&
             !WindowAppearance.RaiseChild(view.Handle))
             HubEvent(new { type = "error" });
@@ -25,6 +40,7 @@ internal sealed partial class Shell
     {
         var view = _hub;
         _hub = null;
+        _hubClip = default;
         _hubReady = false;
         if (view == null) return;
         if (view.Parent is Grid grid) grid.Children.Remove(view);
@@ -60,17 +76,20 @@ internal sealed partial class Shell
         if (view == null)
         {
             view = _hub = new WebView2 { AllowExternalDrop = false };
+            view.SizeChanged += (_, _) => ClipHub(view);
             view.IsVisibleChanged += (_, e) =>
             {
                 if (e.NewValue is true) ShowHubLayer(view);
             };
             grid.Children.Add(view);
         }
-        // CSS pixels and WPF units can differ even on one display. Both views fill the same grid.
-        double Edge(string key) => Math.Clamp(body.GetProperty(key).GetDouble(), 0, 1);
-        view.Margin = new Thickness(Edge("left") * grid.ActualWidth, Edge("top") * grid.ActualHeight,
-            (1 - Edge("right")) * grid.ActualWidth, (1 - Edge("bottom")) * grid.ActualHeight);
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(grid);
+        int Pixels(string key) => Math.Max(0, body.GetProperty(key).GetInt32());
+        _hubRadiusPx = Pixels("radiusPx");
+        view.Margin = new Thickness(Pixels("leftPx") / dpi.DpiScaleX, Pixels("topPx") / dpi.DpiScaleY,
+            Pixels("rightPx") / dpi.DpiScaleX, Pixels("bottomPx") / dpi.DpiScaleY);
         view.Visibility = Visibility.Visible;
+        ClipHub(view);
         var theme = body.GetProperty("theme").GetRawText();
         if (!first && theme == _hubTheme) return;
         _hubTheme = theme;

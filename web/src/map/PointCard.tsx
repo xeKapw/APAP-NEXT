@@ -14,6 +14,14 @@ import { pickBestEvidence, Profiles, SiteDetail, useKiboDetail } from './KiboDet
 import type { MapItem, PointEvents } from './pointEvents'
 import './pointCard.css'
 
+export function EggReceiptLink({ item, className }: { item: Discovery; className: string }) {
+  const { go, setEggTarget } = useWorkspace()
+  const { mapId, eggNestId: nestId, eggTakenAt: takenAt } = item
+  if (!nestId || !takenAt) return <span className={className}>{t('find.eggThief')}</span>
+  return <button type="button" className={className} title={t('egg.history')}
+    onClick={() => { setEggTarget({ mapId, nestId, takenAt }); go('egg') }}>{t('find.eggThief')}</button>
+}
+
 export function ReviewButtons({ item }: { item: Discovery }) {
   const { reviewDiscovery } = useWorkspace()
   const { busy, run } = useAction()
@@ -162,7 +170,8 @@ export function PointCard({ map, card, items, close, locate }: {
       <div className="finding-kind">
         {found ? <DiscoveryIcon kind={markerType(item)}/> : <i className={siteClass(item)}/>}
         <strong className="fill">{title}</strong>
-        {mark?.review && <span className="tag">{t(mark.eggThief ? 'find.eggThief' : 'find.' + mark.review)}</span>}
+        {mark?.review && (mark.eggThief && expanded ? <EggReceiptLink item={mark} className="tag"/> :
+          <span className="tag">{t(mark.eggThief ? 'find.eggThief' : 'find.' + mark.review)}</span>)}
         {expanded && <IconButton icon={X} label={t('common.close')} onClick={close}/>}
       </div>
       {found ? <DiscoveryPreview item={mark!} expanded={expanded}/> : <SiteDetail site={item} expanded={expanded} locate={locate}/>}

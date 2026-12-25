@@ -68,7 +68,7 @@ public sealed class Positioning(GameSession game)
 
     public WorldPoint Position => _continuity.Position!.Value;
     public bool AwaitingDetail => _needMap && _anchor.HasValue;
-    internal bool Teleported { get; private set; }
+    public bool Teleported { get; private set; }
     internal TeleportRead ReadDetail
     {
         get

@@ -27,7 +27,7 @@ public sealed partial class RunJournal
         long started = DateTimeOffset.Now.ToUnixTimeMilliseconds();
         await EnqueueAsync(db =>
         {
-            var entries = selection.Select((job, index) => new PlannedJob(index, job.RouteId,
+            var entries = selection.Select((job, index) => new PlannedJob(index, job.Lines?.FirstOrDefault() ?? job.RouteId,
                 job.Plan?.Name ?? job.RouteId, job.Plan?.MapId ?? "", job.Rounds)).ToArray();
             foreach (var group in entries.GroupBy(entry => selection[entry.Index].Plugin))
                 Execute(db, "INSERT INTO batches(id,plugin,started,selection) VALUES ($0,$1,$2,$3)",
@@ -70,27 +70,28 @@ public sealed partial class RunJournal
     }
 
     // Page the queue starts first. Runs without a persisted selection have no reliable shared identity.
-    public ResultPage<RunBatch> Batches(int page, int size, string plugin)
+    public ResultPage<RunBatch> Batches(int page, int size, string plugin, string? related = null)
     {
         size = Math.Clamp(size, 1, 50);
         using var db = Open();
         const string source = """
-            SELECT id,started,selection,closed FROM batches WHERE plugin=$0
+            SELECT id,min(started),json_group_array(selection),min(closed) FROM batches
+            WHERE plugin IN ($0,$1) GROUP BY id
             UNION ALL
-            SELECT id,started,NULL,1 FROM runs WHERE plugin=$0 AND batch=0
+            SELECT id,started,NULL,1 FROM runs WHERE plugin IN ($0,$1) AND batch=0
             """;
-        using var count = Query(db, $"SELECT count(*) FROM ({source})", plugin);
+        using var count = Query(db, $"SELECT count(*) FROM ({source})", plugin, related);
         long total = (long)count.ExecuteScalar()!;
-        using var list = Query(db, $"SELECT * FROM ({source}) ORDER BY id DESC LIMIT $1 OFFSET $2",
-            plugin, size, (Math.Max(1, page) - 1L) * size);
+        using var list = Query(db, $"SELECT * FROM ({source}) ORDER BY id DESC LIMIT $2 OFFSET $3",
+            plugin, related, size, (Math.Max(1, page) - 1L) * size);
         using var rows = list.ExecuteReader();
         List<RunBatch> result = [];
         while (rows.Read())
         {
             long id = rows.GetInt64(0);
             bool legacy = rows.IsDBNull(2);
-            string filter = legacy ? "id=$1" : "batch=$1";
-            using var query = Query(db, $"SELECT * FROM {RunsWithCounts} WHERE plugin=$0 AND {filter} ORDER BY id", plugin, id);
+            string filter = legacy ? "id=$2" : "batch=$2";
+            using var query = Query(db, $"SELECT * FROM {RunsWithCounts} WHERE plugin IN ($0,$1) AND {filter} ORDER BY id", plugin, related, id);
             using var reader = query.ExecuteReader();
             List<Attempt> attempts = [];
             while (reader.Read())
@@ -102,7 +103,22 @@ public sealed partial class RunJournal
                 var run = attempts[0].Run;
                 jobs = [new(0, run.RouteId, run.RouteName, run.MapId, 1)];
             }
-            else jobs = JsonSerializer.Deserialize<PlannedJob[]>(rows.GetString(2)) ?? [];
+            else
+            {
+                var selections = JsonSerializer.Deserialize<string[]>(rows.GetString(2)) ?? [];
+                jobs = selections.SelectMany(json => JsonSerializer.Deserialize<PlannedJob[]>(json) ?? [])
+                    .OrderBy(job => job.Index).Select(job =>
+                    {
+                        // Older multi-line queues only recorded the name and map on the attempt.
+                        if (job.MapId.Length > 0 && job.Name.Length > 0) return job;
+                        var run = attempts.LastOrDefault(a => a.Index == job.Index && a.Run.MapId.Length > 0)?.Run;
+                        return run == null ? job : job with
+                        {
+                            MapId = job.MapId.Length > 0 ? job.MapId : run.MapId,
+                            Name = job.Name.Length > 0 ? job.Name : run.RouteName
+                        };
+                    }).ToArray();
+            }
             result.Add(new(id, Local(rows.GetInt64(1)), rows.GetInt32(3), legacy, jobs, attempts));
         }
         return new(total, result);

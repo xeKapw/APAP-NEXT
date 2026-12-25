@@ -25,6 +25,11 @@
 .daily-chests-workspace .dc-chest.done .dc-chest-band { stroke: #0d5c32; }
 .daily-chests-workspace .dc-chest.done .dc-chest-lock { fill: #ecfdf5; stroke: #0d5c32; }
 .daily-chests-workspace .dc-chest.focus svg { transform: scale(1.16); }
+.daily-chests-workspace .chest-record { width: 100%; text-align: left; gap: 10px; align-items: center; }
+.chest-record .route-brief { grid-template-columns: minmax(0,1fr); }
+.chest-record small, .chest-outcome { font-size: 11px; color: var(--sub); }
+.chest-record svg, .chest-outcome:is(.CollectedNormal,.CollectedMimic) { color: var(--green-text); }
+.chest-outcome.Review { color: var(--amber); }
 @media (max-width: 1120px) {
   .daily-chests-workspace .job-buttons .button { padding-inline: 5px; font-size: 12px; }
 }

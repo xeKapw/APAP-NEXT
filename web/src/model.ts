@@ -26,7 +26,7 @@ export type Waypoint = Point & {
   calibrateGround?: boolean
   vertical?: VerticalTarget | null
   station?: {
-    seconds:number; soft:number; hard:number; mode?:string; inner?:Point[]; outer?:Point[]; sweep?:Point[]; laps?:number
+    seconds:number; soft:number; mode?:string; inner?:Point[]; sweep?:Point[]; laps?:number
     bossCampKills?:number; bossRespawnS?:number; bossDailyLimit?:number
     search?: 'sweep' | 'rotate'; combat?: 'normal' | 's'; closedSweep?: boolean
   } | null
@@ -34,6 +34,7 @@ export type Waypoint = Point & {
   radius: number
   layer: number
   travel: 'ground' | 'air'
+  directGround?: boolean
   interaction: string
   teleport?: Point | null
   bossName?: string | null
@@ -66,7 +67,6 @@ export type Route = {
   revision: number
   points: Waypoint[]
   fences: Point[][]
-  boundary?: Point[]
   roads: Point[][]
   loop: boolean
   flight?: boolean
@@ -152,12 +152,13 @@ export type Settings = {
   partyKeys: string
 }
 export type FarmOverrides = Partial<Omit<NonNullable<Route['farmOptions']>, 'rounds'>> & {
+  findAction?: 'off' | 'skip' | 'pause'
   scan?: boolean; refreshSeconds?: number; bossVisit?: string; stationSeconds?: number
 }
 export type Job = {
   sourcePack?: Version
   farmSettings?: FarmOverrides
-  smart?: boolean; soft?: number; hard?: number; collect?: boolean; fightSeconds?: number; axis?: string[]; delay?: number; cooldown?: number; dwell?: number
+  smart?: boolean; soft?: number; collect?: boolean; fightSeconds?: number; axis?: string[]; delay?: number; cooldown?: number; dwell?: number
   deathRetryCount?: number
   targets?: string[]
   plugin: 'egg' | 'farm_shiny' | 'farm' | 'patrol' | 'rewards' | 'mill' | 'hatch' | 'harvest' | 'smelt' | 'daily-chests'
@@ -191,7 +192,10 @@ export type EggPreview = {
     attempts: number; attemptId?: number | null; interactions?: number | null
   } }[]
 }
-export type DailyChestMarker = Point & { done: boolean }
+export type DailyChestMarker = Point & { id: string; done: boolean; record?: {
+  status: 'Empty' | 'CollectedNormal' | 'CollectedMimic' | 'Review' | 'Cancelled'
+  attempts: number; elapsedSeconds: number; recordedAtUtc: string
+} | null }
 export type DailyChestSegment = {
   id: string; title: string; mapId: string; chestCount: number; waypointCount: number
   distanceMeters: number; isCave: boolean; status: 'pending' | 'done' | 'failed'; points: Point[]; chests: DailyChestMarker[]
@@ -359,6 +363,8 @@ export type Discovery = HabitatMatch & {
   unlocated?: boolean
   review?: ReviewState
   eggThief?: boolean
+  eggNestId?: string
+  eggTakenAt?: string
   id: number
   time: string
   kind: string
@@ -448,10 +454,10 @@ export interface Commands {
   applyUpdate: [void, boolean]
   confirmUpdate: [void, boolean]
   hubView: [{ action: 'hide' | 'close' } | { action: 'send'; message: unknown } |
-    { action: 'show'; left: number; top: number; right: number; bottom: number; theme: object }, boolean]
+    { action: 'show'; leftPx: number; topPx: number; rightPx: number; bottomPx: number; radiusPx: number; theme: object }, boolean]
   desktopShortcut: [void, boolean]
   openReleases: [void, boolean]
-  eggPlan: [{ mapId: string; targets?: string[] }, EggPreview]
+  eggPlan: [{ mapId: string; targets?: string[]; nestId?: string; takenAt?: string }, EggPreview]
   eggSkip: [{ runId: number; id: string }, boolean]
   eggPhotos: [{ names: string[] }, Record<string, EggPhoto>]
   eggEvidence: [{ name: string }, string]
@@ -485,7 +491,7 @@ export interface Commands {
   saveRoute: [{ route: Route; asCopy: boolean }, Route]
   deleteRoute: [ById & { baseHash?: string }, boolean]
   suggestCircuit: [{route:Route; index:number}, Point[]]
-  planSpawns: [{ mapId: string; ids: string[]; nearest: boolean; fences: Point[][]; roads: Point[][]; boundary?: Point[]
+  planSpawns: [{ mapId: string; ids: string[]; nearest: boolean; merge: boolean; fences: Point[][]; roads: Point[][]
     travel: 'ground'|'air'|'auto'; patrol: boolean; start: string }, Route]
   flightLayers: [{ route: Route }, FlightBand[]]
   planFlight: [{ route: Route; clearance: number; preserve: boolean; flyOver: boolean },
@@ -511,8 +517,8 @@ export interface Commands {
   stop: [void, Snapshot]
   ping: [void, Snapshot]
   flowLogs: [{ id: string; page: number }, import('./workflowPlan').ModuleLog[]]
-  batches: [PageQuery & { plugin: HistoryGroup | 'farm_shiny' }, PageResult<Batch>]
-  batchPlan: [{ id: number; slot: number }, SavedPlan | null]
+  batches: [PageQuery & { plugin: HistoryGroup | 'farm_shiny'; combined?: boolean }, PageResult<Batch>]
+  batchPlan: [{ id: number; slot: number }, { plans: SavedPlan[]; missing: boolean } | null]
   history: [PageQuery & { plugin?: string }, PageResult<HistoryRow>]
   resetTurn: [void, Snapshot]
   patrolResults: [void, Record<string, boolean>]
@@ -539,6 +545,7 @@ export interface Commands {
   mark: [{ position: Point; detail: string; mapId: string }, Discovery]
   reviewDiscovery: [{ id: number; mapId: string; state: ReviewState }, boolean]
   deleteMark: [{ id: number }, boolean]
+  clearDiscoveries: [{ mapId: string; keys: { id: number; stamp: number }[]; manual: boolean }, number]
   workshop: [{ refresh: boolean }, Work[]]
   playlist: [ById, Job[]]
   workflowResult: [{ result: WorkflowResult; count: number; durationMs: number; sourcePack?: Version; action?: 'exportWorkflow' | 'exportPlaylist' }, boolean]

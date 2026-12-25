@@ -131,11 +131,19 @@ internal sealed partial class Workbench
                 var points = segment.Route.Points.Select(p => p.Position).ToArray();
                 var chests = segment.CheckpointsByWaypointIndex
                     .OrderBy(kv => kv.Key)
-                    .Select(kv => new
+                    .Select(kv =>
                     {
-                        x = kv.Value.ChestPosition.X,
-                        y = kv.Value.ChestPosition.Y,
-                        done = _chestLedger.IsCompletedForCycle(kv.Value.ChestId, cycleDate)
+                        var chest = kv.Value;
+                        var entry = _chestLedger.GetEntry(chest.ChestId, cycleDate);
+                        return new
+                        {
+                            id = chest.ChestId, x = chest.ChestPosition.X, y = chest.ChestPosition.Y,
+                            done = _chestLedger.IsCompletedForCycle(chest.ChestId, cycleDate),
+                            record = entry == null ? null : new
+                            {
+                                status = entry.Status.ToString(), entry.Attempts, entry.ElapsedSeconds, entry.RecordedAtUtc
+                            }
+                        };
                     }).ToArray();
                 double distanceMeters = 0;
                 for (int i = 1; i < points.Length; i++) distanceMeters += atlas.DistanceMeters(points[i - 1], points[i]);

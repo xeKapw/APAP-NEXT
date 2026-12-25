@@ -9,13 +9,13 @@ internal static partial class Program
     private static void SweepMath()
     {
         WorldPoint[] ring = [new(0, 0), new(20, 0), new(20, 20), new(0, 20)];
-        var area = new FarmStation(0, 20, 25, "normal", Sweep: ring, Search: "sweep", Combat: "normal", ClosedSweep: true);
+        var area = new FarmStation(0, 20, "normal", Sweep: ring, Search: "sweep", Combat: "normal", ClosedSweep: true);
         var anchor = new Waypoint(10, 10, Station: area, PointId: "a");
         var narrow = area with { Inner = [new(0, 0), new(30, 0), new(30, 30), new(15, 30), new(15, 8),
             new(12, 8), new(12, 30), new(0, 30)] };
         Check(area.CenterRadius(anchor.Position, 50) == 20 && area.CenterRadius(anchor.Position, 2) == 2 &&
             narrow.CenterRadius(anchor.Position, 20) == 2 &&
-            (area with { Soft = 0, Hard = 0 }).CenterRadius(anchor.Position, 20) == 20,
+            (area with { Soft = 0 }).CenterRadius(anchor.Position, 20) == 20,
             "return tolerance is bounded by the nearest station edge even inside a concavity");
         var route = new Route("id", "test", "map", "1", 1, [anchor], Purpose: RoutePurpose.Mixed, FarmVersion: 1);
         var edge = (anchor with { X = 11.9, Station = narrow, Teleport = ring[0], Actions = [new("takeoff")],

@@ -6,13 +6,14 @@ public sealed record PartySlots(int? Pull = null, int? Entry = null, int? Main =
 public sealed record FarmOverrides(bool? Smart = null, string[]? Axis = null, int Delay = 140,
     System.Text.Json.Nodes.JsonObject? Rotation = null, bool? ShinyAxis = null,
     bool? Scan = null, double RefreshSeconds = 15, int? DeathRetryCount = null,
-    bool? PatrolLanding = null, bool? RequireWorld = null, bool? PauseOnFind = null, double? MinimapScore = null, string? BossVisit = null, int? StationSeconds = null);
+    bool? PatrolLanding = null, bool? RequireWorld = null, bool? PauseOnFind = null, double? MinimapScore = null, string? BossVisit = null, int? StationSeconds = null,
+    string? FindAction = null);
 
 public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, bool Resume = false, string Category = "",
     int Recipe = 0, int Quantity = 1, int[]? Recipes = null, bool PreferHighQuality = false, bool Loop = false, int IntervalSec = 0,
     bool Rescan = false, int FightSeconds = 90, string[]? Axis = null, int Delay = 300,
     int Cooldown = 5, int Dwell = 0,
-    bool Smart = false, int Soft = 0, int Hard = 0, bool Collect = true, int DeathRetryCount = 0,
+    bool Smart = false, int Soft = 0, bool Collect = true, int DeathRetryCount = 0,
     ProductionOrder[]? Orders = null, bool AutoVisit = false, string[]? Lines = null, bool MillUntilEmpty = false,
     PartySlots? Party = null, FarmOverrides? FarmSettings = null, string[]? Targets = null)
 {
@@ -30,7 +31,8 @@ public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, boo
     [System.Text.Json.Serialization.JsonIgnore]
     public bool ReadsJournal { get; init; }
 
-    public bool AllLinesHeld(IReadOnlySet<string> held) => Lines is { Length: > 0 } && Lines.All(held.Contains);
+    public bool AllLinesHeld(IReadOnlySet<string> held) =>
+        FarmSettings?.FindAction != "off" && Lines is { Length: > 0 } && Lines.All(held.Contains);
 
     public bool SkipCompleted(IReadOnlyDictionary<string, bool>? results) =>
         Resume && Plan?.ResumeByRoute == true && results?.GetValueOrDefault(RouteId) == true;

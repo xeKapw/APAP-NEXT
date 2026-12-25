@@ -7,9 +7,8 @@ namespace Apap.Plugins.ShinyFarm;
 
 /// <summary>
 /// One farm line, run as part of a <see cref="FarmBatch"/>. The first point of the route is where its
-/// teleport lands. Every stop after it is cleared of mobs and every pass is flown over. The first
-/// confirmed special kibo ends the line: a picture and a record are kept, and the line is held. A held
-/// line is not run again, in any loop, until its record is resolved as caught or as a false alarm.
+/// teleport lands. Every stop after it is cleared of mobs and every pass is flown over. With protection
+/// enabled, a confirmed find holds the line until resolved or the next game day.
 /// </summary>
 internal sealed class FarmLine : IActivity
 {
@@ -17,11 +16,12 @@ internal sealed class FarmLine : IActivity
     private readonly RunJournal _journal;
     private readonly Route _route;
     private readonly bool _held;
-    private FarmEngine? _engine;
+    private readonly FarmEngine? _engine;
     private readonly MixedLine? _mixed;
     private bool _checked, _missingPicture;
     private Func<bool>? _saveFind;
     private Task<bool>? _saving;
+    private Positioning? _returning;
 
     public string Label => _route.Name;
     public string MapId => _route.MapId;
@@ -49,7 +49,7 @@ internal sealed class FarmLine : IActivity
         _game = game;
         _journal = journal;
         // A held line is skipped every time. Its engine is never built.
-        if (journal.OpenLines(FarmBatch.Id).Contains(route.Id))
+        if (route.FindAction != "off" && journal.OpenLines(FarmBatch.Id).Contains(route.Id))
         {
             _held = true;
             return;
@@ -91,7 +91,9 @@ internal sealed class FarmLine : IActivity
 
     public async ValueTask<StepResult> AdvanceAsync(Frame? frame, RunContext run, CancellationToken cancel)
     {
-        // A review after saving resumes at the next line. Never save or run the held line again.
+        cancel.ThrowIfCancellationRequested();
+        if (_returning != null) return await ReturnAsync(_returning, frame, run, cancel).ConfigureAwait(false);
+        // Continuing a find review advances the batch without reopening this station.
         if (FindSaved) return StepResult.Done;
         if (!_checked)
         {
@@ -133,7 +135,7 @@ internal sealed class FarmLine : IActivity
             case FarmStep.Running:
                 return StepResult.Continue;
             case FarmStep.Review:
-                if (run.Live.Status != "farm.boundary" && !run.Live.Status.StartsWith("nav.returnManual", StringComparison.Ordinal))
+                if (!run.Live.Status.StartsWith("nav.returnManual", StringComparison.Ordinal))
                     run.Status("farmShiny.reviewHud");
                 return StepResult.Review;
             case FarmStep.Shiny:
@@ -147,14 +149,26 @@ internal sealed class FarmLine : IActivity
                 }
                 FindSaved = true;
                 _saveFind = null;
-                run.Stage(run.Live with { Status = "farmShiny.lineHeld" }, _route.Name);
-                if (_mixed != null && _route.FarmOptions?.PauseOnFind == true)
-                {
-                    run.Status("farmShiny.findReview");
-                    return StepResult.Review;
-                }
-                return StepResult.Done;
+                run.Release();
+                run.Stage(run.Live with { Status = "farmShiny.lineHeld", WaitUntilMs = 0, Target = null,
+                    Prediction = null, Rejoin = null }, _route.Name);
+                if (_route.FindAction != "pause") return StepResult.Done;
+                var start = _route.Points[0];
+                if (start.Teleport == null) return ReviewFind(run, "farmShiny.findManual");
+                // Only the teleport owns input from here on. Never run the start's station actions.
+                _game.EndStation();
+                _game.Reset();
+                _returning = new Positioning(_game);
+                _returning.Reset(start.Teleport, departure: start, requireTeleport: true,
+                    landingToleranceM: Math.Max(start.Radius, 24));
+                run.Stage(run.Live with { Status = "farmShiny.findReturn", Target = start.Position }, _route.Name);
+                return StepResult.Continue;
             case FarmStep.Done:
+                if (_mixed is { Skipped: > 0 })
+                {
+                    run.Fail("nav.gap", $"skipped={_mixed.Skipped}");
+                    return StepResult.Partial;
+                }
                 if (_mixed == null) run.Stage("farmShiny.summary", $"{_engine!.SpotsCleared}/{_engine.SpotsSkipped}");
                 else run.Stage("farmShiny.mixedDone", $"{Reached}/{Count}");
                 return StepResult.Done;
@@ -165,11 +179,39 @@ internal sealed class FarmLine : IActivity
         }
     }
 
+    private async ValueTask<StepResult> ReturnAsync(Positioning position, Frame? frame, RunContext run, CancellationToken cancel)
+    {
+        var scene = await _game.ObserveAsync(frame, run, cancel, position: position,
+            inTransit: position.InTransit(run.NowMs)).ConfigureAwait(false);
+        cancel.ThrowIfCancellationRequested();
+        if (_game.BlockedReason is { } blocked)
+            return ReviewFind(run, "farmShiny.findReturnFailed", blocked);
+        if (scene == null || frame == null || !_game.IsCurrent(frame)) return StepResult.Continue;
+        var state = position.Observe(frame, scene, run, cancel);
+        if (state == LocationState.Observing) return StepResult.Continue;
+        return state == LocationState.Measured && position.Teleported
+            ? ReviewFind(run, "farmShiny.findReview")
+            : ReviewFind(run, "farmShiny.findReturnFailed", position.AnchorAttempts);
+    }
+
+    private StepResult ReviewFind(RunContext run, string status, string detail = "")
+    {
+        _returning = null;
+        run.Release();
+        run.Stage(run.Live with { Status = status, Target = null }, detail);
+        return StepResult.Review;
+    }
+
     public void Reset(long releasedAt) => Interrupt(releasedAt, false);
     public void Resume(long releasedAt) => Interrupt(releasedAt, true);
 
     private void Interrupt(long releasedAt, bool resume)
     {
+        if (FindSaved)
+        {
+            _game.Reset();
+            return;
+        }
         _engine?.Interrupt(releasedAt);
         if (_mixed != null) _mixed.Reset(releasedAt, resume);
         else _game.Reset();

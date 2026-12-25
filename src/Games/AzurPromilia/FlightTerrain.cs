@@ -3,7 +3,8 @@ using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Games.AzurPromilia;
 
-internal sealed class FlightTerrain(AtlasInfo atlas, NavMeshPack mesh, LayerGrid grid, KiboSite[]? teleports = null)
+internal sealed class FlightTerrain(AtlasInfo atlas, NavMeshPack mesh, LayerGrid grid,
+    KiboSite[]? teleports = null, KiboSite[]? bossStarts = null)
 {
     private readonly PinSurface _pins = PinSurface.For(atlas.Id, teleports);
     internal double UnitsPerMeter => atlas.UnitsPerMeter;
@@ -106,6 +107,27 @@ internal sealed class FlightTerrain(AtlasInfo atlas, NavMeshPack mesh, LayerGrid
 
     internal double? Floor(WorldPoint p) => grid.At(CellAt(p)) is [{ } first, ..] ? first.Height : null;
 
+    internal double? DepartureOrigin(Waypoint first)
+    {
+        if (first.Teleport is { } pin)
+        {
+            bool boss = !string.IsNullOrWhiteSpace(first.BossName);
+            var sites = boss ? bossStarts : teleports;
+            var site = sites?.FirstOrDefault(s => (!boss || s.Label == first.BossName) &&
+                pin.DistanceTo(new(s.X * atlas.MetersPerPixel, s.Y * atlas.MetersPerPixel)) <= 1);
+            if (site is { Landing: { } pad, LandingAltitude: double z } && double.IsFinite(z))
+            {
+                var at = new WorldPoint(pad.X * atlas.MetersPerPixel, pad.Y * atlas.MetersPerPixel);
+                if (!boss && at.DistanceTo(first.Position) < 2) return Origin(first.Position, z);
+                // A stale boss entry must not discard an unambiguous ground origin.
+                if (boss && atlas.DistanceMeters(at, first.Position) < 2 &&
+                    grid.At(CellAt(first.Position)).Any(l => l.Kind >= 3 && Math.Abs(l.Height - z) <= 2))
+                    return z;
+            }
+        }
+        return Origin(first.Position, null);
+    }
+
     internal double? Origin(WorldPoint p, double? marker)
     {
         var cell = CellAt(p);
@@ -192,7 +214,8 @@ internal sealed class FlightTerrain(AtlasInfo atlas, NavMeshPack mesh, LayerGrid
         return map is { Inliers: >= 10 } && offset is <= 2;
     }
 
-    internal IEnumerable<(WorldPoint Point, Pad Pad, bool InPlace)> PinCandidates(WorldPoint player, double? desired)
+    internal IEnumerable<(WorldPoint Point, Pad Pad, bool InPlace)> PinCandidates(WorldPoint player, double? desired,
+        bool initial = false)
     {
         if (Floor(player) is not { } floor) yield break;
         // A high flag has two possible solutions. Use the plan only to order sites,
@@ -204,10 +227,14 @@ internal sealed class FlightTerrain(AtlasInfo atlas, NavMeshPack mesh, LayerGrid
         var s = SceneAt(player);
         // Rank before spacing and truncation so a roof cannot crowd out a
         // lower reference at the far side of the search area.
-        var nearby = Nearby(s.X, s.Y, 24, 6, PinAt,
-            p => _pins.Level(grid.At(p)) is not { } l || Raised(l.Height));
+        bool Defer(Cell p) => _pins.Level(grid.At(p)) is not { } l || Raised(l.Height);
+        // Without a datum, skip overhead surfaces before testing their full footprint.
+        var nearby = initial
+            ? Nearby(s.X, s.Y, 24, 6, p => Defer(p) ? null : PinAt(p))
+            : Nearby(s.X, s.Y, 24, 6, PinAt, Defer);
         foreach (var pad in nearby.Where(p => !Raised(p.Height)).OrderBy(p => p.Height > floor - 8))
             yield return (World(pad.X, pad.Z), pad, false);
+        if (initial) yield break;
         if (direct != null && Raised(direct.Height)) yield return (player, direct, true);
         foreach (var pad in nearby.Where(p => Raised(p.Height)))
             yield return (World(pad.X, pad.Z), pad, false);

@@ -7,8 +7,9 @@ import { desktop, request } from '../bridge'
 import { localImage, type KiboCatalog, type KiboSite, type KiboSpecies } from '../kibo'
 import { message, pointLabel, t } from '../text'
 import { IconButton } from '../ui'
-import { pin, useGroup } from './Drawing'
+import { mapPanes, pin, useGroup } from './Drawing'
 import { bindPoint, type PointEvents } from './pointEvents'
+import { isTeleport, siteVisible, type Layers } from './mapLayers'
 import './kibo.css'
 
 export function Portrait({ item }: { item: KiboSpecies }) {
@@ -19,7 +20,6 @@ export function Portrait({ item }: { item: KiboSpecies }) {
     : item.name?.slice(0, 1) || '?'}</span>
 }
 
-const kinds = ['special', 'egg', 'boss', 'tp'] as const
 const none: KiboSite[] = []
 
 export function useKibo(mapId?: string, field?: ReturnType<typeof useRelief>) {
@@ -28,9 +28,6 @@ export function useKibo(mapId?: string, field?: ReturnType<typeof useRelief>) {
   const [catalog, setCatalog] = useState<KiboCatalog>()
   const [failure, setFailure] = useState('')
   const [version, setVersion] = useState(0)
-  const [layers, setLayers] = useState({ special: true, egg: true, boss: true, tp: true })
-  const [selected, setSelected] = useState<string[]>([])
-  const [only, isolate] = useState(false)
   useEffect(() => {
     if (!desktop || !mapId) return
     let live = true
@@ -52,22 +49,29 @@ export function useKibo(mapId?: string, field?: ReturnType<typeof useRelief>) {
     return [...byId.values()].sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity)
       || a.name.localeCompare(b.name, 'zh-CN'))
   }, [sites])
+  return { sites, species, failure, ready: !!catalog && catalog.mapId === mapId, retry: () => setVersion(n => n + 1) }
+}
+
+export function useCatalog(data: ReturnType<typeof useKibo>, settings: Layers, page: string) {
+  const [selected, setSelected] = useState<string[]>([])
+  const [only, isolate] = useState(false)
+  useEffect(() => { setSelected([]); isolate(false) }, [page])
   const chosen = useMemo(() => new Set(selected), [selected])
-  const visible = useMemo(() => sites.filter(site => layers[site.kind] &&
-    (!only || !chosen.size || site.species.some(item => chosen.has(item.id)))), [sites, layers, chosen, only])
-  function toggle(kind: KiboSite['kind']) { setLayers(prev => ({ ...prev, [kind]: !prev[kind] })) }
+  const { specialSites, eggSites, tpSites, bossSites } = settings
+  const visible = useMemo(() => data.sites.filter(site => {
+    const match = chosen.size > 0 && site.species.some(item => chosen.has(item.id))
+    return match || (!(only && chosen.size) && siteVisible(site, settings))
+  }), [data.sites, specialSites, eggSites, tpSites, bossSites, chosen, only])
   function pick(ids: string[], on: boolean) {
     setSelected(prev => on ? [...new Set([...prev, ...ids])] : prev.filter(id => !ids.includes(id)))
-    if (on) setLayers(prev => ({ ...prev, special: true }))
   }
-  return { sites, species, chosen, visible, only, isolate, layers, toggle, pick, failure,
-    ready: !!catalog && catalog.mapId === mapId, retry: () => setVersion(n => n + 1) }
+  return { ...data, chosen, visible, only, isolate, pick }
 }
-export type CatalogState = ReturnType<typeof useKibo>
+export type CatalogState = ReturnType<typeof useCatalog>
 
 export function KiboLayers({ data, locate }: { data: CatalogState; locate: (site: KiboSite) => void }) {
   const [search, setSearch] = useState('')
-  const { sites, species, chosen, only, isolate, layers, toggle, pick } = data
+  const { sites, species, chosen, only, isolate, pick } = data
   const query = search.trim().toLowerCase()
   const matches = species.filter(s =>
     [s.name, s.number?.toString().padStart(3, '0'), s.id].some(key => key?.toLowerCase().includes(query)))
@@ -75,28 +79,18 @@ export function KiboLayers({ data, locate }: { data: CatalogState; locate: (site
   function find(item: KiboSpecies) {
     const site = sites.find(s => s.species.some(other => other.id === item.id))
     if (!site) return
-    if (!layers[site.kind]) toggle(site.kind)
     pick([item.id], true)
     locate(site)
   }
   return <div className="kibo-layers">
-    <h3>{t('kibo.catalog')}</h3>
+
     {data.failure ? <button className="link" onClick={data.retry}>{data.failure} · {t('common.retry')}</button>
       : !sites.length ? <small>{t(data.ready ? 'kibo.noSites' : 'common.loading')}</small> : <>
-        {kinds.map(kind => <label key={kind} className="check">
-          <input type="checkbox" checked={layers[kind]} onChange={() => toggle(kind)} />
-          <i className={'site-symbol ' + kind}/><span className="fill">{t('kibo.' + kind)}</span>
-          <small>{sites.filter(s => s.kind === kind).length}</small>
-        </label>)}
-        {layers.boss && <div className="boss-key">{(['world', 'elite', 'minor'] as const).map(tier =>
-          <span key={tier}><i className={'site-symbol boss ' + tier}/>{t(tier === 'world' ? 'kibo.worldBoss' : 'kibo.' + tier)}</span>)}</div>}
-        <details>
-          <summary>{t('kibo.filter')}<small>{t('kibo.activeSearch', { n: chosen.size })}</small></summary>
-          <small>{t('kibo.showIcons')}</small>
           <label className="kibo-search"><Search size={15}/>
             <input value={search} placeholder={t('kibo.search')} aria-label={t('kibo.search')}
               onChange={e => setSearch(e.target.value)}/>
           </label>
+          {(query || chosen.size > 0) && <>
           <div className="caption">
             <label className="check"><input type="checkbox" checked={only} onChange={e => isolate(e.target.checked)}/>
               {t('kibo.only')}</label>
@@ -113,13 +107,14 @@ export function KiboLayers({ data, locate }: { data: CatalogState; locate: (site
               <IconButton icon={Crosshair} label={t('kibo.pick') + ' · ' + item.name} onClick={() => find(item)}/>
             </div>) : <small>{t('kibo.noSpecies')}</small>}</div>
           {!!chosen.size && <button className="link" onClick={() => pick([...chosen], false)}>{t('kibo.clear')}</button>}
-        </details>
+
+          </>}
       </>}
   </div>
 }
 
 export function siteClass(site: KiboSite) {
-  return 'site-symbol ' + site.kind + (site.tier ? ' ' + site.tier : '')
+  return 'site-symbol ' + site.kind + (site.tier ? ' ' + site.tier : '') + (site.kind === 'boss' && isTeleport(site) ? ' teleport' : '')
 }
 
 export function siteGlyph(site: KiboSite, chosen?: Set<string>) {
@@ -140,8 +135,17 @@ export function siteGlyph(site: KiboSite, chosen?: Set<string>) {
   return node
 }
 
-export function KiboSites({ map, data, events, selected, passive = false }: {
-  map: LeafletMap; data: CatalogState; events: PointEvents; selected?: string; passive?: boolean
+export function TeleportSites({ map, events, selected }: { map: LeafletMap; events: PointEvents; selected?: string }) {
+  const relief = useRelief()
+  const data = useMemo(() => ({
+    visible: relief?.starts.filter(isTeleport).map(site => ({ ...site, tier: relief.tiers[site.id] })) ?? none,
+    chosen: new Set<string>(),
+  }), [relief])
+  return <KiboSites map={map} data={data} events={events} selected={selected} pane={mapPanes.features}/>
+}
+
+export function KiboSites({ map, data, events, selected, passive = false, pane = 'markerPane' }: {
+  map: LeafletMap; data: Pick<CatalogState, 'visible' | 'chosen'>; events: PointEvents; selected?: string; passive?: boolean; pane?: string
 }) {
   const group = useGroup(map)
   const action = useRef(events)
@@ -153,13 +157,14 @@ export function KiboSites({ map, data, events, selected, passive = false }: {
       const names = [...new Set(site.species.map(s => s.name))]
       const label = [site.category, names.length ? names.join('、') : site.label, pointLabel(site)].filter(Boolean).join(' · ')
       const marker = pin(group, site, node, '', {
+        pane,
         zIndexOffset: site.kind === 'tp' ? -800 : site.kind === 'boss' ? -950 : -1200, interactive: !passive, keyboard: false, bubblingMouseEvents: false, riseOnHover: !passive,
       }, node.classList.contains('with-portrait') ? 26 : site.kind === 'tp' ? 16 : site.kind === 'boss' ? site.tier === 'minor' ? 12 : 15 : 10)
       nodes.current.set(site.id, node)
       if (!passive) bindPoint(marker, site, label, action)
     }
     return () => { nodes.current.clear(); group.clearLayers() }
-  }, [group, data.visible, data.chosen, passive])
+  }, [group, data.visible, data.chosen, passive, pane])
   useEffect(() => {
     const node = selected ? nodes.current.get(selected) : undefined
     node?.classList.add('picked-site')

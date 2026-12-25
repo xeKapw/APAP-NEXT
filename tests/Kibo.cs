@@ -33,6 +33,10 @@ internal static partial class Program
         Check(refreshed.Rows is [{ Id: 2 }, { Id: 1 }] && refreshed.OverlayPins(new("felis"), true, true,
             DiscoverySnapshot.ScanDay(reset)).Single().Id == 2, "04:00 rescan survives previous collection");
         var farm = b with { Item = b.Item with { Plugin = "farm" } };
+        var cleared = service.Group([a, b with { Cleared = true }, farm with { Item = farm.Item with { Id = 13 } },
+            b with { Item = b.Item with { Id = 12, Time = reset } }]);
+        Check(cleared.Listed.Select(d => d.Id).SequenceEqual([12L, 13L]) && cleared.Rows.Count == 3 &&
+            cleared.IsFirstSighting(1), "clearing a group preserves task evidence, another source and the next scan day");
         var alert = farm with { Item = farm.Item with { Id = 15, Detail = "encounter|3|unknown" } };
         var snapshot = service.Group([a, farm, alert]);
         Check(snapshot.Rows.Count == 3 && !snapshot.Measurements.ContainsKey(15),

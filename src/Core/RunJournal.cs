@@ -72,6 +72,8 @@ public sealed partial class RunJournal : IAsyncDisposable
                 x REAL NOT NULL, y REAL NOT NULL, map TEXT NOT NULL, origin TEXT NOT NULL, note TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS discovery_map_kind_time ON discoveries(map,kind,time);
             CREATE INDEX IF NOT EXISTS discovery_origin ON discoveries(origin);
+            CREATE TABLE IF NOT EXISTS discovery_cleared (
+                id INTEGER PRIMARY KEY REFERENCES discoveries(id) ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS discovery_review (
                 id INTEGER PRIMARY KEY REFERENCES discoveries(id) ON DELETE CASCADE, state TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS discovery_quality (id INTEGER PRIMARY KEY REFERENCES discoveries(id) ON DELETE CASCADE,
@@ -434,8 +436,9 @@ public sealed partial class RunJournal : IAsyncDisposable
             : plugin == null ? Page(RunsWithCounts, page, size, HistoryItem)
             : Page(RunsWithCounts + " WHERE plugin=$0", page, size, HistoryItem, plugin);
 
-    public ResultPage<HistoryRow> OtherHistory(int page, int size, string first, string second) =>
-        Page(RunsWithCounts + " WHERE plugin NOT IN ($0,$1)", page, size, HistoryItem, first, second);
+    public ResultPage<HistoryRow> OtherHistory(int page, int size, params string[] excluded) =>
+        Page(RunsWithCounts + " WHERE plugin NOT IN (SELECT value FROM json_each($0))",
+            page, size, HistoryItem, System.Text.Json.JsonSerializer.Serialize(excluded));
 
     public HistoryRow? LastFinished(string plugin)
     {

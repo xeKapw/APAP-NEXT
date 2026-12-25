@@ -5,7 +5,7 @@ import { applyZones, circuitFill, editableZones, emptyHistory, incomplete, regio
 const center = { x: 3, y: 3 }
 const a = { x: 0, y: 0 }, b = { x: 12, y: 0 }, c = { x: 0, y: 12 }
 const ring = [a, b, c]
-const station = { closedSweep: true, sweep: ring, inner: ring, outer: ring, soft: 20, hard: 30, laps: 2 }
+const station = { closedSweep: true, sweep: ring, inner: ring, soft: 20, laps: 2 }
 const point = { ...center, station }
 const route = { farmVersion: 1, points: [point, point] }
 const change = (index, zone, points) => ({ index, zone, points })
@@ -23,21 +23,11 @@ test('all eligible vertices stay editable with a transit point selected', () => 
   assert.equal(applyZones(line, edits).points[1].station.sweep, ring)
 })
 
-test('one route boundary survives station changes and undo without replacing local or exclusion polygons', () => {
+test('edits to a station leave route exclusions intact', () => {
   const line = { ...route, fences: [ring] }
-  const edge = change(-1, 'boundary', [a, b, c])
-  assert.deepEqual(regionFor(line, 'boundary', 1), regionFor(line, 'boundary', 0))
-  const first = updateZone(line, emptyHistory, edge)
-  const next = updateZone(line, first, change(1, 'inner', [a, c, b]))
-  assert.deepEqual(editableZones(line, 'boundary', next.edits, 1), [edge])
-  const result = applyZones(line, next.edits)
-  assert.equal(result.boundary, edge.points)
-  assert.equal(result.points[1].station.outer, ring)
-  assert.equal(result.fences, line.fences)
-  assert.equal(applyZones(result, [change(-1, 'boundary', [])]).boundary, undefined)
-  assert.deepEqual(restoreZone(next, 'past').history.edits, [edge])
-  assert.equal(restoreZone(first, 'past').index, -1)
-  assert.equal(regionFor({ points: [{ station: {} }] }, 'outer', 0), undefined)
+  const next = updateZone(line, emptyHistory, change(1, 'inner', [a, c, b]))
+  assert.equal(applyZones(line, next.edits).fences, line.fences)
+  assert.deepEqual(restoreZone(next, 'past').history.edits, [])
 })
 
 test('editing uses the planned polygon without turning detours or connectors into search points', () => {
@@ -76,7 +66,7 @@ test('partially drawn zones keep their owner across tool changes, undo and redo'
 })
 
 test('deleting the last vertex clears only that polygon and preserves numeric ranges', () => {
-  for (const key of ['inner', 'outer', 'sweep']) {
+  for (const key of ['inner', 'sweep']) {
     const remove = change(1, key, [])
     assert.equal(incomplete(remove), false)
     const result = applyZones(route, [remove])

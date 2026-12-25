@@ -323,21 +323,36 @@ internal sealed partial class Workbench
             case "dailyChestsPlan": return DailyChestsPlan(body);
             case "flowLogs": return _journal.FlowLogs(body.GetProperty("id").GetGuid(), body.GetProperty("page").GetInt32());
             case "batches":
+                var batchPlugin = ReadString(body, "plugin");
                 return _journal.Batches(body.GetProperty("page").GetInt32(), body.GetProperty("size").GetInt32(),
-                    ReadString(body, "plugin"));
+                    batchPlugin, batchPlugin == Apap.Plugins.Farm.Farm.Spec.Id && body.TryGetProperty("combined", out var combined)
+                        && combined.GetBoolean() ? FarmBatch.Id : null);
             case "batchPlan":
             {
                 var json = _journal.PlanSnapshot(body.GetProperty("id").GetInt64(), body.GetProperty("slot").GetInt32());
                 if (json == null) return null;
-                var route = JsonSerializer.Deserialize<Route>(json, JsonFile.Options) ?? throw new DataError("error.json");
-                return new { route, plan = await PlanPreviewAsync(route, cancel).ConfigureAwait(false) };
+                using var snapshot = JsonDocument.Parse(json);
+                var root = snapshot.RootElement;
+                var entries = root.ValueKind == JsonValueKind.Array ? root.EnumerateArray().ToArray() : [root];
+                List<object> plans = [];
+                foreach (var entry in entries)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    try
+                    {
+                        var route = RouteConversion.ReadLocal(entry);
+                        plans.Add(new { route, plan = await PlanPreviewAsync(route, cancel).ConfigureAwait(false) });
+                    }
+                    catch (Exception e) when (e is DataError or JsonException) { /* Keep the other historical lines. */ }
+                }
+                return new { plans, missing = entries.Length == 0 || plans.Count != entries.Length };
             }
             case "history":
             {
                 int page = body.GetProperty("page").GetInt32(), size = body.GetProperty("size").GetInt32();
                 string? plugin = body.TryGetProperty("plugin", out var filter) ? filter.GetString() : null;
                 return plugin == "other"
-                    ? _journal.OtherHistory(page, size, Patrol.Spec.Id, Apap.Plugins.Farm.Farm.Spec.Id)
+                    ? _journal.OtherHistory(page, size, Patrol.Spec.Id, Apap.Plugins.Farm.Farm.Spec.Id, FarmBatch.Id)
                     : _journal.History(page, size, plugin);
             }
             case "walkHeights":
@@ -405,20 +420,19 @@ internal sealed partial class Workbench
                 string mapId = ReadString(body, "mapId");
                 var ids = Body<string[]>(body.GetProperty("ids"));
                 bool nearest = body.GetProperty("nearest").GetBoolean();
+                bool merge = body.TryGetProperty("merge", out var combine) ? combine.GetBoolean() : nearest;
                 string travel = body.TryGetProperty("travel", out var mode) ? mode.GetString() ?? "auto" : "auto";
                 string? start = body.TryGetProperty("start", out var chosen) ? chosen.GetString() : null;
                 bool patrol = !body.TryGetProperty("patrol", out var sweep) || sweep.GetBoolean();
                 var fences = Body<WorldPoint[][]>(body.GetProperty("fences"));
                 var roads = Body<WorldPoint[][]>(body.GetProperty("roads"));
-                var boundary = body.TryGetProperty("boundary", out var polygon) && polygon.ValueKind != JsonValueKind.Null
-                    ? Body<WorldPoint[]>(polygon) : null;
                 GameAssets assets;
                 KiboMap catalog;
                 await _changes.WaitAsync(cancel).ConfigureAwait(false);
                 try { assets = _library.AssetsFor(mapId); catalog = KiboCatalog(mapId); }
                 finally { _changes.Release(); }
                 return await Task.Run(() => SpawnRoute.Generate(assets.Atlas, assets.NavMesh, catalog,
-                    [.. assets.Teleports, .. assets.BossStarts], ids, nearest, fences, roads, cancel, travel, patrol, start, assets.Terrain, boundary),
+                    [.. assets.Teleports, .. assets.BossStarts], ids, nearest, fences, roads, cancel, travel, patrol, start, assets.Terrain, merge),
                     cancel).ConfigureAwait(false);
             }
             case "suggestCircuit":
@@ -427,7 +441,7 @@ internal sealed partial class Workbench
                 int index = body.GetProperty("index").GetInt32();
                 if ((uint)index >= (uint)route.Points.Length) throw new DataError("route.pointCount");
                 var point = route.Points[index];
-                return route.Purpose == RoutePurpose.Mixed && point.Station is { Soft: 0, Inner: null, Hard: 0, Outer: null }
+                return route.Purpose == RoutePurpose.Mixed && point.Station is { Soft: 0, Inner: null }
                     ? planner.SuggestSpawnCircuit(point, cancel) : planner.SuggestCircuit(point, cancel);
             }
             case "preview":
@@ -631,6 +645,9 @@ internal sealed partial class Workbench
                         ReadString(body, "state"));
                 case "deleteMark":
                     return _journal.DeleteMark(body.GetProperty("id").GetInt64());
+                case "clearDiscoveries":
+                    return _journal.ClearDiscoveries(ReadString(body, "mapId"),
+                        Body<DiscoveryKey[]>(body.GetProperty("keys")), body.GetProperty("manual").GetBoolean());
                 case "resolveLine":
                     return _journal.ResolveLine(body.GetProperty("id").GetInt64(), ReadString(body, "state"));
                 case "forgetLine":

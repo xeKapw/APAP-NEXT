@@ -63,11 +63,7 @@ public sealed partial class TimedFlight : IRouteTravel
         {
             _movement.Terrain = _terrain = terrain;
             _return = new(game, _terrain, _movement, _planner, _position);
-            var first = route.Points[0];
-            var marker = first.Teleport is { } tp && string.IsNullOrWhiteSpace(first.BossName)
-                && game.TeleportAt(tp) is { Landing: { } landing } node && new WorldPoint(landing.X * atlas.MetersPerPixel, landing.Y * atlas.MetersPerPixel).DistanceTo(first.Position) < 2
-                ? node.LandingAltitude : null;
-            _height.Restore(_terrain.Origin(first.Position, marker), 0);
+            _height.Restore(_terrain.DepartureOrigin(route.Points[0]), 0);
         }
         if (originZ.HasValue) _height.Restore(originZ, 0);
         _anchors = route.Points.Where(p => p.Teleport.HasValue).DistinctBy(p => p.Teleport).ToArray();
@@ -180,7 +176,12 @@ public sealed partial class TimedFlight : IRouteTravel
             if (reading is { } panel && _game.Speed.Observe(panel.At, panel.Speed, DateTimeOffset.UtcNow))
                 run.Log.Add("nav.flightSpeed", $"panel={panel.Speed}");
         }
-        if (_return?.Pin != null) return await _return.ReadAltitude(frame, scene, run, token).ConfigureAwait(false);
+        if (_return?.Pin is { } pin)
+        {
+            var reading = await _return.ReadAltitude(frame, scene, run, token).ConfigureAwait(false);
+            if (pin.Deferred) _initialTried = false;
+            return reading;
+        }
 
         if (_lastInteract != 0 && _atDestination && scene.Page == "ap.world" &&
             !scene.Hits.ContainsKey("interact") && run.NowMs - _lastInteract < 4500)

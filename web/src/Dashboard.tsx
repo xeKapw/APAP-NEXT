@@ -50,7 +50,6 @@ export default function Dashboard() {
             {active && snapshot ? <>
               {!snapshot.status.startsWith('nav.returnManual') &&
                 <h2>{t(snapshot.status === 'task.' + snapshot.state && snapshot.plugin ? 'task.' + snapshot.plugin : snapshot.status)}</h2>}
-              <Progress data={snapshot} />
             </> : <>
               <h2>{first ? t('home.selection', { n: checked.length }) : t('home.choose')}</h2>
               {first ? <>
@@ -72,6 +71,7 @@ export default function Dashboard() {
             </button>
             <button className="link" onClick={() => configure('device')}><Settings2 size={15}/>{t('home.configure')}</button>
           </div>
+          {active && snapshot && <Progress data={snapshot} view="home" />}
         </section>
         <Readiness />
       </div>

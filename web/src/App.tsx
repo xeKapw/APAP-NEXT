@@ -1,13 +1,13 @@
 import { utilityKinds } from './workflowPlan'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  Activity, Archive, BookMarked, Boxes, ChevronRight, CircleAlert, CirclePause, Compass, Download, Ellipsis, House, ListOrdered, MapPin,
-  Egg, LayoutGrid, Monitor, Package, Palette, PanelLeftClose, PanelLeftOpen, Play, Puzzle, Settings2, Square, Swords, Waypoints,
+  Archive, BookMarked, Boxes, ChevronRight, CircleAlert, CirclePause, Compass, Download, Ellipsis, House, ListOrdered, Activity, MapPin,
+  Egg, LayoutGrid, Monitor, Package, PanelLeftClose, PanelLeftOpen, Play, Puzzle, Settings, Square, Swords, Waypoints,
 } from 'lucide-react'
 import { desktop, receive, request, syncDialogTheme, useActive, useRunningPlugin, useRunningMap, useSnapshot } from './bridge'
 import { mapName, t } from './text'
 import { emergencyStop, useWorkspace, useWorkspaceState, Workspace, type Page } from './workspace'
-import { IconButton, Loading, Notices, notify, report, ViewBoundary, type Icon } from './ui'
+import { IconButton, Loading, Notices, notify, report, useAction, ViewBoundary, type Icon } from './ui'
 import Dashboard from './Dashboard'
 import { appearanceKey, currentIcon, iconUrl, readAppearance, readColorMode, resolveTheme } from './appearance'
 import { QuickAppearance, type AppearanceProps } from './AppearancePanel'
@@ -31,6 +31,24 @@ function Rail({ folded, toggle, logo }: { folded: boolean; toggle: () => void; l
   const { disabledPlugins: hidden, starting, updateStatus } = useWorkspace()
   const active = useActive() || starting
   const running = useRunningPlugin()
+  const nav = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const node = nav.current
+    if (!node) return
+    const update = () => {
+      node.classList.toggle('more-below', node.scrollTop + node.clientHeight < node.scrollHeight - 2)
+    }
+    const resize = new ResizeObserver(update)
+    resize.observe(node)
+    for (const group of node.children) resize.observe(group)
+    node.addEventListener('scroll', update, { passive: true })
+    const selected = node.querySelector('[aria-current]')?.getBoundingClientRect()
+    const box = node.getBoundingClientRect()
+    if (selected && selected.bottom > box.bottom - 18) node.scrollTop += selected.bottom - box.bottom + 18
+    else if (selected && selected.top < box.top) node.scrollTop += selected.top - box.top
+    update()
+    return () => { resize.disconnect(); node.removeEventListener('scroll', update) }
+  }, [page, historyTab, folded, hidden, running])
   function item(key: Page, label: string, Glyph: Icon, tab?: 'history' | 'discoveries') {
     const name = t('nav.' + label)
     return <button key={label} aria-label={name} title={folded ? name : undefined}
@@ -54,7 +72,7 @@ function Rail({ folded, toggle, logo }: { folded: boolean; toggle: () => void; l
       {!folded && <IconButton className="brand-collapse" icon={PanelLeftClose} onClick={toggle}
         label={t('nav.collapse')} />}
     </div>
-    <nav aria-label={t('nav.title')}>
+    <nav ref={nav} aria-label={t('nav.title')}>
       <div className="rail-group"><span className="group-label">{t('nav.overview')}</span>
         {item('home', 'home', House)}
         {home?.sessionChild && item('session', 'session', Monitor)}
@@ -86,19 +104,17 @@ function Rail({ folded, toggle, logo }: { folded: boolean; toggle: () => void; l
         }}><Download size={15} /><span>{t('update.available')}</span></button>
       </div>}
       <div className="rail-tools">
-        <button title={t(active ? 'task.stopAll' : 'settings.device')} aria-label={t(active ? 'task.stop' : 'nav.launch')}
-          onClick={active ? emergencyStop : () => configure('device')}>
-          {active ? <Square size={13} fill="currentColor" /> : <Play size={15} fill="currentColor" />}
-          <span>{t(active ? 'task.stop' : 'nav.launch')}</span>
-        </button>
-        <button title={t('nav.diagnostics')} aria-current={page === 'diagnostics' ? 'page' : undefined} onClick={() => go('diagnostics')}>
+        {active && <button className="rail-stop" title={t('task.stopAll')} aria-label={t('task.stop')} onClick={emergencyStop}>
+          <Square size={14} fill="currentColor" />
+        </button>}
+        <button title={t('nav.diagnostics')} aria-label={t('nav.logs')} aria-current={page === 'diagnostics' ? 'page' : undefined} onClick={() => go('diagnostics')}>
           <Activity size={16} /><span>{t('nav.logs')}</span>
         </button>
-        <button title={t('nav.settings')} aria-current={page === 'settings' ? 'page' : undefined} onClick={() => go('settings')}>
-          <Settings2 size={16} /><span>{t('nav.settings')}</span>{settingsEdits && <i aria-label={t('settings.unsaved')} />}
+        <button title={t('nav.settings')} aria-label={settingsEdits ? t('nav.settings') + ' · ' + t('settings.unsaved') : t('nav.settings')}
+          aria-current={page === 'settings' ? 'page' : undefined} onClick={() => go('settings')}>
+          <Settings size={16} /><span>{t('nav.settings')}</span>{settingsEdits && <i aria-hidden="true" />}
         </button>
       </div>
-      <span>{home ? t('unit.version', { version: home.version }) : t('shell.preview')}</span>
     </div>
   </aside>
 }
@@ -140,6 +156,8 @@ function Header({ appearance }: { appearance: AppearanceProps }) {
     else notify(t('task.captureFeedbackDone', { path: feedbackMark.file }))
   }, [feedbackMark])
   const active = data?.state === 'running' || data?.state === 'paused'
+  const canStop = active || starting || !!data?.hatchVisit || !!data?.device.heldCount
+  const diagnostics = useAction()
   const paused = data?.state === 'paused'
   let status = !desktop ? 'shell.preview' : data?.device.state || 'shell.connecting'
   if (home?.sessionChild) {
@@ -157,7 +175,7 @@ function Header({ appearance }: { appearance: AppearanceProps }) {
       : status === 'session.waitingGame' || data?.device.windowId ? 'paused' : ''
   return <header className="topbar">
     {page === 'home' ? <div className="home-title">
-      <h1>AzurPromilia-AutoPilot <small>NEXT {home && 'v' + home.version}</small></h1>
+      <h1>AzurPromilia-AutoPilot <small>NEXT</small></h1>
       <p>{t('home.sub')}</p>
     </div> : page === 'resources' || page === 'workshop' ? <>
       <h1>{t('nav.resources')}</h1>
@@ -175,18 +193,15 @@ function Header({ appearance }: { appearance: AppearanceProps }) {
       <Monitor size={16} /><i className={'dot ' + indicator} />
       <span>{t(status)}</span><ChevronRight size={14} />
     </button>}
-    {/* The native session viewer would cover a web popover. */}
-    {page === 'session' || page === 'resources'
-      ? <IconButton icon={Palette} label={t('settings.appearance')} onClick={() => configure('appearance')} />
-      : <QuickAppearance key={page} {...appearance} settings={() => configure('appearance')} />}
-    {(page !== 'home' || active || starting || data?.hatchVisit) && <>
+    {page === 'home' && <QuickAppearance {...appearance} settings={() => configure('appearance')} />}
+    {canStop ? <>
     <div className="divider" />
-    {page !== 'session' && <button className="button compact" disabled={!active} onClick={() => {
+    {active && page !== 'session' && <button className="button compact" onClick={() => {
       void request(paused ? 'resume' : 'pause').then(receive, report)
     }}>
       {paused ? <Play size={16} /> : <CirclePause size={16} />}{t(paused ? 'task.goOn' : 'task.pause')}
     </button>}
-    <button className="button compact stop" disabled={!desktop || (!!data && !active && !starting && !data.hatchVisit && !data.device.windowId && !data.device.heldCount)}
+    <button className="button compact stop" disabled={!desktop}
       onClick={emergencyStop} title={t('task.stopAll')}>
       <Square size={13} fill="currentColor" />{t('task.stop')}
       {home?.sessionChild ? <kbd>F10</kbd> : data?.device.hotkeyReady && home && <kbd>{home.settings.device.stopKey}</kbd>}
@@ -196,7 +211,11 @@ function Header({ appearance }: { appearance: AppearanceProps }) {
       <Archive size={14} />{t('task.captureFeedback')}
       {!home?.sessionChild && <kbd>F11</kbd>}
     </button>
-    </>}
+    </> : <IconButton icon={Archive} label={t('diagnostics.exportLogs')} disabled={!desktop || diagnostics.busy}
+      onClick={() => diagnostics.run(async () => {
+        const result = await request('diagnostics', { images: 0 })
+        if (result) notify(t(result.complete ? 'diagnostics.saved' : 'diagnostics.partial', { path: result.path }))
+      })}/>}
   </header>
 }
 

@@ -45,6 +45,7 @@ public sealed class BattlePlan
     private static readonly string[] Fields = [.. OutputFields, "scan_switch_enabled", "refresh_interval_s", "target_species"];
 
     public static bool Valid(FarmOverrides? settings) => settings == null ||
+        settings.FindAction is null or "skip" or "off" or "pause" &&
         settings.BossVisit is null or "routeVisit" or "oneVisit" or "dailyVisit" &&
         settings.StationSeconds is null or >= 30 and <= 86400 &&
         settings.Delay is >= 40 and <= 5000 && settings.RefreshSeconds is >= 0 and <= 180 &&
@@ -57,7 +58,12 @@ public sealed class BattlePlan
     // Build a private execution copy. The same route can also appear in another job without overrides.
     public static Route Apply(Route route, FarmOverrides? settings)
     {
-        if (settings == null || route.Purpose == RoutePurpose.FarmShiny) return route;
+        if (settings == null) return route;
+        route = route with { FindAction = settings.FindAction ?? (settings.PauseOnFind switch
+        {
+            true => "pause", false => "skip", null => route.FindAction
+        }) };
+        if (route.Purpose == RoutePurpose.FarmShiny) return route;
         if (settings.BossVisit is "dailyVisit" or "oneVisit")
         {
             bool daily = settings.BossVisit == "dailyVisit";

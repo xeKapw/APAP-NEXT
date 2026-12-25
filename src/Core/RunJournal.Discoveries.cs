@@ -1,6 +1,7 @@
 namespace Apap.Core;
 
-public sealed record DiscoveryMeasurement(Discovery Item, int Quality, DiscoveryProof? Proof);
+public sealed record DiscoveryMeasurement(Discovery Item, int Quality, DiscoveryProof? Proof, bool Cleared = false);
+public sealed record DiscoveryKey(long Id, long Stamp);
 public sealed record DiscoveryContext(Discovery Item, long? RunId, string RouteName, string? Track);
 
 public sealed partial class RunJournal
@@ -16,7 +17,8 @@ public sealed partial class RunJournal
         using (var rows = lines.ExecuteReader())
             while (rows.Read()) caught.Add(MarkOrigin(rows.GetString(0), rows.GetString(1), rows.GetInt64(2)));
         using var cmd = Query(db, """
-            SELECT d.id,d.time,d.kind,d.x,d.y,d.map,d.origin,d.note,COALESCE(q.rank,0),p.proof,v.state,r.plugin FROM discoveries d
+            SELECT d.id,d.time,d.kind,d.x,d.y,d.map,d.origin,d.note,COALESCE(q.rank,0),p.proof,v.state,r.plugin,c.id FROM discoveries d
+            LEFT JOIN discovery_cleared c ON c.id=d.id
             LEFT JOIN runs r ON r.id=CAST(substr(d.origin,instr(d.origin,':')+1) AS INTEGER)
               AND instr(d.origin,':')>0 AND (r.map_id=d.map OR r.map_id='')
             LEFT JOIN discovery_quality q ON q.id=d.id LEFT JOIN discovery_proof p ON p.id=d.id
@@ -31,8 +33,34 @@ public sealed partial class RunJournal
                 r.IsDBNull(10) ? null : r.GetString(10), r.IsDBNull(11) ? "" : r.GetString(11));
             if (d.Review == null && caught.Contains(d.Source)) d = d with { Review = Caught };
             var proof = r.IsDBNull(9) ? null : DiscoveryProof.Decode(r.GetString(9));
-            yield return new(d, r.GetInt32(8), proof);
+            yield return new(d, r.GetInt32(8), proof, !r.IsDBNull(12));
         }
+    }
+
+    // Keep the raw evidence and reviews used by deduplication, line holds and task selection.
+    // Match the timestamp too, since SQLite may reuse an id after retention or a manual deletion.
+    public int ClearDiscoveries(string map, DiscoveryKey[] keys, bool manual)
+    {
+        if (keys.Length == 0) return 0;
+        using var db = Open();
+        using var tx = db.BeginTransaction();
+        var action = manual
+            ? "DELETE FROM discoveries WHERE kind='discovery.manual' AND id IN targets"
+            : "INSERT OR IGNORE INTO discovery_cleared SELECT id FROM discoveries WHERE kind<>'discovery.manual' AND id IN targets";
+        using var cmd = Query(db, $"""
+            WITH targets AS (
+              SELECT d.id FROM json_each($0) k JOIN discoveries d ON d.id=json_extract(k.value,'$.Id')
+              WHERE d.map=$1 AND d.time=json_extract(k.value,'$.Stamp')
+            )
+            {action};
+            SELECT changes();
+            """, System.Text.Json.JsonSerializer.Serialize(keys), map);
+        cmd.Transaction = tx;
+        int count = (int)(long)cmd.ExecuteScalar()!;
+        if (count != keys.Length) throw new DataError("find.reviewFailed");
+        tx.Commit();
+        Interlocked.Increment(ref _revision);
+        return count;
     }
 
     public bool ReviewDiscovery(long id, string map, string state)

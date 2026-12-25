@@ -17,6 +17,12 @@ export function coverZoom(atlas: Pick<TileAtlas, 'width' | 'height' | 'metersPer
   return Math.min(TILE_MAX_ZOOM, Math.max(TILE_MIN_ZOOM, Math.log2(ratio / atlas.metersPerPixel)))
 }
 
+export function overviewZoom(atlas: Pick<TileAtlas, 'width' | 'height' | 'metersPerPixel'>, width: number, height: number) {
+  if (width <= 2 || height <= 2) return TILE_MIN_ZOOM
+  const ratio = Math.min((width - 2) / atlas.width, (height - 2) / atlas.height)
+  return Math.min(TILE_MAX_ZOOM, Math.max(TILE_MIN_ZOOM, Math.log2(ratio / atlas.metersPerPixel)))
+}
+
 export function tileZoomRange(atlas: Pick<TileAtlas, 'width' | 'height' | 'metersPerPixel'>) {
   const worldSpan = Math.max(1, Math.max(atlas.width, atlas.height) * atlas.metersPerPixel)
   const minNativeZoom = Math.max(TILE_MIN_ZOOM, Math.min(TILE_MAX_ZOOM, Math.floor(Math.log2(TILE_CSS_SIZE / worldSpan))))

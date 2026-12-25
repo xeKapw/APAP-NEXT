@@ -32,7 +32,7 @@ export function LiveProgress() {
       <button className="link" onClick={() => go('diagnostics')}>{t('nav.logs')}<ChevronRight size={14}/></button>
     </div>
     {review && !manual && <div role="status">{t(data.status)}</div>}
-    <Progress data={data} />
+    <Progress data={data} view={data.plugin === 'patrol' ? 'patrol' : 'full'} />
     <RemainingPatrol data={data} />
     <details><summary>{t('task.currentFrame')}</summary><Frame snapshot={data} /></details>
   </div>
@@ -42,7 +42,7 @@ function Card({ row, index, visible, showing, live, flat, hover }: {
   hover: Hover
   row: Summary; index: number; visible: Summary[]; showing: boolean; live: boolean; flat: boolean
 }) {
-  const { patrol, today, page, enqueue, focusRoute, starting, switchingMap } = useWorkspace()
+  const { patrol, today, page, enqueue, edit, focusRoute, starting, switchingMap } = useWorkspace()
   const { checked, hidden, visibility, move, toggle } = patrol
   const order = checked.findIndex(r => r.id === row.id)
   const selected = order >= 0
@@ -80,7 +80,6 @@ function Card({ row, index, visible, showing, live, flat, hover }: {
         disabled={live || row.previewOnly || starting || switchingMap} onChange={e => {
           const enabled = e.currentTarget.checked
           toggle([row.id], enabled)
-          if (enabled && !live) void focusRoute(row, false).catch(report)
         }} />
       {selected && <i role="img" title={t('patrol.' + state)} aria-label={t('patrol.' + state)} className={'route-state ' + state} />}
     </div>
@@ -96,7 +95,8 @@ function Card({ row, index, visible, showing, live, flat, hover }: {
           <IconButton icon={FolderInput} label={t('wf.append')} disabled={row.previewOnly || !validNumber(patrol.rounds, limits)}
             onClick={() => enqueue(patrol.jobs([row]))} />
           <IconButton icon={invisible ? Eye : EyeOff} label={t(invisible ? 'patrol.show' : 'patrol.hide')}
-            onClick={() => invisible && !selected && !live ? void focusRoute(row).catch(report) : visibility(row.id)} />
+            onClick={() => visibility(row.id)} />
+          <IconButton icon={PencilLine} label={t('nav.editor')} disabled={live || switchingMap} onClick={() => edit(row.id)}/>
         </div>
       </div>
       <div className="route-description">

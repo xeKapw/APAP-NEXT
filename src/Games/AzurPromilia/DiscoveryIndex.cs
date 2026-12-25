@@ -28,6 +28,7 @@ public sealed record DiscoverySnapshot(IReadOnlyList<Discovery> Rows,
         !Unlocated(d)).ToArray();
 
     internal HashSet<long> FirstSightings { get; init; } = [];
+    internal IReadOnlyList<Discovery> Listed { get; init; } = Rows;
     public bool IsFirstSighting(long id) => FirstSightings.Contains(id);
 }
 
@@ -178,6 +179,7 @@ public sealed partial class KiboResources
         var unresolved = new HashSet<long>();
         var days = new Dictionary<(DateTime, string, string, bool), List<List<DiscoveryMeasurement>>>();
         var visible = new List<Discovery>();
+        HashSet<long> cleared = [];
         var first = new HashSet<long>();
         var locations = new Dictionary<long, DiscoveryMeasurement>();
         var views = new Dictionary<(DateTime, string, string, bool), WorldPoint>();
@@ -189,6 +191,7 @@ public sealed partial class KiboResources
                 d.Kind is not ("discovery.egg" or "discovery.special" or SuspectSpecial or SuspectEgg))
             {
                 visible.Add(d);
+                if (obs.Cleared) cleared.Add(d.Id);
                 first.Add(d.Id);
                 continue;
             }
@@ -248,9 +251,15 @@ public sealed partial class KiboResources
             var chosen = group.FirstOrDefault(m => m.Item.Review != null) ??
                 (ConfirmedKind(kind) == null ? null : group.FirstOrDefault(m => !unresolved.Contains(m.Item.Id))) ?? group[0];
             visible.Add(chosen.Item);
+            // A stronger measurement must not bring back a cleared marker from the same game day.
+            if (group.Any(m => m.Cleared)) cleared.Add(chosen.Item.Id);
             if (kind != "discovery.egg") locations[chosen.Item.Id] = chosen;
         }
         var rows = visible.OrderByDescending(x => x.Time).ThenByDescending(x => x.Id).ToArray();
-        return new(Array.AsReadOnly(rows), locations.AsReadOnly()) { FirstSightings = first };
+        return new(Array.AsReadOnly(rows), locations.AsReadOnly())
+        {
+            FirstSightings = first,
+            Listed = cleared.Count == 0 ? rows : rows.Where(r => !cleared.Contains(r.Id)).ToArray()
+        };
     }
 }
