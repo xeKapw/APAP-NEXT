@@ -17,6 +17,19 @@ internal sealed partial class GroundLayers(AtlasInfo atlas, NavMeshPack mesh, La
     internal double? EndHeight => _line.Length > 0 ? Height(_line[^1]) : null;
 
     internal bool CanStand(WorldPoint p) => grid.At(CellAt(p)).Any(l => l.Kind >= 3 && l.Links != 0);
+
+    // A shared search must work in both directions, without guessing a floor
+    // under a bridge or letting a short XY gap hide a detour around a wall.
+    internal bool ShareSpawn(WorldPoint a, WorldPoint b)
+    {
+        if (atlas.DistanceMeters(a, b) > 12 || !clear(a, b)) return false;
+        var from = CellAt(a);
+        var to = CellAt(b);
+        if (grid.At(from) is not [{ Kind: >= 3, Links: not 0 } x] ||
+            grid.At(to) is not [{ Kind: >= 3, Links: not 0 } y] ||
+            Math.Abs(x.Height - y.Height) > 3) return false;
+        return grid.Trace(new(from, 0), to) != null && grid.Trace(new(to, 0), from) != null;
+    }
     private Cell CellAt(WorldPoint p)
     {
         var s = mesh.WorldToScene(atlas, p);
@@ -27,7 +40,11 @@ internal sealed partial class GroundLayers(AtlasInfo atlas, NavMeshPack mesh, La
 
     public void Target(bool reset, double? departure)
     {
-        if (reset) _current = null;
+        if (reset)
+        {
+            _current = null;
+            _trail.Clear();
+        }
         _offBranch = false;
         _departure = departure;
         _avoid = null;
@@ -104,6 +121,8 @@ internal sealed partial class GroundLayers(AtlasInfo atlas, NavMeshPack mesh, La
 
     public bool Matches(Waypoint target)
     {
+        // A hand-drawn XY leg can intentionally span a gap in the floor data.
+        if (target is { DirectGround: true, Travel: Travel.Ground, Height: null }) return true;
         if (_offBranch) return false;
         if (target.Height is not { } h) return true;
         var c = CellAt(target.Position);

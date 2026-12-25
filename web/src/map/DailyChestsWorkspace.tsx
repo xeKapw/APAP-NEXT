@@ -1,23 +1,24 @@
 import { useEffect, useMemo, useState } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import { CircleHelp, Eye, EyeOff, FolderInput, Package, Play, RefreshCw, Square } from 'lucide-react'
-import { request, useRunId, useRunningPlugin, useTaskActive } from '../bridge'
+import { CircleHelp, Eye, EyeOff, FolderInput, History, ListChecks, Package, Play, RefreshCw, Square } from 'lucide-react'
+import { request, useChestProgress, useRunId, useRunningPlugin, useTaskActive } from '../bridge'
 import { DragHandle } from '../DragHandle'
 import { LiveProgress } from './PatrolPanel'
-import type { Atlas, DailyChestSegment, DailyChestsPlan, Job } from '../model'
-import { mapName, t } from '../text'
+import type { Atlas, DailyChestSegment, DailyChestsPlan, Job, Point } from '../model'
+import { elapsed, mapName, t, time } from '../text'
 import { Blank, IconButton, Loading, report, Switch, useAction } from '../ui'
 import { emergencyStop, useWorkspace } from '../workspace'
 import { latLng, mapPanes } from './Drawing'
 import { plannedColor } from '../routeSketch'
 import { replaceSlots } from './routeOrder'
 import { TerrainMap } from './TerrainMap'
-import { useAtlasMap } from './useAtlasMap'
+import { TaskMapControls, useTaskMap } from './TaskMap'
 import './canvas.css'
 import './workspace.css'
 import './patrol.css'
 import './dailyChests.css'
+import { chestRecords } from './chestRecords'
 
 const keyOf = (s: DailyChestSegment) => JSON.stringify([s.mapId, s.id])
 const statusKey = { pending: 'patrol.pending', done: 'patrol.success', failed: 'patrol.failure' }
@@ -42,8 +43,12 @@ function takeoffIcon(highlight: boolean) {
   })
 }
 
-function ChestMap({ atlas, lines, focus }: { atlas?: Atlas; lines: DailyChestSegment[]; focus: string }) {
-  const { map, box, coords } = useAtlasMap(atlas, true)
+function ChestMap({ atlas, lines, focus, request, recordId, changeMap }: {
+  request?: Point[]; atlas?: Atlas; lines: DailyChestSegment[]; focus: string; recordId?: string; changeMap: (id: string) => void
+}) {
+  const view = useTaskMap(atlas, 'chest')
+  const { map, box, prefs: { layers } } = view
+  const target = lines.find(s => keyOf(s) === focus) ?? lines[0]
   useEffect(() => {
     if (!map) return
     map.boxZoom.disable()
@@ -55,7 +60,7 @@ function ChestMap({ atlas, lines, focus }: { atlas?: Atlas; lines: DailyChestSeg
       const highlight = keyOf(segment) === focus
       const coordsList = segment.points.map(latLng)
       const pane = highlight ? mapPanes.highlight : mapPanes.route
-      if (coordsList.length > 1) {
+      if (layers.path && coordsList.length > 1) {
         L.polyline(coordsList, {
           pane, interactive: false, color: '#0d2233',
           weight: highlight ? 7 : 5.5, opacity: highlight ? .48 : .32,
@@ -67,27 +72,29 @@ function ChestMap({ atlas, lines, focus }: { atlas?: Atlas; lines: DailyChestSeg
           lineCap: 'round', lineJoin: 'round',
         }).addTo(group)
       }
-      if (coordsList.length > 0)
+      if (layers.points && coordsList.length > 0)
         L.marker(coordsList[0], { pane, icon: takeoffIcon(highlight), interactive: false }).addTo(group)
-      for (let i = 1; i < coordsList.length; i++) {
+      if (layers.points) for (let i = 1; i < coordsList.length; i++) {
         L.circleMarker(coordsList[i], {
           pane, radius: highlight ? 3.8 : 3.2, interactive: false,
           color: '#ffffff', weight: 1.4, opacity: highlight ? 1 : .9,
           fillColor: plannedColor, fillOpacity: 1,
         }).addTo(group)
       }
-      for (const chest of segment.chests ?? []) {
+      if (layers.chests) for (const chest of segment.chests ?? []) {
         L.marker(latLng(chest), {
           pane: highlight ? mapPanes.track : mapPanes.highlight,
-          icon: chestIcon(chest.done, highlight), interactive: false,
+          icon: chestIcon(chest.done, recordId ? recordId === chest.id : highlight), interactive: false,
+          zIndexOffset: recordId === chest.id ? 1000 : 0,
         }).addTo(group)
       }
     }
     return () => { group.remove() }
-  }, [map, lines, focus])
+  }, [map, lines, focus, layers, recordId])
   return <div className="canvas">
     <div ref={box} className="map-surface" aria-label={t('map.title')} />
-    <div className="map-info"><span className="map-coords" ref={coords} aria-label={t('map.position')}>{t('common.empty')}</span></div>
+    <TaskMapControls view={view} changeMap={changeMap} points={target?.points.length ? target.points :
+      lines.flatMap(line => line.chests).filter(chest => !recordId || chest.id === recordId)} request={request}/>
   </div>
 }
 
@@ -116,8 +123,20 @@ export default function DailyChestsWorkspace() {
   const [loading, setLoading] = useState(true)
   const [draft, setDraft] = useState(readDraft)
   const [only, filter] = useState(false)
+  const [history, setHistory] = useState(false)
+  const progress = useChestProgress(history && running)
+  const [recordId, setRecordId] = useState('')
   const [hovered, hover] = useState('')
   const [focused, focus] = useState('')
+  const [jump, setJump] = useState<Point[]>()
+  function changeMap(id: string) {
+    setJump(undefined)
+    setRecordId('')
+    selectMap(id)
+    filter(false)
+    hover('')
+    focus('')
+  }
   useEffect(() => {
     try { localStorage.setItem(storage, JSON.stringify(draft)) } catch { /* Session only. */ }
   }, [draft])
@@ -130,7 +149,7 @@ export default function DailyChestsWorkspace() {
       .then(data => { if (live) setPlans(data) }, err => { if (live) report(err) })
       .finally(() => { if (live) setLoading(false) })
     return () => { live = false }
-  }, [home?.atlases, home?.atlas, revision, runId, active])
+  }, [home?.atlases, home?.atlas, revision, runId, active, progress])
   useEffect(() => {
     const cycle = plans[0]?.cycleDate
     if (!cycle) return
@@ -140,6 +159,8 @@ export default function DailyChestsWorkspace() {
   }, [plans])
 
   const current = plans.find(p => p.mapId === atlas?.id)
+  const records = useMemo(() => chestRecords(current?.segments ?? []), [current])
+  const record = history ? records.rows.find(row => row.chest.id === recordId) : undefined
   const rows = useMemo(() => {
     const priority = new Map(draft.order.map((id, i) => [id, i]))
     return [...(current?.segments ?? [])].sort((a, b) =>
@@ -150,14 +171,14 @@ export default function DailyChestsWorkspace() {
   const selected = checked.map(id => byId.get(id)!)
   const local = rows.filter(s => checked.includes(keyOf(s)))
   const visible = only ? local : rows
-  const lines = useMemo(() => rows.filter(s => draft.checked.includes(keyOf(s)) && !draft.hidden.includes(keyOf(s))),
-    [rows, draft.checked, draft.hidden])
-  const preview = visible.find(s => keyOf(s) === (hovered || focused)) ?? local[0] ?? visible[0]
+  const chosen = visible.find(s => keyOf(s) === focused) ?? local[0] ?? visible[0]
+  const preview = record?.segment ?? visible.find(s => keyOf(s) === hovered) ?? chosen
+  const lines = useMemo(() => rows.filter(s => (s === preview || s === chosen || draft.checked.includes(keyOf(s)))
+    && !draft.hidden.includes(keyOf(s))), [rows, draft.checked, draft.hidden, preview, chosen])
   const locked = active || busy || starting || loading
   const disabled = locked || !selected.length || selected.length > 256
   function toggle(ids: string[], add: boolean) {
     setDraft({ ...draft, checked: add ? [...new Set([...checked, ...ids])] : checked.filter(id => !ids.includes(id)) })
-    if (add) focus(ids[0])
   }
   function move(from: number, to: number) {
     const reordered = visible.map(keyOf)
@@ -172,18 +193,29 @@ export default function DailyChestsWorkspace() {
   }
   const all = !!rows.length && local.length === rows.length
   return <TerrainMap atlas={atlas}><div className="map-workspace patrol-view daily-chests-workspace">
-    <ChestMap key={atlas?.id + '/' + atlas?.revision} atlas={atlas} lines={lines} focus={hovered || focused} />
+    <ChestMap key={atlas?.id + '/' + atlas?.revision} atlas={atlas} lines={history ? records.segments : lines}
+      focus={history ? record ? keyOf(record.segment) : '' : preview ? keyOf(preview) : focused}
+      recordId={record?.chest.id} request={jump} changeMap={changeMap} />
     <aside className="inspector patrol-panel">
       <div className="patrol-top">
         <div className="caption"><h2>{t('task.dailyChests')}</h2></div>
         <div className="segments patrol-maps" aria-label={t('atlas.title')}>
           {atlases.map(a => <button key={a.id} aria-pressed={a.id === atlas?.id}
-            onClick={() => { selectMap(a.id); filter(false); hover(''); focus('') }}>
-            {mapName(a.id)}<b>{selected.filter(s => s.mapId === a.id).length}</b>
+            onClick={() => changeMap(a.id)}>
+            {mapName(a.id)}{!history && <b>{selected.filter(s => s.mapId === a.id).length}</b>}
           </button>)}
         </div>
-        {running && <LiveProgress/>}
-        <div className="patrol-selection">
+        <div className="segments">
+          <button aria-pressed={!history} onClick={() => { setHistory(false); setRecordId(''); setJump(undefined) }}>
+            <ListChecks size={15}/>{t('dailyChests.plan')}</button>
+          <button aria-pressed={history} onClick={() => { setHistory(true); hover(''); refresh(n => n + 1) }}>
+            <History size={15}/>{t('dailyChests.records')}</button>
+        </div>
+        {running && !history && <LiveProgress/>}
+        {history ? <div className="patrol-selection">
+          <span className="fill">{t('dailyChests.summary', { opened: records.opened, empty: records.empty })}</span>
+          <IconButton icon={RefreshCw} label={t('common.refresh')} disabled={loading} onClick={() => refresh(n => n + 1)} />
+        </div> : <div className="patrol-selection">
           <label className="check"><input type="checkbox" checked={all} disabled={locked || !rows.length}
             ref={el => { if (el) el.indeterminate = !all && local.length > 0 }}
             onChange={e => toggle(rows.map(keyOf), e.currentTarget.checked)} />
@@ -197,9 +229,22 @@ export default function DailyChestsWorkspace() {
             <CircleHelp size={14}/>{t('patrol.today')}
           </span>
           <IconButton icon={RefreshCw} label={t('common.refresh')} disabled={loading} onClick={() => refresh(n => n + 1)} />
-        </div>
+        </div>}
       </div>
-      <div data-sort-list className="route-list panel-scroll" aria-label={t('task.dailyChests')}>
+      {history ? <div key="history" className="route-list panel-scroll" aria-label={t('dailyChests.records')}>
+        {!records.rows.length ? loading ? <Loading/> : <Blank icon={Package} title={t('dailyChests.noRecords')}/> :
+          records.rows.map(({ segment, chest, index, entry }) =>
+            <button key={chest.id} className={'route-card chest-record' + (chest.id === recordId ? ' current checked' : '')}
+              onClick={() => { setRecordId(chest.id); setJump([chest]) }}>
+              <Package size={17}/>
+              <span className="route-brief">
+                <strong className="line" title={segment.title}>{segment.title}</strong>
+                <small>{t('dailyChests.number', { n: index + 1 })} · {time(entry.recordedAtUtc)} · {elapsed(entry.elapsedSeconds * 1000)}
+                  {entry.attempts > 1 && ' · ' + t('dailyChests.entries', { n: entry.attempts })}</small>
+              </span>
+              <span className={'chest-outcome ' + entry.status}>{t('dailyChests.record.' + entry.status)}</span>
+            </button>)}
+      </div> : <div key="plan" data-sort-list className="route-list panel-scroll" aria-label={t('task.dailyChests')}>
         {!current && loading ? <Loading /> : !visible.length ?
           <Blank icon={Package} title={t(current?.configured && rows.length ? 'patrol.none' : 'dailyChests.empty')} /> :
           visible.map((s, index) => {
@@ -216,7 +261,11 @@ export default function DailyChestsWorkspace() {
               </div>
               <div className="route-brief">
                 <div className="route-title">
-                  <button type="button" className="line fill" title={s.title} onClick={() => focus(id)}>{s.title}</button>
+                  <button type="button" className="line fill" title={s.title} onClick={() => {
+                    focus(id)
+                    setJump([...s.points])
+                    if (hidden) setDraft({ ...draft, hidden: draft.hidden.filter(k => k !== id) })
+                  }}>{s.title}</button>
                   <div className="route-tools">
                     <IconButton icon={FolderInput} label={t('wf.append')} onClick={() => enqueue(jobs([s]))} />
                     <IconButton icon={hidden ? Eye : EyeOff} label={t(hidden ? 'patrol.show' : 'patrol.hide')}
@@ -231,19 +280,19 @@ export default function DailyChestsWorkspace() {
               <DragHandle index={index} count={visible.length} label={s.title} disabled={locked} onMove={move} />
             </div>
           })}
-      </div>
-      <div className="patrol-footer">
-        {preview && <div className="route-preview"><span className="line" title={preview.title}>{preview.title}</span>
+      </div>}
+      {(!history || running) && <div className="patrol-footer">
+        {!history && preview && <div className="route-preview"><span className="line" title={preview.title}>{preview.title}</span>
           <span>· {t('dailyChests.preview', { distance: (preview.distanceMeters / 1000).toFixed(2) })}</span></div>}
         <div className="job-buttons h-stack">
           {running ? <button className="button stop fill" onClick={emergencyStop}><Square size={13} fill="currentColor"/>{t('task.stop')}</button>
             : <button className="button primary fill" disabled={disabled} onClick={() => run(() => start(jobs(selected)))}>
               <Play size={14} fill="currentColor"/>{t('dailyChests.start')}</button>}
-          <button className="button" disabled={disabled} onClick={() => { if (enqueue(jobs(selected))) go('workflow') }}>{t('wf.append')}</button>
+          {!history && <><button className="button" disabled={disabled} onClick={() => { if (enqueue(jobs(selected))) go('workflow') }}>{t('wf.append')}</button>
           <Switch label={t('task.resume')} checked={draft.resume} disabled={locked}
-            onChange={resume => setDraft({ ...draft, resume })} />
+            onChange={resume => setDraft({ ...draft, resume })} /></>}
         </div>
-      </div>
+      </div>}
     </aside>
   </div></TerrainMap>
 }

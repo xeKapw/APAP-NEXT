@@ -5,7 +5,7 @@ namespace Apap.Games.AzurPromilia;
 
 // One uninterrupted, stationary observation. Never resume ownership of a marker after a pause.
 internal sealed class FlightPin(GameSession game, FlightTerrain terrain, WorldPoint start,
-    double? desired, long started, PinVision vision, bool waitForClear = false)
+    double? desired, long started, PinVision vision, bool waitForClear = false, bool initial = false)
 {
     private enum Phase { Brake, Open, Select, Create, Close, Read, Reopen, Pick, Delete, Exit }
     private Phase _phase;
@@ -32,6 +32,7 @@ internal sealed class FlightPin(GameSession game, FlightTerrain terrain, WorldPo
     public double? Measured { get; private set; }
     internal long RangeMs { get; private set; }
     internal bool Busy { get; private set; }
+    internal bool Deferred { get; private set; }
     internal bool InPlace => _inPlace;
     public WorldPoint Player => _player;
     public bool OnMap => _phase is not (Phase.Brake or Phase.Read);
@@ -86,6 +87,11 @@ internal sealed class FlightPin(GameSession game, FlightTerrain terrain, WorldPo
                     _detail = $"brakeDrift={drift:F1}";
                     if (drift > 4) return true;
                     _player = stopped;
+                    if (initial && !terrain.PinCandidates(stopped, null, initial: true).Any())
+                    {
+                        Deferred = true;
+                        return true;
+                    }
                     // The flag's surface may be overhead. The player needs an independent lower bound.
                     if (terrain.Floor(stopped) == null) return true;
                 }
@@ -123,7 +129,7 @@ internal sealed class FlightPin(GameSession game, FlightTerrain terrain, WorldPo
                         return false;
                     }
                     var center = fix.Project(_player);
-                    foreach (var (candidate, pad, inPlace) in terrain.PinCandidates(_player, desired))
+                    foreach (var (candidate, pad, inPlace) in terrain.PinCandidates(_player, desired, initial))
                     {
                         var pixel = terrain.PinPixel(fix, frame.Content.Center, candidate, inPlace);
                         if (!Safe(frame, fix, pixel) ||

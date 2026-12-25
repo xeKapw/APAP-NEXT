@@ -65,7 +65,8 @@ public sealed record DiscoveryCounts(string Key, int Mini, int World, bool Revie
 // The reported position is always the original measurement. Snapping is a reversible display choice.
 public sealed record MappedDiscovery(long Id, DateTimeOffset Time, string Kind, WorldPoint Position,
     string MapId, string Source, string Detail, KiboAnchor? Habitat, string? Association, DiscoveryCounts? Counts, string? Review,
-    bool Farm = false, bool Encounter = false, bool Unlocated = false, bool EggThief = false)
+    bool Farm = false, bool Encounter = false, bool Unlocated = false, bool EggThief = false,
+    string? EggNestId = null, DateTimeOffset? EggTakenAt = null)
 {
     public static MappedDiscovery From(Discovery item, DiscoverySnapshot snapshot, KiboAssociation match) =>
         new(item.Id, item.Time, item.Kind, item.Position, item.MapId, item.Source,

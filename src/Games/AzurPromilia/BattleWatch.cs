@@ -198,7 +198,7 @@ public sealed partial class GameSession
         if (candidate && _bossLocked && _party.Alive && !CheckingPartial &&
             _watchedBoss is { } site && _station is { Station: { } area } anchor &&
             MeasureFence(frame, scene, site, run, cancel).HasValue && run.Live.Pose is { } here &&
-            area.AtBoss(anchor.Position, here, site, _sites) && run.NowMs < _reviewUntil)
+            area.AtBoss(here, site, _sites) && run.NowMs < _reviewUntil)
             defeated = site;
         if (defeated == null) run.Log.Add(candidate ? "farm.bossPending" : "farm.bossLost");
         else if (_bossOpening.Hit && !BossOutcome.Terminal(last.Dots, last.Ratio))

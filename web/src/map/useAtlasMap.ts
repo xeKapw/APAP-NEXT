@@ -5,7 +5,7 @@ import L from 'leaflet'
 import type { Atlas, Point } from '../model'
 import { pointLabel, t } from '../text'
 import { boundsOf, coverageOpacity, fitAtlas, mapPanes, toPoint } from './Drawing'
-import { atlasTileUrl, coverZoom, TILE_CSS_SIZE, TILE_MAX_ZOOM, TILE_MIN_ZOOM, tileZoomRange } from './tileMath'
+import { atlasTileUrl, overviewZoom, TILE_CSS_SIZE, TILE_MAX_ZOOM, TILE_MIN_ZOOM, tileZoomRange } from './tileMath'
 
 declare module 'leaflet' {
   interface MapOptions { unitsPerMeter?: number }
@@ -28,7 +28,10 @@ function setupPanes(map: L.Map) {
 }
 
 // 巡航、线路和发现都使用同一套世界坐标换算与底图比例。
-export function useAtlasMap(atlas: Atlas | undefined, imageVisible: boolean) {
+const restored = new WeakSet<L.Map>()
+export function hasSavedView(map: L.Map) { return restored.has(map) }
+
+export function useAtlasMap(atlas: Atlas | undefined, imageVisible: boolean, page?: string) {
   const [map, setMap] = useState<L.Map>()
   const [imageError, setImageError] = useState(false)
   const [attempt, retry] = useState(0)
@@ -44,7 +47,7 @@ export function useAtlasMap(atlas: Atlas | undefined, imageVisible: boolean) {
     if (!box.current || !atlas || !width || !height || !ratio) return
     const bounds = boundsOf(atlas)
     const node = box.current
-    const minimum = () => coverZoom(atlas, node.clientWidth, node.clientHeight)
+    const minimum = () => overviewZoom(atlas, node.clientWidth, node.clientHeight)
     const m = L.map(node, {
       unitsPerMeter: atlas.unitsPerMeter ?? 1, crs: L.CRS.Simple, minZoom: minimum(), maxZoom: TILE_MAX_ZOOM, zoomSnap: 0, zoomDelta: .5,
       wheelPxPerZoomLevel: 90, wheelDebounceTime: 25,
@@ -92,6 +95,8 @@ export function useAtlasMap(atlas: Atlas | undefined, imageVisible: boolean) {
       canvas.style.backgroundPosition = x + 'px ' + y + 'px, ' + x + 'px ' + y + 'px, center'
     }
     function rescale() {
+      const zoom = m.getZoom() - m.getMinZoom()
+      node.dataset.density = zoom < 1 ? 'far' : zoom >= 3 ? 'near' : 'normal'
       const pixels = m.options.crs!.scale(m.getZoom()) * (m.options.unitsPerMeter ?? 1)
       const factor = 10 ** Math.floor(Math.log10(76 / pixels))
       const meters = [1, 2, 5, 10].map(k => k * factor)
@@ -145,6 +150,37 @@ export function useAtlasMap(atlas: Atlas | undefined, imageVisible: boolean) {
       setMap(undefined)
     }
   }, [atlas?.id, atlas?.unitsPerMeter, width, height, ratio])
+
+  // Only explicit navigation is remembered. Following a task or inspecting a search result is temporary.
+  useLayoutEffect(() => {
+    if (!map || !atlas || !page || !map.getContainer().isConnected) return
+    const key = ['apap.view.1', page, atlas.id, atlas.version].join('.')
+    const bounds = boundsOf(atlas)
+    map.invalidateSize({ animate: false })
+    restored.delete(map)
+    try {
+      const view = JSON.parse(localStorage.getItem(key) || 'null')
+      if (Array.isArray(view) && view.length === 3 && view.every(Number.isFinite) && bounds.contains([view[0], view[1]])) {
+        map.setView([view[0], view[1]], view[2], { animate: false })
+        restored.add(map)
+      }
+    } catch { /* Use the initial view. */ }
+    if (!restored.has(map)) fitAtlas(map, atlas)
+    const remember = () => {
+      const { lat, lng } = map.getCenter()
+      try { localStorage.setItem(key, JSON.stringify([lat, lng, map.getZoom()])) } catch { /* Session only. */ }
+    }
+    let wheelUntil = 0
+    const wheel = () => { wheelUntil = performance.now() + 450 }
+    const end = () => { if (performance.now() < wheelUntil) remember(); wheelUntil = 0 }
+    const full = () => { restored.add(map); remember() }
+    map.getContainer().addEventListener('wheel', wheel, { passive: true })
+    map.on('dragend', remember).on('zoomend', end).on('overview', full)
+    return () => {
+      map.getContainer().removeEventListener('wheel', wheel)
+      map.off('dragend', remember).off('zoomend', end).off('overview', full)
+    }
+  }, [map, page, atlas?.id, atlas?.version])
 
   const atlasId = atlas?.id, atlasRev = atlas?.revision, atlasHasImage = atlas?.hasImage
   useEffect(() => {

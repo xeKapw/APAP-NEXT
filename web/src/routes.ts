@@ -49,9 +49,11 @@ export function newWaypoint(route: Route, point: Point, index: number, layer: nu
   if (route.purpose === 'farm_mixed') {
     // A converted spatial S line needs a target on every leg after the launch.
     const spatial = index > 0 && route.points.some(p => p.vertical)
+    const segment = route.points[index]
     const { aboveGround, tolerance } = route.defaults ?? flightDefaults
     return { x: point.x, y: point.y, pointId: crypto.randomUUID(), kind: index ? kind : 'stop',
-      radius: 3, layer, travel: spatial ? 'air' : route.points[index]?.travel ?? 'ground', interaction: '',
+      radius: 3, layer, travel: spatial ? 'air' : segment?.travel ?? 'ground', interaction: '',
+      ...(!spatial && index > 0 && segment?.travel === 'ground' && segment.directGround && { directGround: true }),
       ...(spatial && { vertical: { aboveGround, tolerance } }) }
   }
   if (route.spatialVersion && index > 0) {
@@ -63,13 +65,44 @@ export function newWaypoint(route: Route, point: Point, index: number, layer: nu
     radius: 3, layer, travel: 'ground', interaction: '' }
 }
 
+// A lift belongs to departure. At a shared stop, landing and the preceding
+// descent belong to arrival, even if the following leg also takes off.
+export function changeTravel(route: Route, to: number, travel: Waypoint['travel']): Route {
+  const points = route.points.slice()
+  if (points[to].travel === travel) return route
+  points[to] = editWaypoint(points[to], { travel, directGround: undefined })
+  if (route.farmVersion && to > 0 && travel === 'ground') {
+    for (const index of [to - 1, to]) {
+      const p = points[index]
+      const actions = p.actions ?? []
+      const landing = actions.findIndex(a => a.kind === 'land' || a.kind === 'dismount')
+      let split = landing + 1
+      if (landing < 0 && route.points[index].travel === 'air' && (p.station || route.points[index + 1]?.travel !== 'air')) {
+        while (actions[split]?.kind === 'descend' && actions[split].mode !== 'smooth') split++
+      }
+      const incoming = p.travel === 'air'
+      const outgoing = points[index + 1]?.travel === 'air'
+      const keep = actions.filter((action, i) => {
+        if (action.kind === 'mount' || action.kind === 'dismount' && index < to && !incoming) return true
+        return i < split ? incoming : outgoing
+      })
+      points[index] = { ...p, actions: keep.length ? keep : undefined }
+      if (!incoming)
+        Object.assign(points[index], { vertical: undefined, altitude: undefined, calibrateGround: undefined,
+          stationaryAltitude: undefined, holdTarget: undefined, holdMeters: undefined, autoHold: undefined,
+          altitudeSeconds: undefined, altitudeMode: undefined })
+    }
+  }
+  return { ...route, points }
+}
+
 export function editWaypoint(point: Waypoint, values: Partial<Waypoint>): Waypoint {
   const next = { ...point, ...values }
   if (point.autoPass) delete next.autoPass
   const dx = next.x - point.x, dy = next.y - point.y
   if (point.pointId && point.station && next.station && (dx || dy) && Number.isFinite(dx + dy)) {
     const shift = (path?: Point[]) => path?.map(p => ({ ...p, x: p.x + dx, y: p.y + dy }))
-    next.station = { ...next.station, inner: shift(next.station.inner), outer: shift(next.station.outer),
+    next.station = { ...next.station, inner: shift(next.station.inner),
       sweep: shift(next.station.sweep) }
   }
   return next

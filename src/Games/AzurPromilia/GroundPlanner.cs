@@ -6,11 +6,11 @@ public sealed class GroundPlanner
 {
     private readonly AtlasInfo _atlas;
     private readonly WorldPoint[][] _fences;
-    private readonly WorldPoint[]? _boundary;
+    private readonly Segments? _terrainWalls;
     private readonly int _groundLayer;
     private readonly bool _flight;
     private readonly bool _mixedGround;
-    private readonly Segments? _walls;
+    private readonly Segments? _fenceEdges;
     private readonly Segments? _roads;
     private readonly NavMeshPack? _navMesh;
     internal GroundLayers? Layers { get; }
@@ -25,15 +25,16 @@ public sealed class GroundPlanner
         var layers = _mixedGround && navMesh?.Layers is { } grid && grid.Matches(atlas) ? grid : null;
         _navMesh = _flight || !executing && _mixedGround && layers == null ? null : navMesh;
         _fences = route.Fences ?? [];
-        _boundary = route.Boundary;
         _groundLayer = route.Points.FirstOrDefault()?.Layer ?? 0;
         List<(WorldPoint A,WorldPoint B)> walls = [], roads = [];
-        foreach (var polygon in _boundary == null ? _fences : _fences.Append(_boundary))
+        _navMesh?.AddGroundLines(atlas, walls, roads);
+        if (walls.Count > 0) _terrainWalls = new(walls.ToArray());
+        walls.Clear();
+        foreach (var polygon in _fences)
             for (int i = 0; i < polygon.Length; i++) walls.Add((polygon[i], polygon[(i + 1) % polygon.Length]));
         foreach (var line in _flight ? [] : route.Roads ?? [])
             for (int i = 1; i < line.Length; i++) roads.Add((line[i - 1], line[i]));
-        _navMesh?.AddGroundLines(atlas, walls, roads);
-        if (walls.Count > 0) _walls = new(walls.ToArray());
+        if (walls.Count > 0) _fenceEdges = new(walls.ToArray());
         if (roads.Count > 0) _roads = new(roads.ToArray());
         if (layers != null) Layers = new(atlas, navMesh!, layers, Clear, p => OnRoad(p, 1.3));
     }
@@ -78,17 +79,22 @@ public sealed class GroundPlanner
             // A flight interrupts ground continuity. Start afresh at its landing.
             WorldPoint[] path;
             if (!mixed) path = Connect(a, b, token);
+            else if (b.DirectGround && b.Travel == Travel.Ground && b.Teleport == null)
+            {
+                path = Clear(a.Position, b.Position) ? [a.Position, b.Position] : [];
+                floor = null;
+            }
             else if (Layers != null && b.Travel == Travel.Ground && b.Teleport == null)
             {
                 path = Layers.Find(a.Position, b.Position, b.Radius, null, token, false, floor ?? a.Height, b.Height);
                 floor = Layers.PlannedHeight;
             }
-            else if (_boundary != null && b.Travel == Travel.Ground && b.Teleport == null)
+            else if (_fences.Length > 0 && b.Travel == Travel.Ground && b.Teleport == null)
                 path = Find(a.Position, b.Position, token);
             else
             {
-                path = b.Teleport == null && Geometry.Crosses(a.Position, b.Position, _boundary)
-                    ? [] : [a.Position, b.Position];
+                path = b.Teleport == null && _fences.Any(f => Geometry.Inside(a.Position, f) ||
+                    Geometry.Crosses(a.Position, b.Position, f)) ? [] : [a.Position, b.Position];
                 floor = null;
             }
             length += Geometry.Length(path);
@@ -151,8 +157,7 @@ public sealed class GroundPlanner
         }
         return [];
 
-        bool Within(WorldPoint p) => !FarmStation.Outside(area.Inner, area.Soft, center, p)
-            && !area.OutsideHard(center, p);
+        bool Within(WorldPoint p) => !FarmStation.Outside(area.Inner, area.Soft, center, p);
 
         bool Fits(WorldPoint[] path)
         {
@@ -161,7 +166,7 @@ public sealed class GroundPlanner
             {
                 var a = path[i-1];
                 var b = path[i];
-                if (!Clear(a, b) || Geometry.Crosses(a, b, area.Inner) || Geometry.Crosses(a, b, area.Outer)) return false;
+                if (!Clear(a, b) || Geometry.Crosses(a, b, area.Inner)) return false;
             }
             return true;
         }
@@ -203,11 +208,41 @@ public sealed class GroundPlanner
     public bool Clear(WorldPoint a, WorldPoint b)
     {
         if (!_atlas.Contains(a) || !_atlas.Contains(b)) return false;
-        if (_walls?.Touches(a, b) == true) return false;
-        if (_boundary != null && !Geometry.Inside(a, _boundary)) return false;
+        if (_terrainWalls?.Touches(a, b) == true || _fenceEdges?.Touches(a, b) == true) return false;
+        return !Excluded(a);
+    }
+
+    internal bool Excluded(WorldPoint p)
+    {
         foreach (var polygon in _fences)
-            if (Geometry.Inside(a, polygon)) return false;
+            if (Geometry.Inside(p, polygon)) return true;
+        return false;
+    }
+
+    // Only the measured escape may cross an exclusion edge, and only outwards.
+    internal bool ExitSegment(WorldPoint a, WorldPoint b)
+    {
+        if (!_atlas.Contains(a) || !_atlas.Contains(b) || _terrainWalls?.Touches(a, b) == true) return false;
+        foreach (var polygon in _fences)
+            if (Geometry.Crosses(a, b, polygon) && !Geometry.LeavesOnly(a, b, polygon)) return false;
         return true;
+    }
+
+    internal WorldPoint? ExitZone(WorldPoint here, WorldPoint? blocked, CancellationToken token)
+    {
+        bool Safe(WorldPoint p) => Clear(p, p) && !(blocked?.DistanceTo(p) < 1.4);
+        if (Layers != null) return Layers.ExitZone(here, Safe, ExitSegment, token);
+        for (int distance = 1; distance <= 32; distance++)
+        {
+            token.ThrowIfCancellationRequested();
+            for (int angle = 0; angle < 360; angle += 15)
+            {
+                var p = Geometry.Offset(here, angle, distance);
+                if (Safe(p) && ExitSegment(here, p) && CanStand(p) &&
+                    (_navMesh == null || _navMesh.CheckSegment(_atlas, here, p, true, false))) return p;
+            }
+        }
+        return null;
     }
 
     private bool OnRoad(WorldPoint p, double radius) => _roads?.Touches(p, p, radius) == true;
@@ -264,20 +299,22 @@ public sealed class GroundPlanner
         IReadOnlyList<WorldPoint>? obstructions = null, Waypoint? liveTarget = null)
     {
         token.ThrowIfCancellationRequested();
+        if (liveTarget is { DirectGround: true, Travel: Travel.Ground } && _mixedGround)
+            return Clear(start, goal) ? [start, goal] : [];
         if (Layers != null)
             return Layers.Find(start, goal, liveTarget?.Radius ?? 0, obstructions, token, liveTarget != null,
                 goalHeight: liveTarget?.Height);
         // Live steering and rejoining call Find directly. Ground snapping and A* cannot describe flight.
         if (_flight) return Clear(start, goal) ? [start, goal] : [];
         if (!_atlas.Contains(start) || !_atlas.Contains(goal)) return [];
-        if (_boundary != null && (!Geometry.Inside(start, _boundary) || !Geometry.Inside(goal, _boundary))) return [];
         foreach (var fence in _fences)
             if (Geometry.Inside(start, fence) || Geometry.Inside(goal, fence)) return [];
 
         var planStart = start;
         var planGoal = goal;
         bool NoBarrier(WorldPoint p, WorldPoint q) =>
-            obstructions?.Any(o => Geometry.Distance(o, p, q) < 1.4) != true && _walls?.Touches(p, q) != true;
+            obstructions?.Any(o => Geometry.Distance(o, p, q) < 1.4) != true &&
+            _terrainWalls?.Touches(p, q) != true && _fenceEdges?.Touches(p, q) != true;
         bool CanSnap(WorldPoint p, WorldPoint q) => _atlas.Contains(q) && NoBarrier(p, q);
         bool allowOutside = _navMesh != null &&
             (_navMesh.HasOutsideLines(_atlas, start) || _navMesh.HasOutsideLines(_atlas, goal));

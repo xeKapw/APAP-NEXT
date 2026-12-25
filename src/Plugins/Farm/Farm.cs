@@ -6,11 +6,11 @@ namespace Apap.Plugins.Farm;
 
 public sealed class Farm : IActivity
 {
-    public static readonly PluginSpec Spec = new("farm", "task.farm", "1.0.0", ["routeId", "rounds", "fightSeconds", "axis", "delay", "cooldown", "dwell", "soft", "hard", "smart", "collect", "deathRetryCount", "farmSettings"]);
+    public static readonly PluginSpec Spec = new("farm", "task.farm", "1.0.0", ["routeId", "rounds", "fightSeconds", "axis", "delay", "cooldown", "dwell", "soft", "smart", "collect", "deathRetryCount", "farmSettings"]);
     public static bool Accepts(Job job) => BattlePlan.Valid(job.FarmSettings) && !string.IsNullOrWhiteSpace(job.RouteId)
         && (job.Axis == null || BattleSequence.Valid(job.Axis))
         && job.Delay is >= 180 and <= 5000 && job.Cooldown is >= 0 and <= 180 && job.Dwell is >= 0 and <= 600
-        && job.Soft is >= 0 and <= 500 && job.Hard is >= 0 and <= 500 && (job.Hard == 0 || job.Hard > job.Soft)
+        && job.Soft is >= 0 and <= 500
         && job.DeathRetryCount is >= 0 and <= 2 && !job.Resume && !job.Loop && job.FightSeconds is >= 1 and <= 600;
     private readonly GameSession _game;
     private readonly Route _route;
@@ -64,7 +64,7 @@ public sealed class Farm : IActivity
         _sweep = circuit;
         _revivals = game.Revivals;
         _job = job;
-        _defaults = new(job.Dwell, job.Soft, job.Hard);
+        _defaults = new(job.Dwell, job.Soft);
         _sites = bosses;
         _bosses = bosses.Select(s => new WorldPoint(s.X, s.Y)).ToArray();
         var path = new List<Waypoint>();
@@ -125,7 +125,7 @@ public sealed class Farm : IActivity
         cancel.ThrowIfCancellationRequested();
         if (!_logged)
         {
-            run.Stage("farm.begin", $"{_route.Name} · smart={_job.FarmSettings?.Smart ?? _job.Smart} · soft={_job.Soft} · hard={_job.Hard} · dwell={_job.Dwell} · collect={_job.Collect}");
+            run.Stage("farm.begin", $"{_route.Name} · smart={_job.FarmSettings?.Smart ?? _job.Smart} · soft={_job.Soft} · dwell={_job.Dwell} · collect={_job.Collect}");
             if (_job.DeathRetryCount > 0 && _route.HealingPin(null) == null) run.Stage("farm.noHealingPin");
             _logged = true;
         }
@@ -159,7 +159,7 @@ public sealed class Farm : IActivity
             _target = true;
         }
         var area = anchor.Station ?? _defaults;
-        int soft = area.Soft, hard = area.Hard;
+        int soft = area.Soft;
         int dwell = area.Seconds * 1000;
         _game.Patrolling = _until == 0 && _camp == null && !returning && _circuits.ContainsKey(index);
         Arrival arrival;
@@ -185,13 +185,11 @@ public sealed class Farm : IActivity
             // Keep the special-target and party checks above active between stationary position samples.
             if (_camp is { Waiting: true } idle && !_game.BossInView && run.NowMs < idle.NextProbe &&
                 !idle.Expired(run.NowMs)) return StepResult.Continue;
-            if (_camp != null || soft > 0 || hard > 0 || anchor.Station?.Inner != null || anchor.Station?.Outer != null ||
-                _route.Boundary != null || anchor.Station != null && _route.Fences?.Length > 0)
+            if (_camp != null || soft > 0 || area.Inner != null || _route.Fences?.Length > 0)
             {
                 var distance = _game.MeasureFence(frame, scene, anchor.Position, run, cancel);
                 if (distance != null && run.Live.Pose is { } pos)
                 {
-                    if (RouteMovement.StopOutsideBoundary(_route, pos, run)) return StepResult.Review;
                     var limit = area.Limit(anchor.Position, pos, _route.Fences);
                     if (limit != StationLimit.Inside) return Outside(run, anchor, limit);
                 }
@@ -220,7 +218,7 @@ public sealed class Farm : IActivity
                     {
                         bool probe = visit.Waiting ? run.NowMs >= visit.Due : _game.BossInView;
                         if ((visit.Waiting || probe) && distance.HasValue && run.Live.Pose is { } measured &&
-                            visit.Area.AtBoss(anchor.Position, measured, visit.Site, _bosses))
+                            visit.Area.AtBoss(measured, visit.Site, _bosses))
                             _game.ProbeBoss(frame, scene, run, measured, ref visit.Turns, probe, cancel);
                         visit.NextProbe = run.NowMs + (probe ? 1200 : 450);
                     }
@@ -251,9 +249,6 @@ public sealed class Farm : IActivity
             if (arrival == Arrival.Review) return StepResult.Review;
             if (_borrowed && _next == 0 && arrival is Arrival.Skip or Arrival.Unavailable)
                 return StepResult.Unavailable;
-            if (returning && _travel.Measured is { } back &&
-                area.Limit(anchor.Position, back, _route.Fences) == StationLimit.Hard)
-                return Outside(run, anchor, StationLimit.Hard);
             if (_returnUntil is { } resume && arrival == Arrival.Confirmed)
             {
                 _returnUntil = null;
@@ -341,7 +336,7 @@ public sealed class Farm : IActivity
                 _yaw = null;
                 _turns = 0;
                 _turned = 0;
-                run.Stage(run.Live with { Status = "farm.waiting" }, $"#{index+1} · {dwell/1000}s · {soft}/{hard}m");
+                run.Stage(run.Live with { Status = "farm.waiting" }, $"#{index+1} · {dwell/1000}s · {soft}m");
                 _until = run.NowMs + dwell;
                 return StepResult.Continue;
             }
@@ -375,12 +370,7 @@ public sealed class Farm : IActivity
     {
         if (_game.BattleLimit == StationLimit.Inside) run.Release();
         string offset = run.Live.Pose?.DistanceTo(anchor.Position).ToString("F1") ?? "";
-        if (limit == StationLimit.Hard)
-        {
-            run.Stage(run.Live with { Status = "farm.boundary" }, offset);
-            return StepResult.Review;
-        }
-        run.Stage("farm.back", offset);
+        run.Stage(limit == StationLimit.Excluded ? "farm.exitZone" : "farm.back", offset);
         if (Sweeping) _sweep!.Interrupted();
         _game.EndStation(returning: true);
         _scan.Clear();
@@ -389,7 +379,9 @@ public sealed class Farm : IActivity
         _returnUntil = _until;
         _until = 0;
         _target = _continuous = false;
-        _travel.Reobserve();
+        // The borrowed ground controller keeps its measured floor and escape trail.
+        // Its next Target resets motion without registering a new departure.
+        if (!_borrowed) _travel.Reobserve();
         return StepResult.Continue;
     }
 

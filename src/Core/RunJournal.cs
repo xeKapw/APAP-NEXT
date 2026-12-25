@@ -437,8 +437,9 @@ public sealed partial class RunJournal : IAsyncDisposable
             : plugin == null ? Page(RunsWithCounts, page, size, HistoryItem)
             : Page(RunsWithCounts + " WHERE plugin=$0", page, size, HistoryItem, plugin);
 
-    public ResultPage<HistoryRow> OtherHistory(int page, int size, string first, string second) =>
-        Page(RunsWithCounts + " WHERE plugin NOT IN ($0,$1)", page, size, HistoryItem, first, second);
+    public ResultPage<HistoryRow> OtherHistory(int page, int size, params string[] excluded) =>
+        Page(RunsWithCounts + " WHERE plugin NOT IN (SELECT value FROM json_each($0))",
+            page, size, HistoryItem, System.Text.Json.JsonSerializer.Serialize(excluded));
 
     public HistoryRow? LastFinished(string plugin)
     {

@@ -54,7 +54,11 @@
 .rail-tools { box-shadow: var(--shadow); padding: 5px; border-radius: 25px; background: var(--panel); display: flex; align-items: center; }
 .rail-tools button { display: flex; align-items: center; gap: 3px; justify-content: center; flex: 1; padding: 6px 0; border-radius: 16px; font-size: 12px; color: var(--sub); }
 .rail-tools button:is(:hover,[aria-current]) { color: var(--green-text); background: var(--wash); }
-.rail-tools button i { margin-left: 0; }
+.rail-tools:not(.rail-update) { gap: 2px; padding: 3px; }
+.rail-tools:not(.rail-update) button { position: relative; min-height: 29px; padding: 0; gap: 5px; }
+.rail-tools button i { position: absolute; top: 4px; right: 3px; box-shadow: 0 0 0 1px var(--panel); }
+.rail-tools button.rail-stop { color: var(--red); flex: 0 0 30px; }
+.rail-tools button.rail-stop:hover { background: var(--red-wash); }
 .rail-update button.button { gap: 6px; padding-inline: 0; }
 .folded .brand { justify-content: flex-start; padding-inline: 0; }
 .folded .brand-label { flex: none; width: var(--rail-small); justify-content: center; }
@@ -72,14 +76,13 @@
 }
 .folded .brand-text { width: 0; }
 .folded .brand-label { gap: 0; }
-.folded :is(.rail-tools button span,.rail-footer>span) { display: none; }
+.folded .rail-tools button span { display: none; }
 .folded .rail-group button { justify-content: center; padding-inline: 0; gap: 0; }
 .folded .rail-group button span { display: none; }
 .rail-footer { min-width: 0; overflow: hidden; }
 .rail-tools { min-width: 0; white-space: nowrap; }
 .rail-tools button { min-width: 0; overflow: hidden; }
 .rail-tools svg { flex: none; }
-.rail-footer > span { white-space: nowrap; }
 @media (prefers-reduced-motion: no-preference) {
   .shell:not(.folded) .rail-tools button span, .shell:not(.folded) .brand-collapse { animation: rail-label-in .14s .08s both; }
   @keyframes rail-label-in { from { opacity: 0; } to { opacity: 1; } }
@@ -164,7 +167,6 @@ main { min-width: 0; min-height: 0; overflow: hidden; position: relative; displa
   .shell:not(.folded) .brand-label { gap: 5px; }
   .brand-text { font-size: 11px; }
   .brand .icon-button { width: 22px; }
-  .rail-tools:not(.rail-update) button { flex-direction: column; }
   .device-link span { max-width: 110px; }
   .split { grid-template-columns: minmax(0,1fr) 302px; }
 }
@@ -175,4 +177,18 @@ main { min-width: 0; min-height: 0; overflow: hidden; position: relative; displa
   .split { display: flex; flex-direction: column; overflow: auto; }
   .split > * { flex: none; }
   .panel-scroll { flex: none; }
+}
+
+.rail nav.more-below { mask-image: linear-gradient(black calc(100% - 22px), transparent); }
+.folded .rail nav { gap: 10px; }
+@media (max-height: 850px) {
+  .rail nav { gap: 10px; padding-block: 3px 8px; }
+  .rail-group { gap: 1px; }
+  .rail-group button { height: clamp(32px, 4.65vh, 39px); }
+}
+@media (max-height: 720px) {
+  .rail nav, .folded .rail nav { gap: 5px; }
+  .rail .group-label { height: 17px; padding-bottom: 1px; }
+  .folded .rail .group-label { display: none; }
+  .rail-group button { height: 32px; }
 }

@@ -206,13 +206,12 @@ internal static partial class Program
             !FarmGuard.CanFollowLock(2, 1000, 1000, false) && !FarmGuard.CanFollowLock(4, 859, 1000, false) &&
             !FarmGuard.CanFollowLock(4, 1000, 1000, true) && !FarmGuard.CanFollowLock(5, null, 1000, false),
             "only a recent central low bar allows early follow-up on a visible lock after three misses");
-        var area = new FarmStation(0, 8, 12);
+        var area = new FarmStation(0, 8);
         SweepMath();
         Apap.Core.WorldPoint[][] walls = [[new(2,-1),new(2.1,-1),new(2.1,1),new(2,1)]];
         Check(area.Limit(default, new(8,0), walls) == StationLimit.Inside &&
             area.Limit(default, new(9,0), walls) == StationLimit.Soft &&
-            area.Limit(default, new(13,0), walls) == StationLimit.Hard &&
-            area.Limit(default, new(2,0), walls) == StationLimit.Hard, "hard exclusion takes precedence");
+            area.Limit(default, new(2,0), walls) == StationLimit.Excluded, "exclusion includes the edge");
         Check(!area.CanStep(default, default, new(4,0), walls) &&
             area.CanStep(default, default, new(0,4), walls) &&
             !area.CanStep(default, new(0,7), new(0,9), walls), "test the entire proposed step before moving");
