@@ -1,0 +1,1167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f5f6f8">
+<meta name="description" content="推箱子解谜：在网格中手动绘制推冰块谜题，点击解谜，自动计算下一步与完整演示。">
+<title>推箱子解谜</title>
+<script>
+  try { document.documentElement.dataset.theme = localStorage.getItem('appearance') === 'dark' ? 'dark' : 'light' } catch (e) {}
+  addEventListener('storage', function(e){ if (e.key === 'appearance') document.documentElement.dataset.theme = e.newValue === 'dark' ? 'dark' : 'light' })
+</script>
+<style>
+  :root{
+    --bg:#f5f6f8;
+    --surface:#ffffff;
+    --ink:#202633;
+    --text:#2b3237;
+    --muted:#576170;
+    --faint:#707988;
+    --line:#e8eaee;
+    --line-strong:#d2dcdb;
+    --soft:#f4f6f7;
+    --edge:#d2dcdb;
+    --accent:#199651;
+    --bright:#20a779;
+    --green-text:#128445;
+    --active:#e2f5e9;
+    --wash:#f1f9f5;
+    --accent-soft:#e2f5e9;
+    --ok:#128445;
+    --error:#b8383f;
+    --radius:14px;
+    --font:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+    --shadow:0 2px 6px #17342f0a, 0 1px 2px #17342f09;
+  }
+  :root[data-theme="dark"]{
+    color-scheme:dark;
+    --bg:#11181a;
+    --surface:#1c2628;
+    --ink:#f0f5f4;
+    --text:#dbe4e3;
+    --muted:#91a4a7;
+    --faint:#7a8e91;
+    --line:#304043;
+    --line-strong:#3b5053;
+    --soft:#212e31;
+    --edge:#3b5053;
+    --accent:#16865f;
+    --bright:#54c8a1;
+    --green-text:#7edaba;
+    --active:#1c4037;
+    --wash:#19342e;
+    --accent-soft:#1c4037;
+    --ok:#7edaba;
+    --error:#ffa4a8;
+    --shadow:0 2px 5px #050a0b0d;
+  }
+  *,*::before,*::after{box-sizing:border-box}
+  html{min-width:320px;background:var(--bg);-webkit-text-size-adjust:100%}
+  body{
+    margin:0;min-height:100vh;color:var(--text);
+    font-family:var(--font);font-size:14px;line-height:1.6;
+    background:var(--bg);
+    -webkit-font-smoothing:antialiased;
+  }
+  button,input{font:inherit;color:inherit}
+  button{cursor:pointer}
+  button:disabled{cursor:not-allowed}
+  [hidden]{display:none!important}
+  ::selection{background:var(--active);color:var(--ink)}
+  :focus-visible{outline:2px solid var(--bright);outline-offset:2px}
+
+  .page{width:100%;max-width:1220px;margin:0 auto;padding:26px 26px 28px}
+
+  /* ── 页头 ─────────────────────────── */
+  .site-header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 2px 18px;margin-bottom:18px;border-bottom:1px solid var(--line)}
+  .brand{display:flex;align-items:center;gap:13px;min-width:0}
+  .brand-mark{display:block;flex:none;width:40px;height:40px}
+  .brand-mark img{display:block;width:40px;height:40px;border-radius:12px}
+  .brand-text{min-width:0}
+  .brand-text h1{margin:0;font-size:clamp(21px,2.4vw,26px);font-weight:700;line-height:1.28;letter-spacing:.015em;color:var(--ink)}
+  .brand-text p{margin:2px 0 0;font-size:12px;line-height:1.55;color:var(--muted);letter-spacing:.01em}
+  .local-chip{display:inline-flex;align-items:center;gap:7px;flex:none;padding:6px 12px 6px 10px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-size:11.5px;line-height:1.5;color:var(--muted);white-space:nowrap}
+  .local-dot{width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px rgba(47,138,103,.12)}
+
+  /* ── 总体布局 ─────────────────────── */
+  .layout{
+    display:grid;gap:16px 18px;align-items:start;
+    grid-template-columns:minmax(0,1fr) 322px;
+    grid-template-areas:"board tools" "board solver";
+  }
+  .card{min-width:0;padding:20px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);box-shadow:var(--shadow)}
+  .board-card{grid-area:board;padding:20px 20px 16px}
+  .tools-card{grid-area:tools}
+  .solver-card{grid-area:solver}
+  .card h2{display:flex;align-items:center;gap:9px;margin:0;font-size:14.5px;font-weight:700;line-height:1.4;letter-spacing:.01em;color:var(--ink)}
+  .step-index{display:inline-grid;place-items:center;flex:none;min-width:24px;height:22px;padding:0 5px;border:1px solid var(--line);border-radius:6px;background:var(--soft);font-size:10px;font-weight:600;letter-spacing:.04em;color:var(--faint);font-variant-numeric:tabular-nums}
+  .card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:13px}
+  .mode-pill{flex:none;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--soft);font-size:11px;font-weight:600;line-height:1.5;color:var(--muted);white-space:nowrap}
+  .mode-pill.is-solve{border-color:var(--edge);background:var(--active);color:var(--green-text)}
+
+  /* ── 工具卡 ───────────────────────── */
+  .size-row{display:flex;align-items:flex-end;gap:8px;margin-top:14px}
+  .field{display:flex;flex-direction:column;gap:4px;flex:1;min-width:0}
+  .field span{font-size:11.5px;font-weight:600;line-height:1.5;color:var(--muted)}
+  .field input{width:100%;height:38px;padding:0 8px;border:1px solid var(--line-strong);border-radius:9px;background:var(--surface);font-size:13px;font-weight:600;line-height:1.4;color:var(--ink);outline:none;font-variant-numeric:tabular-nums;box-shadow:0 1px 1px rgba(16,24,40,.02)}
+  .field input:focus{border-color:var(--bright);box-shadow:0 0 0 3px color-mix(in srgb,var(--bright) 16%, transparent)}
+  .field input:disabled{background:var(--soft);color:var(--faint)}
+  .size-times{flex:none;height:38px;line-height:38px;font-size:12px;color:var(--faint)}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:42px;padding:0 15px;white-space:nowrap;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface);font-size:13px;font-weight:600;line-height:1.2;color:var(--ink);transition:background .16s,border-color .16s,box-shadow .16s,transform .12s}
+  .btn:hover:not(:disabled){background:var(--wash);border-color:var(--bright)}
+  .btn:active:not(:disabled){transform:scale(.985)}
+  .btn:disabled{opacity:.42}
+  .btn-primary{border-color:var(--accent);background:var(--accent);color:#fff}
+  .btn-primary:hover:not(:disabled){border-color:var(--bright);background:var(--bright)}
+  .btn-block{width:100%}
+  .btn-sm{height:38px;padding:0 13px;border-radius:9px;font-size:12.5px}
+  .btn-subtle{height:32px;padding:0 12px;border-color:var(--line);font-size:12px;color:var(--muted)}
+  .btn-solve{height:46px;font-size:14px;letter-spacing:.02em}
+
+  .tool-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-top:15px}
+  .tool{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:6px;min-width:0;min-height:68px;padding:8px 2px 7px;border:1px solid var(--line);border-radius:10px;background:var(--surface);font-size:11.5px;font-weight:600;line-height:1.3;color:var(--muted);transition:border-color .16s,background .16s,box-shadow .16s,color .16s,transform .12s}
+  .tool:hover:not(:disabled){background:var(--wash);border-color:var(--bright);color:var(--ink)}
+  .tool:active:not(:disabled){transform:scale(.97)}
+  .tool[aria-pressed="true"]{border-color:var(--accent);background:var(--active);color:var(--green-text);box-shadow:inset 0 0 0 1px var(--accent)}
+  .tool:disabled{opacity:.4}
+  .tool-icon{display:block;flex:none;width:34px;height:34px;border-radius:8px;background-color:var(--muted);background-position:center;background-size:cover;background-repeat:no-repeat;box-shadow:0 1px 2px rgba(16,24,36,.1)}
+  .tool-icon.wall{background-image:url("wall.png")}
+  .tool-icon.block{background-image:url("block.png")}
+  .tool-icon.target{background-image:url("target.png")}
+  .tool-icon.lift{background-image:url("lift.png")}
+  .tool-icon.erase{display:grid;place-items:center;background-image:none;color:var(--muted);background-color:var(--muted)}
+  .tool-icon.erase svg{display:block;width:21px;height:21px}
+
+  .tool-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:32px;margin-top:12px}
+  .counts{margin:0;font-size:11.5px;line-height:1.7;color:var(--muted);white-space:nowrap}
+  .counts b{margin-left:2px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
+  .counts .sep{margin:0 4px;color:var(--edge)}
+
+  .rules{margin-top:13px;padding-top:12px;border-top:1px solid var(--line)}
+  .rules summary{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;font-weight:600;line-height:1.6;color:var(--muted);list-style:none;cursor:pointer}
+  .rules summary::-webkit-details-marker{display:none}
+  .rules summary::after{content:"+";flex:none;width:18px;height:18px;display:grid;place-items:center;border:1px solid var(--line);border-radius:50%;font-size:13px;font-weight:500;line-height:1;color:var(--muted)}
+  .rules[open] summary::after{content:"−"}
+  .rules ul{margin:8px 0 0;padding-left:17px;font-size:12px;line-height:1.8;color:var(--muted)}
+  .rules li{margin:0 0 3px}
+  .rules li:last-child{margin-bottom:0}
+  .rules li::marker{color:var(--faint)}
+  .rules b{font-weight:600;color:var(--ink)}
+
+  /* ── 画布 ─────────────────────────── */
+  .board-shell{display:flex;justify-content:center;align-items:flex-start;min-height:320px;padding:20px;border:1px solid var(--line);border-radius:12px;background:var(--soft);overflow:auto;scrollbar-width:thin}
+  #board{
+    position:relative;display:grid;isolation:isolate;width:max-content;flex:none;
+    gap:var(--gap,3px);border-radius:8px;background:var(--edge);
+    box-shadow:0 0 0 1px rgba(17,25,25,.09),0 8px 22px rgba(17,25,25,.09);
+    touch-action:none;user-select:none;-webkit-user-select:none;
+    --cs:54px;--gap:3px;--step:57px;
+  }
+  .board.is-editing{cursor:crosshair}
+  .cell{
+    position:relative;width:var(--cs);height:var(--cs);border-radius:5px;overflow:hidden;
+    background-color:var(--muted);background-position:center;background-size:cover;background-repeat:no-repeat;
+    box-shadow:inset 0 0 0 1px rgba(18,28,30,.035);
+  }
+  .cell.floor{background-image:url("floor.png")}
+  .cell.wall{background-image:url("wall.png")}
+  .cell.target{background-image:url("target.png")}
+  .cell.lift{background-image:url("lift.png")}
+  .cell.lift::before{content:"";position:absolute;inset:0;z-index:1;border-radius:5px;background:var(--surface);opacity:0;pointer-events:none;transition:opacity .2s ease}
+  .cell.lift.down::before{opacity:1}
+  .board.is-editing .cell:hover{box-shadow:inset 0 0 0 2px var(--bright)}
+  .board.is-editing .cell.lift{cursor:pointer}
+  .lift-tag{position:absolute;z-index:4;top:4px;left:4px;display:grid;place-items:center;min-width:17px;height:17px;padding:0 4px;border-radius:5px;font-size:9.5px;font-weight:700;line-height:1;letter-spacing:.03em;pointer-events:none}
+  .cell.lift.up .lift-tag{background:var(--ink);color:var(--surface);box-shadow:0 1px 3px rgba(0,0,0,.25)}
+  .cell.lift.down .lift-tag{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.14)}
+
+  .ice-layer{position:absolute;inset:0;z-index:3;pointer-events:none}
+  .ice{
+    position:absolute;left:0;top:0;width:var(--cs);height:var(--cs);border-radius:5px;
+    background:url("block.png") center/cover no-repeat;
+    box-shadow:0 3px 7px rgba(8,14,16,.22);
+    transform:translate(calc(var(--x,0) * var(--step)),calc(var(--y,0) * var(--step)));
+    transition:transform .24s cubic-bezier(.22,.72,.24,1);will-change:transform;
+  }
+  .ice.no-motion{transition:none}
+  .ice::after{content:"";position:absolute;inset:2px;border:2px solid rgba(255,255,255,.94);border-radius:4px;opacity:0;pointer-events:none;transition:opacity .15s ease}
+  .ice.locked::after{opacity:1}
+  .ice-tag{position:absolute;right:4px;bottom:4px;display:grid;place-items:center;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--surface);color:var(--ink);font-size:10px;font-weight:700;line-height:1;box-shadow:0 1px 3px rgba(0,0,0,.26)}
+  .ice-check{position:absolute;top:4px;left:4px;display:none;place-items:center;width:17px;height:17px;border-radius:50%;background:var(--ink);color:var(--surface);font-size:10px;font-weight:700;line-height:1;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+  .ice.locked .ice-check{display:grid}
+  .board-tip{margin:12px 2px 0;font-size:12px;line-height:1.75;color:var(--muted)}
+
+  /* ── 求解卡 ───────────────────────── */
+  .solve-status{min-height:40px;margin:12px 0 12px;font-size:12px;line-height:1.72;color:var(--muted)}
+  .solve-status.is-error{color:var(--error)}
+  .solve-status.is-ok{color:var(--ok)}
+  .solution{margin-top:16px;padding-top:15px;border-top:1px solid var(--line);animation:fadeIn .22s ease both}
+  .solution-top{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:9px}
+  .eyebrow{display:block;margin-bottom:1px;font-size:11px;line-height:1.5;color:var(--muted)}
+  .solution-top strong{display:block;font-size:21px;font-weight:700;line-height:1.35;letter-spacing:-.01em;color:var(--ink);font-variant-numeric:tabular-nums}
+  .progress-count{padding-bottom:3px;font-size:12px;line-height:1.5;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+  .progress-track{height:4px;border-radius:99px;background:var(--soft);overflow:hidden}
+  .progress-track span{display:block;width:0;height:100%;border-radius:inherit;background:var(--accent);transition:width .24s ease}
+  .next-preview{min-height:21px;margin:11px 0 0;font-size:12.5px;font-weight:600;line-height:1.6;color:var(--ink)}
+  .next-preview.is-done{color:var(--ok)}
+  .solve-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:11px}
+  .solve-actions .btn{height:44px;padding:0 10px}
+  .log-hint{margin:13px 0 0;font-size:11.5px;line-height:1.6;color:var(--faint)}
+  .step-log{display:flex;flex-direction:column;gap:5px;max-height:154px;margin:13px 0 0;padding:0 4px 0 0;overflow-y:auto;list-style:none;font-size:12px;line-height:1.6;color:var(--muted);scrollbar-width:thin}
+  .step-log li{display:flex;align-items:flex-start;gap:8px}
+  .step-log .n{display:grid;place-items:center;flex:none;width:19px;height:19px;margin-top:1px;border-radius:50%;background:var(--soft);font-size:10px;font-weight:600;line-height:1;color:var(--muted);font-variant-numeric:tabular-nums}
+  .step-log .txt{min-width:0;overflow-wrap:anywhere}
+  .step-log li:last-child .txt{color:var(--ink)}
+  .solution-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px}
+  .text-btn{appearance:none;padding:2px 0;border:0;border-bottom:1px solid transparent;background:transparent;font-size:12px;font-weight:600;line-height:1.6;color:var(--muted);transition:color .16s,border-color .16s}
+  .text-btn:hover:not(:disabled){color:var(--ink);border-color:var(--bright)}
+  .text-btn:disabled{opacity:.4}
+
+  .site-footer{padding:20px 2px 0;font-size:11px;line-height:1.7;letter-spacing:.02em;text-align:center;color:var(--faint)}
+
+  .toast{position:fixed;left:50%;bottom:24px;z-index:100;max-width:calc(100vw - 32px);padding:9px 16px;border-radius:999px;background:var(--ink);color:var(--surface);font-size:12.5px;line-height:1.6;text-align:center;box-shadow:0 10px 26px rgba(10,18,21,.22);opacity:0;transform:translate(-50%,10px);pointer-events:none;transition:opacity .2s ease,transform .2s ease}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+
+  @keyframes fadeIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+
+  @media (max-width:980px){
+    .page{padding:18px 18px 24px}
+    .layout{grid-template-columns:minmax(0,1fr);grid-template-areas:"tools" "board" "solver";gap:14px}
+    .board-shell{min-height:240px}
+  }
+  @media (max-width:600px){
+    .page{padding:14px 12px 22px}
+    .site-header{padding:0 2px 14px;margin-bottom:14px}
+    .brand-mark{width:38px;height:38px;border-radius:11px}
+    .brand-mark svg{width:24px;height:24px}
+    .brand-text p{font-size:11px}
+    .local-chip{display:none}
+    .card{padding:16px;border-radius:14px}
+    .board-card{padding:16px 14px 13px}
+    .board-shell{min-height:200px;padding:10px;border-radius:10px}
+    .tool-grid{gap:6px}
+    .tool{min-height:64px;gap:5px;padding:7px 1px 6px;font-size:11px}
+    .tool-icon{width:30px;height:30px;border-radius:7px}
+    .tool-foot{gap:6px}
+    .counts{font-size:11px}
+    .counts .sep{margin:0 3px}
+    .solution-top strong{font-size:20px}
+    .step-log{max-height:126px}
+    .toast{bottom:16px;font-size:12px;padding:8px 14px}
+  }
+  @media (max-width:370px){
+    .size-row{gap:6px}
+    .field span{font-size:11px}
+    .tool{font-size:10.5px}
+    .counts{font-size:10.5px}
+  }
+  @media (prefers-reduced-motion:reduce){
+    *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="site-header">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <img src="../mark.svg" alt="" width="40" height="40">
+      </span>
+      <div class="brand-text">
+        <h1>推箱子解谜</h1>
+        <p>遗碑方阵 · 推冰块谜题，手动绘制自动求解</p>
+      </div>
+    </div>
+    <span class="local-chip"><span class="local-dot" aria-hidden="true"></span>本地计算，不上传题目</span>
+  </header>
+
+  <main class="layout">
+    <section class="card tools-card" aria-labelledby="toolsTitle">
+      <h2 id="toolsTitle"><span class="step-index" aria-hidden="true">01</span>画布与画笔</h2>
+      <div class="size-row">
+        <label class="field"><span>宽度</span><input id="inW" type="number" inputmode="numeric" min="3" max="24" step="1" value="9" aria-label="画布宽度（列数）"></label>
+        <span class="size-times" aria-hidden="true">×</span>
+        <label class="field"><span>高度</span><input id="inH" type="number" inputmode="numeric" min="3" max="24" step="1" value="8" aria-label="画布高度（行数）"></label>
+        <button class="btn btn-sm" id="btnResize" type="button">应用</button>
+      </div>
+
+      <div class="tool-grid" role="group" aria-label="画笔工具">
+        <button class="tool" type="button" data-tool="wall" aria-pressed="true" title="实体墙：按住拖动可连续绘制"><span class="tool-icon wall" aria-hidden="true"></span><span>实体墙</span></button>
+        <button class="tool" type="button" data-tool="block" aria-pressed="false" title="冰块：点击放置或移除"><span class="tool-icon block" aria-hidden="true"></span><span>冰块</span></button>
+        <button class="tool" type="button" data-tool="target" aria-pressed="false" title="目标点：点击放置或移除"><span class="tool-icon target" aria-hidden="true"></span><span>目标点</span></button>
+        <button class="tool" type="button" data-tool="lift" aria-pressed="false" title="升降墙：点击放置，再点可切换升起 / 落下"><span class="tool-icon lift" aria-hidden="true"></span><span>升降墙</span></button>
+        <button class="tool" type="button" data-tool="erase" aria-pressed="false" title="橡皮擦：按住拖动可连续擦除"><span class="tool-icon erase" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m8.5 19.5-4-4a2 2 0 0 1 0-2.8l8-8a2 2 0 0 1 2.8 0l4 4a2 2 0 0 1 0 2.8L12.6 19H18"/><path d="m8.8 7.2 8 8"/></svg></span><span>橡皮擦</span></button>
+      </div>
+
+      <div class="tool-foot">
+        <p class="counts" aria-live="polite">冰块<b id="countBlocks">0</b><span class="sep">·</span>目标点<b id="countTargets">0</b><span class="sep">·</span>升降墙<b id="countLifts">0</b></p>
+        <button class="btn btn-subtle" id="btnClear" type="button">清空画布</button>
+      </div>
+
+      <details class="rules">
+        <summary>规则与操作说明</summary>
+        <ul>
+          <li><b>冰块</b>被推动后会一直滑行，直到被实体墙、画布边缘、其他冰块或升起的升降墙挡住。</li>
+          <li>冰块停在<b>目标点</b>上会固定，不能再推动，但仍会挡住其他冰块。</li>
+          <li><b>升降墙</b>点击切换升 / 落；升起的会挡住冰块，落下的可以通行，上面有冰块时不能切换。</li>
+          <li><b>解谜</b>会搜索最短步骤，推一次冰块或切换一次升降墙各算一步。全部冰块停在目标点上即完成。</li>
+          <li>画布边缘默认可行走，没有预设围墙；可按你手上的题目自由绘制实体墙。冰块滑到画布边缘也会停下。</li>
+          <li>编辑时按住拖动可连续画实体墙或用橡皮擦；欢迎按你手上的谜题布置尺寸和图案。</li>
+        </ul>
+      </details>
+    </section>
+
+    <section class="card board-card" aria-labelledby="boardTitle">
+      <div class="card-head">
+        <h2 id="boardTitle"><span class="step-index" aria-hidden="true">02</span>布置题目</h2>
+        <span class="mode-pill" id="modePill">编辑中</span>
+      </div>
+      <div class="board-shell" id="boardShell">
+        <div class="board is-editing" id="board" role="grid" aria-label="谜题网格" aria-describedby="boardTip"></div>
+      </div>
+      <p class="board-tip" id="boardTip">按住拖动可连续绘制实体墙或用橡皮擦擦除；其余工具点击使用。画布边缘默认可通行，也可按题目自由绘制实体墙。</p>
+    </section>
+
+    <section class="card solver-card" aria-labelledby="solverTitle">
+      <h2 id="solverTitle"><span class="step-index" aria-hidden="true">03</span>自动求解</h2>
+      <p class="solve-status" id="solveStatus" role="status" aria-live="polite">画好题目后点击「解谜」，会自动求出最短解法。</p>
+      <button class="btn btn-primary btn-block btn-solve" id="btnSolve" type="button">解谜</button>
+
+      <div class="solution" id="solutionPanel" hidden>
+        <div class="solution-top">
+          <div><span class="eyebrow">最短解法</span><strong id="solutionSteps">0 步</strong></div>
+          <span class="progress-count" id="stepCounter" aria-label="已执行步数">0 / 0</span>
+        </div>
+        <div class="progress-track" role="progressbar" aria-label="演示进度" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" id="progressTrack"><span id="progressBar"></span></div>
+        <p class="next-preview" id="nextPreview"></p>
+        <div class="solve-actions">
+          <button class="btn btn-primary" id="btnNext" type="button">下一步</button>
+          <button class="btn" id="btnPlay" type="button">完整演示</button>
+        </div>
+        <p class="log-hint" id="logHint">执行步骤后，已完成的步骤会列在这里。</p>
+        <ol class="step-log" id="stepLog" aria-label="已执行的步骤"></ol>
+        <div class="solution-foot">
+          <button class="text-btn" id="btnReplay" type="button">重置演示</button>
+          <button class="text-btn" id="btnBackEdit" type="button">返回布置</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">计算在当前浏览器内完成 · 无需联网</footer>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function(){
+  'use strict';
+
+  var $ = function(sel, root){ return (root || document).querySelector(sel); };
+  var $$ = function(sel, root){ return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
+
+  var MIN_SIZE = 3, MAX_SIZE = 24;
+  var MAX_BLOCKS = 16, MAX_LIFTS = 20;
+  var SEARCH_LIMIT = 250000;
+  var DEMO_DELAY = 680;
+  var DEFAULT_MSG = '画好题目后点击「解谜」，会自动求出最短解法。';
+  var EDIT_TIP = '按住拖动可连续绘制实体墙或用橡皮擦擦除；其余工具点击使用。画布边缘默认可通行，也可按题目自由绘制实体墙。';
+  var SOLVE_TIP = '正在查看解法。用「下一步」逐步执行，或「完整演示」自动播放；「返回布置」可以继续修改题目。';
+  var TOOL_NAMES = { wall:'实体墙', block:'冰块', target:'目标点', lift:'升降墙', erase:'橡皮擦' };
+  var DIRS = [ { dx:0, dy:-1, name:'上' }, { dx:1, dy:0, name:'右' }, { dx:0, dy:1, name:'下' }, { dx:-1, dy:0, name:'左' } ];
+
+  var board = $('#board');
+  var boardShell = $('#boardShell');
+  var boardTip = $('#boardTip');
+  var modePill = $('#modePill');
+  var inW = $('#inW'), inH = $('#inH');
+  var btnResize = $('#btnResize'), btnClear = $('#btnClear');
+  var countBlocks = $('#countBlocks'), countTargetsEl = $('#countTargets'), countLifts = $('#countLifts');
+  var solveStatus = $('#solveStatus');
+  var btnSolve = $('#btnSolve');
+  var solutionPanel = $('#solutionPanel');
+  var solutionSteps = $('#solutionSteps');
+  var stepCounter = $('#stepCounter');
+  var progressTrack = $('#progressTrack');
+  var progressBar = $('#progressBar');
+  var nextPreview = $('#nextPreview');
+  var btnNext = $('#btnNext'), btnPlay = $('#btnPlay');
+  var stepLog = $('#stepLog'), logHint = $('#logHint');
+  var btnReplay = $('#btnReplay'), btnBackEdit = $('#btnBackEdit');
+  var toastEl = $('#toast');
+  var toolButtons = $$('.tool');
+
+  var level = null;
+  var mode = 'edit';
+  var game = null;
+  var solution = null;
+  var stepIndex = 0;
+  var playing = false;
+  var playTimer = null;
+  var solving = false;
+  var tool = 'wall';
+  var paint = null;
+  var toastTimer = null;
+  var builtW = -1, builtH = -1;
+  var cellEls = [];
+  var liftTags = [];
+  var iceEls = [];
+  var liftCells = [];
+  var liftIndexAt = [];
+
+  function clamp(v, a, b){ return Math.max(a, Math.min(b, v)); }
+
+  function makeGrid(w, h){
+    var grid = [];
+    for(var y=0; y<h; y++){
+      var row = [];
+      for(var x=0; x<w; x++){
+        row.push({
+          wall: false,
+          target: false,
+          lift: false,
+          liftUp: false
+        });
+      }
+      grid.push(row);
+    }
+    return grid;
+  }
+  function blankLevel(w, h){ return { w:w, h:h, grid:makeGrid(w,h), blocks:[] }; }
+  function countTargets(){
+    var n = 0;
+    for(var y=0; y<level.h; y++) for(var x=0; x<level.w; x++) if(level.grid[y][x].target) n++;
+    return n;
+  }
+  function currentBlocks(){ return mode === 'edit' ? level.blocks : game.blocks; }
+
+  function updateLiftIndex(){
+    liftCells = [];
+    liftIndexAt = [];
+    for(var y=0; y<level.h; y++){
+      var row = [];
+      for(var x=0; x<level.w; x++){
+        if(level.grid[y][x].lift){
+          row.push(liftCells.length);
+          liftCells.push({ x:x, y:y });
+        } else {
+          row.push(-1);
+        }
+      }
+      liftIndexAt.push(row);
+    }
+  }
+  function isLiftUpAt(li){
+    var c = liftCells[li];
+    return mode === 'edit' ? !!level.grid[c.y][c.x].liftUp : !!game.lifts[li];
+  }
+
+  function setStatus(msg, kind){
+    if(solveStatus.textContent !== msg) solveStatus.textContent = msg;
+    solveStatus.classList.toggle('is-error', kind === 'error');
+    solveStatus.classList.toggle('is-ok', kind === 'ok');
+  }
+  function markEdited(){
+    if(mode === 'edit' && !solving) setStatus(DEFAULT_MSG);
+  }
+  function toast(msg){
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function(){ toastEl.classList.remove('show'); }, 2200);
+  }
+
+  /* ── 棋盘构建与绘制 ───────────────── */
+  function rebuildBoard(){
+    board.innerHTML = '';
+    board.style.gridTemplateColumns = 'repeat(' + level.w + ', var(--cs))';
+    board.style.gridTemplateRows = 'repeat(' + level.h + ', var(--cs))';
+    cellEls = [];
+    liftTags = [];
+    iceEls = [];
+    var frag = document.createDocumentFragment();
+    for(var y=0; y<level.h; y++){
+      var row = [], tagRow = [];
+      for(var x=0; x<level.w; x++){
+        var cell = document.createElement('div');
+        cell.className = 'cell floor';
+        cell.dataset.x = String(x);
+        cell.dataset.y = String(y);
+        cell.setAttribute('role', 'gridcell');
+        var tag = document.createElement('span');
+        tag.className = 'lift-tag';
+        tag.hidden = true;
+        tag.setAttribute('aria-hidden', 'true');
+        cell.appendChild(tag);
+        frag.appendChild(cell);
+        row.push(cell);
+        tagRow.push(tag);
+      }
+      cellEls.push(row);
+      liftTags.push(tagRow);
+    }
+    var layer = document.createElement('div');
+    layer.className = 'ice-layer';
+    layer.setAttribute('aria-hidden', 'true');
+    frag.appendChild(layer);
+    board.appendChild(frag);
+    builtW = level.w;
+    builtH = level.h;
+  }
+
+  function syncIce(n){
+    var layer = $('.ice-layer', board);
+    if(!layer) return;
+    while(iceEls.length < n){
+      var el = document.createElement('div');
+      el.className = 'ice no-motion';
+      var check = document.createElement('span');
+      check.className = 'ice-check';
+      check.textContent = '✓';
+      var tag = document.createElement('span');
+      tag.className = 'ice-tag';
+      el.appendChild(check);
+      el.appendChild(tag);
+      layer.appendChild(el);
+      iceEls.push({ root:el, tag:tag });
+    }
+    while(iceEls.length > n){
+      var last = iceEls.pop();
+      last.root.remove();
+    }
+  }
+
+  function cellLabel(x, y, li){
+    var c = level.grid[y][x];
+    var base = '第 ' + (y+1) + ' 行第 ' + (x+1) + ' 列，';
+    if(c.wall) return base + '实体墙';
+    var parts = [];
+    if(li >= 0) parts.push(isLiftUpAt(li) ? '升降墙（升起）' : '升降墙（落下）');
+    var blocks = currentBlocks();
+    for(var i=0; i<blocks.length; i++){
+      if(blocks[i].x === x && blocks[i].y === y){
+        var locked = mode === 'edit' ? !!c.target : !!blocks[i].locked;
+        parts.push('冰块 ' + (i+1) + (locked ? '，已固定在目标点' : '，可移动'));
+        break;
+      }
+    }
+    if(c.target) parts.push('目标点');
+    if(!parts.length) parts.push('空地');
+    return base + parts.join('，');
+  }
+
+  function render(){
+    if(!level) return;
+    if(builtW !== level.w || builtH !== level.h){
+      rebuildBoard();
+      fitBoard();
+    }
+    updateLiftIndex();
+    var blocks = currentBlocks();
+
+    for(var y=0; y<level.h; y++){
+      for(var x=0; x<level.w; x++){
+        var c = level.grid[y][x];
+        var li = liftIndexAt[y][x];
+        var cell = cellEls[y][x];
+        var tag = liftTags[y][x];
+        var cls = 'cell ';
+        if(c.wall){
+          cls += 'wall';
+          tag.hidden = true;
+        } else if(li >= 0){
+          var up = isLiftUpAt(li);
+          cls += 'lift ' + (up ? 'up' : 'down');
+          tag.hidden = false;
+          tag.textContent = up ? '升' : '落';
+        } else if(c.target){
+          cls += 'target';
+          tag.hidden = true;
+        } else {
+          cls += 'floor';
+          tag.hidden = true;
+        }
+        cell.className = cls;
+        cell.setAttribute('aria-label', cellLabel(x, y, li));
+      }
+    }
+
+    syncIce(blocks.length);
+    blocks.forEach(function(b, i){
+      var e = iceEls[i];
+      if(!e) return;
+      e.root.style.setProperty('--x', String(b.x));
+      e.root.style.setProperty('--y', String(b.y));
+      var locked = mode === 'edit' ? !!level.grid[b.y][b.x].target : !!b.locked;
+      e.root.classList.toggle('locked', locked);
+      e.tag.textContent = String(i + 1);
+    });
+
+    countBlocks.textContent = String(level.blocks.length);
+    countTargetsEl.textContent = String(countTargets());
+    countLifts.textContent = String(liftCells.length);
+
+    requestAnimationFrame(function(){
+      iceEls.forEach(function(e){ e.root.classList.remove('no-motion'); });
+    });
+  }
+
+  function fitBoard(){
+    if(!level) return;
+    var style = getComputedStyle(boardShell);
+    var inner = boardShell.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    if(!isFinite(inner) || inner <= 0) return;
+    var gap = window.innerWidth <= 600 ? 2 : 3;
+    var cell = Math.floor((inner - gap * (level.w - 1)) / level.w);
+    if(window.innerWidth >= 980){
+      var byHeight = Math.floor((window.innerHeight - 330) / level.h);
+      cell = Math.min(cell, Math.max(28, byHeight));
+    } else {
+      cell = Math.max(cell, 14);
+    }
+    cell = Math.min(62, Math.max(8, cell));
+    board.style.setProperty('--cs', cell + 'px');
+    board.style.setProperty('--gap', gap + 'px');
+    board.style.setProperty('--step', (cell + gap) + 'px');
+  }
+
+  /* ── 界面状态 ─────────────────────── */
+  function updateControls(){
+    var editing = mode === 'edit' && !solving;
+    toolButtons.forEach(function(b){
+      b.disabled = !editing;
+      b.setAttribute('aria-pressed', b.dataset.tool === tool ? 'true' : 'false');
+    });
+    inW.disabled = !editing;
+    inH.disabled = !editing;
+    btnResize.disabled = !editing;
+    btnClear.disabled = !editing;
+    btnSolve.disabled = !editing;
+    board.classList.toggle('is-editing', editing);
+    modePill.textContent = mode === 'edit' ? '编辑中' : '解法演示';
+    modePill.classList.toggle('is-solve', mode !== 'edit');
+    boardTip.textContent = mode === 'edit' ? EDIT_TIP : SOLVE_TIP;
+    board.setAttribute('aria-label', '谜题网格，' + level.w + ' 列 ' + level.h + ' 行，' + (mode === 'edit' ? '正在编辑' : '正在查看解法'));
+  }
+
+  function stepText(step){
+    if(step.type === 'push') return '向' + DIRS[step.d].name + '推动冰块 ' + (step.i + 1);
+    var c = liftCells[step.j];
+    return (step.up ? '升起' : '落下') + '升降墙（' + (c.y + 1) + ' 行 ' + (c.x + 1) + ' 列）';
+  }
+
+  function updateSolutionUI(){
+    if(!solution) return;
+    var total = solution.length;
+    var done = stepIndex >= total;
+    stepCounter.textContent = stepIndex + ' / ' + total;
+    progressTrack.setAttribute('aria-valuemax', String(total));
+    progressTrack.setAttribute('aria-valuenow', String(stepIndex));
+    progressBar.style.width = (total ? Math.round(stepIndex / total * 100) : 100) + '%';
+    if(done){
+      nextPreview.textContent = '全部冰块已到达目标点。';
+      nextPreview.classList.add('is-done');
+      btnNext.disabled = true;
+      btnPlay.textContent = '重新演示';
+      btnPlay.disabled = false;
+    } else {
+      nextPreview.textContent = '下一步：' + stepText(solution[stepIndex]);
+      nextPreview.classList.remove('is-done');
+      btnNext.disabled = false;
+      btnPlay.textContent = playing ? '暂停演示' : (stepIndex > 0 ? '继续演示' : '完整演示');
+      btnPlay.disabled = false;
+    }
+    btnReplay.disabled = stepIndex === 0 && !playing;
+  }
+
+  function addLogEntry(n, text){
+    var li = document.createElement('li');
+    var no = document.createElement('span');
+    no.className = 'n';
+    no.textContent = String(n);
+    var txt = document.createElement('span');
+    txt.className = 'txt';
+    txt.textContent = text;
+    li.appendChild(no);
+    li.appendChild(txt);
+    stepLog.appendChild(li);
+    stepLog.scrollTop = stepLog.scrollHeight;
+  }
+
+  /* ── 工具与编辑 ───────────────────── */
+  function setTool(name){
+    if(mode !== 'edit' || solving) return;
+    if(!TOOL_NAMES[name]) return;
+    tool = name;
+    toolButtons.forEach(function(b){
+      b.setAttribute('aria-pressed', b.dataset.tool === tool ? 'true' : 'false');
+    });
+  }
+
+  function applyTool(x, y, which, dragging){
+    if(!level || mode !== 'edit' || solving) return false;
+    var c = level.grid[y][x];
+    var bi = -1;
+    for(var i=0; i<level.blocks.length; i++){
+      if(level.blocks[i].x === x && level.blocks[i].y === y){ bi = i; break; }
+    }
+    var changed = false;
+
+    if(which === 'wall'){
+      if(dragging && c.wall) return false;
+      c.wall = true; c.target = false; c.lift = false; c.liftUp = false;
+      if(bi >= 0) level.blocks.splice(bi, 1);
+      changed = true;
+    } else if(which === 'erase'){
+      if(dragging && !c.wall && !c.target && !c.lift && bi < 0) return false;
+      c.wall = false; c.target = false; c.lift = false; c.liftUp = false;
+      if(bi >= 0) level.blocks.splice(bi, 1);
+      changed = true;
+    } else if(which === 'block'){
+      if(c.wall){ toast('实体墙上不能放冰块'); return false; }
+      if(bi >= 0){
+        level.blocks.splice(bi, 1);
+        changed = true;
+      } else {
+        if(c.lift && c.liftUp){ toast('请先把升降墙落下，再在这格放置冰块'); return false; }
+        if(level.blocks.length >= MAX_BLOCKS){ toast('最多支持 ' + MAX_BLOCKS + ' 个冰块'); return false; }
+        level.blocks.push({ x:x, y:y });
+        changed = true;
+      }
+    } else if(which === 'target'){
+      if(c.wall){ toast('实体墙上不能放目标点'); return false; }
+      c.target = !c.target;
+      if(c.target){ c.lift = false; c.liftUp = false; }
+      changed = true;
+    } else if(which === 'lift'){
+      if(c.wall){ toast('实体墙上不能放升降墙'); return false; }
+      if(c.lift){
+        if(bi >= 0){ toast('这格上有冰块，移开后再切换升降墙'); return false; }
+        c.liftUp = !c.liftUp;
+        changed = true;
+      } else {
+        if(bi >= 0){ toast('这格上有冰块，移开后再放置升降墙'); return false; }
+        if(liftCells.length >= MAX_LIFTS){ toast('最多支持 ' + MAX_LIFTS + ' 个升降墙'); return false; }
+        c.lift = true; c.liftUp = true; c.target = false;
+        changed = true;
+      }
+    }
+
+    if(changed){
+      render();
+      markEdited();
+    }
+    return changed;
+  }
+
+  function resizeLevel(nw, nh){
+    var old = level;
+    var ng = makeGrid(nw, nh);
+    for(var y=1; y<old.h-1 && y<nh-1; y++){
+      for(var x=1; x<old.w-1 && x<nw-1; x++){
+        var s = old.grid[y][x];
+        ng[y][x] = { wall:s.wall, target:s.target, lift:s.lift, liftUp:s.liftUp };
+      }
+    }
+    var blocks = old.blocks.filter(function(b){
+      return b.x > 0 && b.y > 0 && b.x < nw-1 && b.y < nh-1 && !ng[b.y][b.x].wall;
+    });
+    level = { w:nw, h:nh, grid:ng, blocks:blocks };
+    inW.value = String(nw);
+    inH.value = String(nh);
+    render();
+    fitBoard();
+    markEdited();
+  }
+
+  function cellFromPoint(cx, cy){
+    var el = document.elementFromPoint(cx, cy);
+    if(!el || !el.closest) return null;
+    var cell = el.closest('#board .cell');
+    if(!cell) return null;
+    return { x: Number(cell.dataset.x), y: Number(cell.dataset.y) };
+  }
+
+  function endPaint(e){
+    if(e && paint && e.pointerId !== undefined && e.pointerId !== paint.id) return;
+    paint = null;
+  }
+
+  board.addEventListener('pointerdown', function(e){
+    if(mode !== 'edit' || solving) return;
+    if(e.pointerType === 'mouse' && e.button !== 0) return;
+    var c = cellFromPoint(e.clientX, e.clientY);
+    if(!c) return;
+    e.preventDefault();
+    applyTool(c.x, c.y, tool, false);
+    if(tool === 'wall' || tool === 'erase'){
+      paint = { id:e.pointerId, tool:tool, last:c.x + ',' + c.y };
+      try { board.setPointerCapture(e.pointerId); } catch(err){}
+    }
+  });
+
+  board.addEventListener('pointermove', function(e){
+    if(!paint || e.pointerId !== paint.id || mode !== 'edit' || solving) return;
+    if(e.pointerType === 'mouse' && e.buttons === 0){ endPaint(); return; }
+    var c = cellFromPoint(e.clientX, e.clientY);
+    if(!c) return;
+    var key = c.x + ',' + c.y;
+    if(key === paint.last) return;
+    paint.last = key;
+    applyTool(c.x, c.y, paint.tool, true);
+  });
+  board.addEventListener('pointerup', endPaint);
+  board.addEventListener('pointercancel', endPaint);
+  board.addEventListener('lostpointercapture', endPaint);
+  window.addEventListener('pointerup', endPaint);
+
+  /* ── 求解器：广度优先搜索最短步骤 ─── */
+  function solveLevel(){
+    updateLiftIndex();
+    var w = level.w, h = level.h, n = w * h;
+    var walls = new Uint8Array(n), targets = new Uint8Array(n);
+    for(var y=0; y<h; y++){
+      for(var x=0; x<w; x++){
+        var c = level.grid[y][x], p = y * w + x;
+        if(c.wall) walls[p] = 1;
+        if(c.target) targets[p] = 1;
+      }
+    }
+    var lifts = liftCells;
+    var liftCount = lifts.length;
+    var liftAt = new Int16Array(n);
+    liftAt.fill(-1);
+    var liftPos = [];
+    for(var j=0; j<liftCount; j++){
+      var lp = lifts[j].y * w + lifts[j].x;
+      liftAt[lp] = j;
+      liftPos.push(lp);
+    }
+    var nb = level.blocks.length;
+    var startPos = [];
+    for(var i=0; i<nb; i++) startPos.push(level.blocks[i].y * w + level.blocks[i].x);
+    var startLocked = 0;
+    for(i=0; i<nb; i++) if(targets[startPos[i]]) startLocked |= (1 << i);
+    var startMask = 0;
+    for(j=0; j<liftCount; j++){
+      if(level.grid[lifts[j].y][lifts[j].x].liftUp) startMask |= (1 << j);
+    }
+    var goal = (1 << nb) - 1;
+    if(startLocked === goal) return { status:'solved', actions:[] };
+
+    function keyOf(pos, locked, mask){ return pos.join(',') + '|' + locked + '|' + mask; }
+    function occupied(pos, p){
+      for(var k=0; k<pos.length; k++) if(pos[k] === p) return true;
+      return false;
+    }
+    function reconstruct(index, nodes){
+      var acts = [];
+      while(nodes[index].parent !== -1){
+        acts.push(nodes[index].action);
+        index = nodes[index].parent;
+      }
+      acts.reverse();
+      return acts;
+    }
+
+    var nodes = [ { pos:startPos, locked:startLocked, mask:startMask, parent:-1, action:null } ];
+    var seen = new Set();
+    seen.add(keyOf(startPos, startLocked, startMask));
+    var head = 0;
+
+    while(head < nodes.length){
+      if(nodes.length > SEARCH_LIMIT) return { status:'limit' };
+      var idx = head++;
+      var cur = nodes[idx];
+      var pos = cur.pos, locked = cur.locked, mask = cur.mask;
+
+      for(var bi=0; bi<nb; bi++){
+        if((locked >> bi) & 1) continue;
+        var bp = pos[bi], bx = bp % w, by = Math.floor(bp / w);
+        for(var d=0; d<4; d++){
+          var dx = DIRS[d].dx, dy = DIRS[d].dy;
+          var nx = bx + dx, ny = by + dy;
+          if(nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          var first = ny * w + nx;
+          if(walls[first] || occupied(pos, first)) continue;
+          var fl = liftAt[first];
+          if(fl >= 0 && ((mask >> fl) & 1)) continue;
+          var slide = first, tx = nx, ty = ny;
+          while(true){
+            tx += dx; ty += dy;
+            if(tx < 0 || ty < 0 || tx >= w || ty >= h) break;
+            var tp = ty * w + tx;
+            if(walls[tp] || occupied(pos, tp)) break;
+            var tl = liftAt[tp];
+            if(tl >= 0 && ((mask >> tl) & 1)) break;
+            slide = tp;
+          }
+          var npos = pos.slice();
+          npos[bi] = slide;
+          var nlocked = locked | (targets[slide] ? (1 << bi) : 0);
+          var k1 = keyOf(npos, nlocked, mask);
+          if(seen.has(k1)) continue;
+          seen.add(k1);
+          nodes.push({
+            pos:npos, locked:nlocked, mask:mask, parent:idx,
+            action:{ type:'push', i:bi, d:d, to:slide }
+          });
+          if(nlocked === goal){
+            return { status:'solved', actions:reconstruct(nodes.length - 1, nodes) };
+          }
+        }
+      }
+
+      for(var lj=0; lj<liftCount; lj++){
+        if(occupied(pos, liftPos[lj])) continue;
+        var nmask = mask ^ (1 << lj);
+        var k2 = keyOf(pos, locked, nmask);
+        if(seen.has(k2)) continue;
+        seen.add(k2);
+        nodes.push({
+          pos:pos, locked:locked, mask:nmask, parent:idx,
+          action:{ type:'lift', j:lj, up:!!(nmask & (1 << lj)) }
+        });
+      }
+    }
+    return { status:'unsolvable' };
+  }
+
+  /* ── 解谜流程 ─────────────────────── */
+  function startSolve(){
+    if(mode !== 'edit' || solving) return;
+    var blocks = level.blocks.length;
+    var targets = countTargets();
+    if(blocks === 0){
+      setStatus('请先放置至少一个冰块，再点击「解谜」。', 'error');
+      toast('还没有放置冰块');
+      return;
+    }
+    if(blocks !== targets){
+      setStatus('冰块与目标点数量不一致（冰块 ' + blocks + ' 个，目标点 ' + targets + ' 个）。', 'error');
+      toast('冰块与目标点数量需要一致');
+      return;
+    }
+    solving = true;
+    btnSolve.textContent = '计算中…';
+    btnSolve.disabled = true;
+    updateControls();
+    setStatus('正在搜索最短解法…');
+    setTimeout(function(){
+      var result = solveLevel();
+      solving = false;
+      btnSolve.textContent = '解谜';
+      if(result.status === 'solved'){
+        if(result.actions.length === 0){
+          updateControls();
+          setStatus('所有冰块已经在目标点上，当前题目已完成。', 'ok');
+          toast('当前题目已经完成，无需移动');
+          return;
+        }
+        beginSolution(result.actions);
+      } else if(result.status === 'unsolvable'){
+        updateControls();
+        setStatus('没有找到解法。可以调整冰块、目标点或升降墙的位置，再试一次。', 'error');
+        toast('没有找到解法');
+      } else {
+        updateControls();
+        setStatus('搜索状态过多，未能完成求解。请减少冰块或升降墙后再试。', 'error');
+        toast('搜索范围过大，未能完成');
+      }
+    }, 30);
+  }
+
+  function beginSolution(actions){
+    mode = 'solve';
+    game = {
+      blocks: level.blocks.map(function(b){
+        return { x:b.x, y:b.y, locked:!!level.grid[b.y][b.x].target };
+      }),
+      lifts: liftCells.map(function(c){ return !!level.grid[c.y][c.x].liftUp; })
+    };
+    solution = actions;
+    stepIndex = 0;
+    stopPlayback();
+    solutionPanel.hidden = false;
+    btnSolve.hidden = true;
+    stepLog.innerHTML = '';
+    logHint.hidden = false;
+    solutionSteps.textContent = actions.length + ' 步';
+    setStatus('已找到最短解法，共 ' + actions.length + ' 步。', 'ok');
+    render();
+    updateControls();
+    updateSolutionUI();
+  }
+
+  function stopPlayback(){
+    playing = false;
+    if(playTimer){ clearTimeout(playTimer); playTimer = null; }
+  }
+
+  function applyNextStep(){
+    if(!solution || mode !== 'solve' || stepIndex >= solution.length) return false;
+    var step = solution[stepIndex];
+    if(step.type === 'push'){
+      var b = game.blocks[step.i];
+      b.x = step.to % level.w;
+      b.y = Math.floor(step.to / level.w);
+      if(level.grid[b.y][b.x].target) b.locked = true;
+    } else {
+      game.lifts[step.j] = !!step.up;
+    }
+    stepIndex += 1;
+    render();
+    addLogEntry(stepIndex, stepText(step));
+    logHint.hidden = true;
+    updateSolutionUI();
+    return true;
+  }
+
+  function resetSolutionView(){
+    if(!solution) return;
+    stopPlayback();
+    game = {
+      blocks: level.blocks.map(function(b){
+        return { x:b.x, y:b.y, locked:!!level.grid[b.y][b.x].target };
+      }),
+      lifts: liftCells.map(function(c){ return !!level.grid[c.y][c.x].liftUp; })
+    };
+    stepIndex = 0;
+    stepLog.innerHTML = '';
+    logHint.hidden = false;
+    render();
+    updateSolutionUI();
+    setStatus('已重置演示，可重新点击「下一步」或「完整演示」。', 'ok');
+  }
+
+  function finishPlayback(){
+    stopPlayback();
+    updateSolutionUI();
+    setStatus('演示完成，所有冰块均已停在目标点上。', 'ok');
+  }
+
+  function scheduleNextPlay(){
+    if(!playing) return;
+    playTimer = setTimeout(function(){
+      if(!playing) return;
+      if(stepIndex >= solution.length){ finishPlayback(); return; }
+      applyNextStep();
+      if(stepIndex >= solution.length){ finishPlayback(); return; }
+      scheduleNextPlay();
+    }, DEMO_DELAY);
+  }
+
+  function togglePlay(){
+    if(!solution) return;
+    if(playing){
+      stopPlayback();
+      updateSolutionUI();
+      setStatus('演示已暂停。点击「继续演示」或「下一步」继续。', 'ok');
+      return;
+    }
+    if(stepIndex >= solution.length) resetSolutionView();
+    if(!solution) return;
+    playing = true;
+    clearTimeout(playTimer);
+    setStatus('正在完整演示…');
+    if(!applyNextStep()){ stopPlayback(); updateSolutionUI(); return; }
+    if(stepIndex >= solution.length){ finishPlayback(); return; }
+    updateSolutionUI();
+    scheduleNextPlay();
+  }
+
+  function returnToEdit(){
+    stopPlayback();
+    mode = 'edit';
+    game = null;
+    solution = null;
+    stepIndex = 0;
+    solutionPanel.hidden = true;
+    btnSolve.hidden = false;
+    btnSolve.textContent = '解谜';
+    stepLog.innerHTML = '';
+    logHint.hidden = false;
+    setStatus(DEFAULT_MSG);
+    render();
+    updateControls();
+  }
+
+  function resetAll(){
+    stopPlayback();
+    mode = 'edit';
+    game = null;
+    solution = null;
+    stepIndex = 0;
+    paint = null;
+    solutionPanel.hidden = true;
+    btnSolve.hidden = false;
+    btnSolve.textContent = '解谜';
+    stepLog.innerHTML = '';
+    logHint.hidden = false;
+    render();
+    updateControls();
+    setStatus('画布已清空，可以重新布置题目。');
+  }
+
+  /* ── 事件绑定 ─────────────────────── */
+  toolButtons.forEach(function(b){
+    b.addEventListener('click', function(){ setTool(b.dataset.tool); });
+  });
+
+  btnResize.addEventListener('click', function(){
+    if(mode !== 'edit' || solving) return;
+    var nw = parseInt(inW.value, 10);
+    var nh = parseInt(inH.value, 10);
+    if(!isFinite(nw)) nw = level.w;
+    if(!isFinite(nh)) nh = level.h;
+    nw = clamp(nw, MIN_SIZE, MAX_SIZE);
+    nh = clamp(nh, MIN_SIZE, MAX_SIZE);
+    inW.value = String(nw);
+    inH.value = String(nh);
+    if(nw === level.w && nh === level.h){ toast('当前画布已经是 ' + nw + ' × ' + nh); return; }
+    resizeLevel(nw, nh);
+    toast('画布已调整为 ' + nw + ' × ' + nh);
+  });
+  inW.addEventListener('keydown', function(e){ if(e.key === 'Enter'){ e.preventDefault(); btnResize.click(); } });
+  inH.addEventListener('keydown', function(e){ if(e.key === 'Enter'){ e.preventDefault(); btnResize.click(); } });
+
+  btnClear.addEventListener('click', function(){
+    if(mode !== 'edit' || solving) return;
+    level = blankLevel(level.w, level.h);
+    resetAll();
+    toast('画布已清空');
+  });
+
+  btnSolve.addEventListener('click', startSolve);
+
+  btnNext.addEventListener('click', function(){
+    if(!solution || mode !== 'solve') return;
+    if(playing) stopPlayback();
+    if(!applyNextStep()) return;
+    if(stepIndex >= solution.length){
+      setStatus('演示完成，所有冰块均已停在目标点上。', 'ok');
+    } else {
+      setStatus('已找到最短解法，共 ' + solution.length + ' 步。', 'ok');
+    }
+    updateSolutionUI();
+  });
+  btnPlay.addEventListener('click', togglePlay);
+  btnReplay.addEventListener('click', resetSolutionView);
+  btnBackEdit.addEventListener('click', returnToEdit);
+
+  window.addEventListener('resize', fitBoard);
+  if(typeof ResizeObserver !== 'undefined'){
+    new ResizeObserver(function(){ fitBoard(); }).observe(boardShell);
+  }
+
+  /* ── 启动：空白画布，由用户自行绘制题目 ─ */
+  level = blankLevel(9, 8);
+  render();
+  fitBoard();
+  updateControls();
+  setStatus(DEFAULT_MSG);
+})();
+</script>
+</body>
+</html>

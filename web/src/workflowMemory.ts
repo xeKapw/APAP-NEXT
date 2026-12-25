@@ -1,14 +1,17 @@
 import type { Snapshot } from './model'
 import { readQueue } from './queueMemory'
 import { t } from './text'
-import { fromJob, valid, type Library, type RecordLine } from './workflowPlan'
+import { fromJob, upgradeMinigameRows, valid, type Library, type RecordLine } from './workflowPlan'
 
 const key = 'workflow.v1'
 const historyKey = key + '.history'
 function loadPlans(): Library | undefined {
   const raw = localStorage.getItem(key)
   if (!raw) return
-  const data = JSON.parse(raw)
+  const parsed = JSON.parse(raw) as Library
+  // V5 移除了“宝箱开锁”；旧方案先升级再校验，避免整库被判损坏。
+  const data: Library = { ...parsed,
+    plans: parsed.plans.map(plan => ({ ...plan, rows: upgradeMinigameRows(plan.rows) })) }
   if (!valid(data)) throw new Error('queue.damaged')
   return data
 }

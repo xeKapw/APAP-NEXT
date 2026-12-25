@@ -7,12 +7,12 @@ namespace Apap.Plugins.AutoMinigame;
 /// <summary>One detected minigame round: observe the shared frame, act, then confirm the interface left.</summary>
 public sealed partial class AutoMinigameTask(GameSession game, Job job) : IActivity
 {
-    public static readonly string[] Modes = ["jenga", "rhythm", "treasure", "kibo"];
+    public static readonly string[] Modes = ["jenga", "rhythm", "kibo"];
     public static readonly PluginSpec Spec = new("minigame", "task.minigame", "1.0.0",
         ["minigames", "minigameSeconds", "inputDelayMs", "rounds"]);
 
     public static bool Accepts(Job job) => string.IsNullOrEmpty(job.RouteId) && !job.Resume && !job.Loop &&
-        job.Minigames is { Length: > 0 and <= 4 } modes &&
+        job.Minigames is { Length: > 0 and <= 3 } modes &&
         modes.Distinct(StringComparer.Ordinal).Count() == modes.Length &&
         modes.All(mode => Modes.Contains(mode, StringComparer.Ordinal)) &&
         job.MinigameSeconds is >= 1 and <= 3600 && job.InputDelayMs is >= 0 and <= 150;
@@ -29,7 +29,7 @@ public sealed partial class AutoMinigameTask(GameSession game, Job job) : IActiv
         game.Reset();
         _deadline = 0;
         _active = null;
-        ResetJenga(); ResetRhythm(); ResetTreasure(); ResetKibo();
+        ResetJenga(); ResetRhythm(); ResetKibo();
     }
 
     public async ValueTask<StepResult> AdvanceAsync(Frame? frame, RunContext run, CancellationToken cancel)
@@ -55,7 +55,6 @@ public sealed partial class AutoMinigameTask(GameSession game, Job job) : IActiv
         {
             "jenga" => await PlayJengaAsync(frame, run, cancel).ConfigureAwait(false),
             "rhythm" => await PlayRhythmAsync(frame, run, cancel).ConfigureAwait(false),
-            "treasure" => await PlayTreasureAsync(frame, run, cancel).ConfigureAwait(false),
             _ => await PlayKiboAsync(frame, run, cancel).ConfigureAwait(false)
         };
         if (result != StepResult.Continue) return result;
@@ -66,7 +65,6 @@ public sealed partial class AutoMinigameTask(GameSession game, Job job) : IActiv
     {
         if (_enabled.Contains("jenga") && game.Minigames.Jenga.IsActive(frame)) return "jenga";
         if (_enabled.Contains("rhythm") && game.Minigames.Rhythm.Read(frame).Active) return "rhythm";
-        if (_enabled.Contains("treasure") && game.Minigames.Treasure.Read(frame).Visible) return "treasure";
         if (_enabled.Contains("kibo") && game.Minigames.Kibo.ResetButton(frame) != null &&
             game.Minigames.Kibo.Read(frame) is { Panel: not null, Count: > 0 }) return "kibo";
         return null;

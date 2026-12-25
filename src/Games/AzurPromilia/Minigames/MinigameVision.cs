@@ -4,14 +4,6 @@ using OpenCvSharp;
 
 namespace Apap.Games.AzurPromilia.Minigames;
 
-public readonly record struct MinigamePoint(double X, double Y);
-
-public readonly record struct MinigameBand(int X, int Y, int Width, int Height)
-{
-    public int CenterY => Y + Height / 2;
-    public Pixel Center => new(X + Width / 2, Y + Height / 2);
-}
-
 public sealed record RhythmNote(string Color, double Head, double Tail, double Y, bool Long)
 {
     public bool Blue => Color == "blue";
@@ -22,7 +14,7 @@ public sealed record RhythmNote(string Color, double Head, double Tail, double Y
 public sealed record JengaPiece(double X, double Top, double Bottom, double Width, double Confidence = 1, string Kind = "");
 public sealed record JengaObservation(JengaPiece Carried, JengaPiece Tower, JengaPiece? Bird = null);
 
-/// <summary>Shared image helpers and template lookup for the four automatic minigames.</summary>
+/// <summary>Shared image helpers and template lookup for the three automatic minigames.</summary>
 public sealed class MinigameVision : IDisposable
 {
     private readonly string _root;
@@ -32,14 +24,12 @@ public sealed class MinigameVision : IDisposable
         _root = Path.Combine(visualRoot, "common", "minigames");
         Kibo = new KiboPairVision(Path.Combine(_root, "kibo_pair"));
         Rhythm = new RhythmVision();
-        Treasure = new TreasureVision(Path.Combine(_root, "treasure"));
         Jenga = new JengaVision(Path.Combine(_root, "jenga"));
         KiboText = KiboTextRules.Load(visualRoot, locale);
     }
 
     public KiboPairVision Kibo { get; }
     public RhythmVision Rhythm { get; }
-    public TreasureVision Treasure { get; }
     public JengaVision Jenga { get; }
     public KiboTextRules? KiboText { get; }
 
@@ -47,7 +37,6 @@ public sealed class MinigameVision : IDisposable
     {
         Kibo.Dispose();
         Jenga.Dispose();
-        Treasure.Dispose();
         Rhythm.Dispose();
     }
 

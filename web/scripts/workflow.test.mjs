@@ -387,3 +387,16 @@ test('minigame row compiles, exports and round-trips selected modes and timing',
     !check({ ...task, minigames: ['unknown'] }) && !check({ ...task, minigameSeconds: 0 }) &&
     !check({ ...task, inputDelayMs: 151 }))
 })
+
+test('V5 removes treasure mode and upgrades old workflow files without losing the plan', () => {
+  assert.deepEqual(row('minigame').minigames, ['jenga', 'rhythm', 'kibo'])
+  assert.equal(check({ ...row('minigame'), minigames: ['treasure'] }), false)
+  const old = { ...row('minigame'), minigames: ['treasure', 'kibo'] }
+  const legacy = JSON.stringify({ format: 'apap-next.workflow', version: 1, plan: plan(old), clock: '' })
+  assert.deepEqual(readWorkflow(legacy, []).plan.rows[0].minigames, ['kibo'])
+  const only = { ...row('minigame'), minigames: ['treasure'] }
+  const onlyLegacy = JSON.stringify({ format: 'apap-next.workflow', version: 1, plan: plan(only), clock: '' })
+  assert.deepEqual(readWorkflow(onlyLegacy, []).plan.rows[0].minigames, ['jenga', 'rhythm', 'kibo'])
+  const legacyJob = { ...compile(plan(row('minigame')), [], '').jobs[0], minigames: ['treasure', 'jenga'] }
+  assert.deepEqual(fromJob(legacyJob).minigames, ['jenga'])
+})

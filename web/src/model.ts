@@ -547,6 +547,7 @@ export interface Commands {
   exportPack: [Version, string | null]
   diagnostics: [{ images: number }, { path: string; complete: boolean } | null]
   openData: [void, boolean]
+  openPuzzle: [void, boolean]
   watchPreview: [{ visible: boolean }, boolean]
   screenshot: [void, boolean]
   feedbackMark: [void, boolean]

@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, BookMarked, ChevronRight, ListOrdered,
 import { desktop, useSnapshot, useTaskActive } from './bridge'
 import { Progress, StateTag } from './Jobs'
 import { icons, Settings } from './WorkflowRows'
-import { compile, copy, insert, row, utilityKinds, valid, type Row } from './workflowPlan'
+import { compile, copy, insert, row, upgradeMinigameRows, utilityKinds, valid, type Row } from './workflowPlan'
 import { useWorkspace } from './workspace'
 import { t } from './text'
 import { replaceSlots } from './map/routeOrder'
@@ -75,7 +75,8 @@ function ToolCard({ kind, locked }: { kind: Tool; locked: boolean }) {
   const [draft, edit] = useState<Row>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(storage) || 'null')
-      if (saved?.kind === kind && valid({ plans: [{ id: kind, name, rows: [saved] }], selected: kind })) return saved
+      const fixed = saved && typeof saved === 'object' ? upgradeMinigameRows([saved])[0] : saved
+      if (fixed?.kind === kind && valid({ plans: [{ id: kind, name, rows: [fixed] }], selected: kind })) return fixed
     } catch { /* Use the default options. */ }
     return row(kind)
   })

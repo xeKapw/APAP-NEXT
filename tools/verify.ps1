@@ -70,7 +70,9 @@ $required = $flightRoutes + $terrain + @($profiles.Keys) + @(
     'content/games/azur-promilia/daily-chests/best.onnx',
     'web/brand/star.ico', 'web/brand/sakura.ico', 'web/brand/classic.ico', 'web/brand/chick.ico',
     'web/brand/star.webp', 'web/brand/sakura.webp',
-    'web/index.html', 'web/third-party.txt', 'web/mark.svg', 'README.md', 'release-tag.txt', 'SHA256SUMS.txt'
+    'web/index.html', 'web/third-party.txt', 'web/mark.svg', 'README.md', 'release-tag.txt', 'SHA256SUMS.txt',
+    'web/puzzle/index.html', 'web/puzzle/wall.png', 'web/puzzle/block.png', 'web/puzzle/target.png',
+    'web/puzzle/lift.png', 'web/puzzle/floor.png'
 )
 # 自动小游戏资源（模板、说明与按语种分开的 OCR 文本规则）：明确列入发布清单。
 $verifyRoot = Split-Path $PSScriptRoot -Parent

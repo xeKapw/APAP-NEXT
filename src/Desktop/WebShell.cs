@@ -12,6 +12,8 @@ internal sealed partial class Shell
     private const string Host = "next.local";
     private const string Origin = "https://" + Host + "/";
     private WebView2? _web;
+    private CoreWebView2Environment? _browserEnvironment;
+    private PuzzleWindow? _puzzle;
     private bool _ready;
     private bool _visible = true;
     private Task? _publisher;
@@ -36,6 +38,22 @@ internal sealed partial class Shell
         int epoch = _remote == null ? _workspace!.ControlEpoch : _remote.Epoch + Volatile.Read(ref _pauseSequence);
         try { _web?.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(new { @event = "controlEpoch", epoch })); }
         catch (InvalidOperationException) { _ready = false; }
+    }
+
+    // 推箱子解谜是本地工具页：单独开窗口加载 web/puzzle，不进入任务与子会话通信。
+    private void OpenPuzzle()
+    {
+        if (_closing.IsCancellationRequested || _browserEnvironment == null) return;
+        if (_puzzle is { IsLoaded: true } existing)
+        {
+            if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
+            existing.Activate();
+            return;
+        }
+        var puzzle = new PuzzleWindow(_browserEnvironment, this);
+        puzzle.Closed += (_, _) => { if (ReferenceEquals(_puzzle, puzzle)) _puzzle = null; };
+        _puzzle = puzzle;
+        puzzle.Show();
     }
 
     private static bool Trusted(string? uri) => uri is Origin or Origin + "index.html";
@@ -76,7 +94,7 @@ internal sealed partial class Shell
         {
             string root = Path.Combine(AppContext.BaseDirectory, "web");
             if (!File.Exists(Path.Combine(root, "index.html"))) throw new FileNotFoundException();
-            var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(_controller.Root, "WebView2"),
+            var environment = _browserEnvironment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(_controller.Root, "WebView2"),
                 new CoreWebView2EnvironmentOptions("--disk-cache-size=67108864"));
             if (_closing.IsCancellationRequested) return;
             var browser = _web = new WebView2 { AllowExternalDrop = false };
@@ -376,46 +394,54 @@ internal sealed partial class Shell
                 else _remote.StopButton();
             }
             var body = message.GetProperty("body");
-            if (command == "watchPreview") _previewPage = body.GetProperty("visible").GetBoolean();
-            int? epoch = message.TryGetProperty("epoch", out var stamp) && stamp.ValueKind == JsonValueKind.Number &&
-                stamp.TryGetInt32(out int value) ? value : null;
-            if (_remote != null && command == "pause") InvalidatePendingControl();
-            if (_remote != null && command is "start" or "explore" or "resume" or "sessionLaunch")
+            if (command == "openPuzzle")
             {
-                // The renderer counts pauses too; only emergency edges advance the worker pipe.
-                epoch -= Volatile.Read(ref _pauseSequence);
-                if (epoch != _remote.Epoch) throw new DataError("error.cancelled");
-            }
-            int intent = _workspace?.ReceiveControl(command, epoch) ?? 0;
-            if (_remote != null && command == "start" && body.TryGetProperty("workflow", out var workflow) &&
-                workflow.TryGetProperty("shutdown", out var power) && power.GetInt32() > 0)
-                throw new DataError("session.power");
-            // A native file dialog must run after the WebView callback has returned.
-            bool session = command.StartsWith("session", StringComparison.Ordinal);
-            string? file = session || _remote != null && command is "start" or "explore" or "pause" or "stop" or "resume" or "feedbackMark"
-                ? null : await Dispatcher.InvokeAsync(() => _closing.IsCancellationRequested ? null : Dialog(command, body), DispatcherPriority.Normal);
-            var cancel = _closing.Token;
-            cancel.ThrowIfCancellationRequested();
-            if (command == "desktopShortcut")
-            {
-                await UpdateShortcutAsync(create: true);
+                await Dispatcher.InvokeAsync(OpenPuzzle);
                 reply = JsonSerializer.Serialize(new { id, ok = true, data = true }, JsonFile.Options);
             }
-            else if (session)
+            else
             {
-                object? data = await SessionCommand(command, body, epoch);
-                reply = JsonSerializer.Serialize(new { id, ok = true, data }, JsonFile.Options);
+                if (command == "watchPreview") _previewPage = body.GetProperty("visible").GetBoolean();
+                int? epoch = message.TryGetProperty("epoch", out var stamp) && stamp.ValueKind == JsonValueKind.Number &&
+                    stamp.TryGetInt32(out int value) ? value : null;
+                if (_remote != null && command == "pause") InvalidatePendingControl();
+                if (_remote != null && command is "start" or "explore" or "resume" or "sessionLaunch")
+                {
+                    // The renderer counts pauses too; only emergency edges advance the worker pipe.
+                    epoch -= Volatile.Read(ref _pauseSequence);
+                    if (epoch != _remote.Epoch) throw new DataError("error.cancelled");
+                }
+                int intent = _workspace?.ReceiveControl(command, epoch) ?? 0;
+                if (_remote != null && command == "start" && body.TryGetProperty("workflow", out var workflow) &&
+                    workflow.TryGetProperty("shutdown", out var power) && power.GetInt32() > 0)
+                    throw new DataError("session.power");
+                // A native file dialog must run after the WebView callback has returned.
+                bool session = command.StartsWith("session", StringComparison.Ordinal);
+                string? file = session || _remote != null && command is "start" or "explore" or "pause" or "stop" or "resume" or "feedbackMark"
+                    ? null : await Dispatcher.InvokeAsync(() => _closing.IsCancellationRequested ? null : Dialog(command, body), DispatcherPriority.Normal);
+                var cancel = _closing.Token;
+                cancel.ThrowIfCancellationRequested();
+                if (command == "desktopShortcut")
+                {
+                    await UpdateShortcutAsync(create: true);
+                    reply = JsonSerializer.Serialize(new { id, ok = true, data = true }, JsonFile.Options);
+                }
+                else if (session)
+                {
+                    object? data = await SessionCommand(command, body, epoch);
+                    reply = JsonSerializer.Serialize(new { id, ok = true, data }, JsonFile.Options);
+                }
+                // Return a snapshot without replaying the urgent edge after a later start.
+                else if (_remote != null && command == "feedbackMark")
+                    reply = JsonSerializer.Serialize(new { id, ok = true, data = true }, JsonFile.Options);
+                else reply = _remote != null ? await InvokeRemote(id, command == "stop" ? "ping" : command,
+                    body, file, epoch, cancel) : await Task.Run(async () =>
+                {
+                    object? data = await _workspace!.InvokeAsync(command, body, file, intent, cancel);
+                    return JsonSerializer.Serialize(new { id, ok = true, data }, JsonFile.Options);
+                }, cancel);
+                if (!_closing.IsCancellationRequested && _remote == null && command == "applyUpdate") { Close(); return; }
             }
-            // Return a snapshot without replaying the urgent edge after a later start.
-            else if (_remote != null && command == "feedbackMark")
-                reply = JsonSerializer.Serialize(new { id, ok = true, data = true }, JsonFile.Options);
-            else reply = _remote != null ? await InvokeRemote(id, command == "stop" ? "ping" : command,
-                body, file, epoch, cancel) : await Task.Run(async () =>
-            {
-                object? data = await _workspace!.InvokeAsync(command, body, file, intent, cancel);
-                return JsonSerializer.Serialize(new { id, ok = true, data }, JsonFile.Options);
-            }, cancel);
-            if (!_closing.IsCancellationRequested && _remote == null && command == "applyUpdate") { Close(); return; }
         }
         catch (Exception error)
         {

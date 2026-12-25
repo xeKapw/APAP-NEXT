@@ -82,6 +82,7 @@
 .tool-card .plugin-options input[type=number] { width: 72px; min-height: 32px; padding: 5px 8px; margin-left: auto; }
 .tool-card .wf-recipes { padding-bottom: 12px; border-bottom: 1px solid var(--edge); }
 .tool-card .wf-recipes label { font-size: 12px; gap: 5px; }
+.tool-card .wf-recipes .wf-puzzle { height: 30px; margin-left: auto; padding: 0 10px; font-size: 12px; }
 .tool-card summary { font-size: 12px; line-height: 1.5; }
 .tool-card details { padding: 9px 11px; }
 .tool-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
