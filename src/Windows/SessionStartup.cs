@@ -9,7 +9,8 @@ public enum StartupStage { Check, Guard, Credentials, Startup, Rdp, Logon, Deskt
 
 internal readonly record struct ChildSlot(uint Id, int Sessions, int Processes)
 {
-    internal bool Missing => Sessions == 0 && Processes == 0;
+    internal string? Recheck(uint current, ChildSlot? previous) => current == uint.MaxValue ? null :
+        current != Id ? "session.slotChanging" : Reason(previous);
     internal string Reason(ChildSlot? previous) => (Sessions, Processes) switch
     {
         (< 0, _) or (_, < 0) => "session.checkFailed",
@@ -103,6 +104,8 @@ public sealed class SessionStartup
     public string? Failure => failure;
     public string? Cleanup { get; internal set; }
     public string? Disconnect { get; private set; }
+    public bool SocketConnectFailed { get; private set; }
+    internal void RecordSlot(string phase, string slot) => steps.Add($"{phase}={slot}@{Milliseconds}");
     public bool Experimental { get; internal set; }
     public int HandoffSession { get; internal set; }
     volatile int ownedSession;
@@ -134,12 +137,23 @@ public sealed class SessionStartup
     // Called in wire order by the single reader, before the connect response is delivered.
     internal void Observe(JsonElement item)
     {
-        if (item.TryGetProperty("event", out var kind) && kind.GetString() is "logon" or "disconnect" or "fatal" &&
+        if (item.TryGetProperty("event", out var kind) && kind.GetString() == "rdpLog" && clock.IsRunning &&
+            item.TryGetProperty("channel", out var channel) && channel.GetString() is "RDPClient" or "LocalSessionManager" &&
+            item.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetInt32(out int eventId))
+        {
+            steps.Add($"{channel.GetString()}.event={eventId}@{Milliseconds}");
+            return;
+        }
+        if (kind.ValueKind == JsonValueKind.String && kind.GetString() is "logon" or "disconnect" or "fatal" &&
             item.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.Number && code.TryGetInt32(out int value))
         {
             if (kind.GetString() != "logon")
             {
-                Disconnect ??= $"RDP.{kind.GetString()}={value}";
+                if (Disconnect != null) return;
+                SocketConnectFailed = kind.GetString() == "disconnect" && value == 516;
+                Disconnect = $"RDP.{kind.GetString()}={value}";
+                if (item.TryGetProperty("extended", out var extra) && extra.ValueKind == JsonValueKind.Number && extra.TryGetInt32(out int extended))
+                    Disconnect += $" extended={extended}";
                 return;
             }
             // OnLogonError also reports warnings and normal transitions.

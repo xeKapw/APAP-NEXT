@@ -22,12 +22,16 @@ public static class SessionExit
 
     internal static bool ChildSlotEmpty() => TryChild(out uint id) && id == uint.MaxValue;
 
-    // Diagnostic only: even two empty enumerations cannot release a Windows child slot.
-    public static SessionEnvironmentItem? SlotProblem()
+    public static string SlotId() => !TryChild(out uint id) ? "unknown" : id == uint.MaxValue ? "empty" : id.ToString();
+
+    // A retiring desktop can disappear between the two enumerations. Only WTS can free its slot.
+    public static SessionEnvironmentItem? SlotProblem(CancellationToken token = default)
     {
+        const int retries = 4, intervalMs = 500; // Two seconds of grace, only when a slot was observed.
         ChildSlot? previousSample = null;
-        while (true)
+        for (int attempt = 0; ; attempt++)
         {
+            token.ThrowIfCancellationRequested();
             if (!TryChild(out uint id)) return new("slot", false, Reason: "session.checkFailed");
             if (id == uint.MaxValue) return null;
             using var self = System.Diagnostics.Process.GetCurrentProcess();
@@ -39,16 +43,12 @@ public static class SessionExit
             int processes = WTSEnumerateProcessesW(0, 0, 1, out rows, out count)
                 ? Count<ProcessInfo>(rows, count, parent, (int)id) : -1;
             var sample = new ChildSlot(id, sessions, processes);
-            if (previousSample == null && sample.Missing)
-            {
-                previousSample = sample;
-                Thread.Sleep(500); // Only on the background check, never in the capture loop.
-                continue;
-            }
-            string reason = sample.Reason(previousSample);
-            if (!TryChild(out uint current)) reason = "session.checkFailed";
-            else if (current != id) reason = "session.slotChanging";
-            return new("slot", false, $"SID={id} sessions={sessions} processes={processes}", Reason: reason);
+            string? reason = TryChild(out uint current) ? sample.Recheck(current, previousSample) : "session.checkFailed";
+            if (reason == null && ChildSlotEmpty()) return null;
+            if (reason == "session.checkFailed" || attempt >= retries)
+                return new("slot", false, $"SID={id} sessions={sessions} processes={processes}", Reason: reason ?? "session.slotChanging");
+            previousSample = current == id ? sample : null;
+            token.WaitHandle.WaitOne(intervalMs);
         }
     }
 
