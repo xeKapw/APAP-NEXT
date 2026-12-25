@@ -2,6 +2,27 @@ using Apap.Core;
 
 namespace Apap.Games.AzurPromilia;
 
+// A larger value means more terrain on screen. Keep hints local to this process.
+internal sealed class MapZoomHints
+{
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Map, string Node), double> _limits = new();
+
+    internal static double Scale(double metersPerPixel, int height) => metersPerPixel * height / 1080d;
+
+    internal void Confirm(string map, string node, double failed, double landed)
+    {
+        if (!(landed > 0 && double.IsFinite(landed))) return;
+        var key = (map, node);
+        if (double.IsFinite(failed) && failed > landed * 1.05)
+            _limits[key] = failed;
+        else if (ShouldEnlarge(map, node, landed))
+            _limits.TryRemove(key, out _);
+    }
+
+    internal bool ShouldEnlarge(string map, string node, double scale) =>
+        double.IsFinite(scale) && _limits.TryGetValue((map, node), out double limit) && scale >= limit * .99;
+}
+
 /// <summary>Metres east and south from the top left of the atlas. Bearings clockwise from north.</summary>
 public static class Geometry
 {
@@ -28,6 +49,11 @@ public static class Geometry
         double angle = headingDeg * Math.PI / 180;
         return new(a.X + distance * Math.Sin(angle), a.Y - distance * Math.Cos(angle));
     }
+
+    // Only a hint after other recovery evidence. Never reject a valid map on scale alone.
+    internal static bool TryUndoZoom(string reason, double before, double after) =>
+        reason is "selection" or "marker" or "knownScale" ||
+        reason == "stalled" && before > 0 && double.IsFinite(after / before) && after / before >= 1.6;
 
     // An opening map or a pan can temporarily leave no usable registration for the pin.
     public static bool RetryRegistration(bool hasPin, int misses, long elapsedMs) =>

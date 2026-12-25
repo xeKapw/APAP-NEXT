@@ -572,7 +572,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                 }
                 var vPlan = ChestFlightMath.PlanWalkVisual(
                     walkBox, _walkVisualTurns, _walkVisualSteps, _walkVisualAimTurns, _options,
-                    _walkVisualBlindSteps, distance);
+                    _walkVisualBlindSteps, distance, afterBackoff: _walkBackoffRescanUsed);
                 if (walkBox is { } seenBox) _lastChestCenterX = seenBox.CenterX;
                 if (vPlan.Action == "turn")
                 {
@@ -726,7 +726,9 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
             case ChestIntent.PressF when snap.InteractPromptVisible:
                 _everPressedInteract = true;
                 if (scene.Flying && _airInteractStartMs == 0) _airInteractStartMs = run.NowMs;
-                run.Log.Add("dailyChests.interact", $"{_spec.ChestId} press=F fly={scene.Flying} mnt={snap.MountHudVisible}");
+                double pressScore = (_vision as ChestPerceptionEngine)?.LastPromptScore ?? -1;
+                double textScore = (_vision as ChestPerceptionEngine)?.LastPromptTextScore ?? -1;
+                run.Log.Add("dailyChests.interact", $"{_spec.ChestId} press=F fly={scene.Flying} mnt={snap.MountHudVisible} pScore={pressScore:F2} tScore={textScore:F2}");
                 return Key(run, "interact", !scene.Flying && snap.MountHudVisible == false ? _options.WalkInteractTapMs : _options.TapMs, 0);
             case ChestIntent.DismountT when snap.MountHudVisible == true || scene.Flying:
                 run.Log.Add("dailyChests.combat", $"{_spec.ChestId} action=dismount_T note={decision.Note}");

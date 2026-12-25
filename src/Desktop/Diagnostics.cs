@@ -28,7 +28,8 @@ internal sealed class Diagnostics(RecentLog log, Func<long, DateTimeOffset?, boo
         "farm.bossLost" or "farm.timeout" => ("warning", "hint.task"),
         "nav.flightLost" or "nav.launchFailed" or "nav.stillMounted" => ("warning", "hint.flight"),
         "dailyChests.review" => ("warning", "hint.check"),
-        "session.blocked" or "session.needsReview" or "nav.menuBlocked" => ("warning", "hint.page"),
+        "session.blackTimeout" => ("warning", "hint.capture"),
+        "session.blocked" or "session.unknownTimeout" or "session.needsReview" or "nav.menuBlocked" => ("warning", "hint.page"),
         "ocr.required" or "ocr.installFailed" or "vision.ocr" or "vision.model" => ("error", "hint.ocr"),
         "session.stop.disconnect" or "error.network" or "atlas.network" or "session.reconnectFailed" or "ocr.network" => ("warning", "hint.network"),
         "storage.backlog" => ("error", "hint.backlog"),
@@ -124,7 +125,7 @@ internal sealed class Diagnostics(RecentLog log, Func<long, DateTimeOffset?, boo
                 using var owned = retained;
                 try
                 {
-                    var snapshot = EncodeIncident("session.blocked", detail, at, owned, task, atlas, null, lossless: true);
+                    var snapshot = EncodeIncident(task.Live.Status, detail, at, owned, task, atlas, null, lossless: true);
                     try
                     {
                         Directory.CreateDirectory(folder);

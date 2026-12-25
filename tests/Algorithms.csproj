@@ -1,12 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../src/Windows/ChildDialogWords.json" LogicalName="ChildDialogWords.json"/>
     <Compile Include="../src/Games/AzurPromilia/FlightClearance.cs" Link="FlightClearance.cs"/>
     <Compile Include="../src/Games/AzurPromilia/ReturnClearance.cs" Link="ReturnClearance.cs"/>
     <Compile Include="../src/Games/AzurPromilia/FlightAltitude.cs" Link="FlightAltitude.cs"/>
     <Compile Include="../src/Windows/SessionCompatibility.cs" Link="SessionCompatibility.cs"/>
     <Compile Include="../src/Windows/SessionStartup.cs" Link="SessionStartup.cs"/>
+    <Compile Include="../src/Windows/ChildDialogRule.cs" Link="ChildDialogRule.cs"/>
     <Compile Include="../src/Windows/CaptureRecovery.cs" Link="CaptureRecovery.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/PageRecovery.cs" Link="PageRecovery.cs"/>
     <Compile Include="../src/Games/AzurPromilia/PinSurface.cs" Link="PinSurface.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Spatial/FlightHeight.cs" Link="Spatial/FlightHeight.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Spatial/FlightDisplacement.cs" Link="Spatial/FlightDisplacement.cs"/>
@@ -54,6 +57,7 @@
     <Compile Include="../src/Games/AzurPromilia/Vision/CameraBearing.cs" Link="CameraBearing.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/CameraQuality.cs" Link="CameraQuality.cs"/>
     <Compile Include="../src/Games/AzurPromilia/MouseCourse.cs" Link="MouseCourse.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/PositionContinuity.cs" Link="PositionContinuity.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Geometry.cs" Link="Geometry.cs"/>
     <Compile Include="../src/Games/AzurPromilia/FlightProgress.cs" Link="FlightProgress.cs"/>
     <Compile Include="../src/Games/AzurPromilia/NavMeshPack.Binary.cs" Link="NavMeshPack.Binary.cs"/>

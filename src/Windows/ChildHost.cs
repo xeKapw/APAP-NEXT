@@ -109,6 +109,7 @@ public sealed class ChildHost : IAsyncDisposable
                     {
                         token.ThrowIfCancellationRequested();
                         host.EnsureOnline();
+                        startup.RecordSlot("slotBefore", SessionExit.SlotId());
                         // Interrupt the native wait but drain ownership events before returning cancellation.
                         startup.ConnectSent = true;
                         var result = await host.SendAsync(new
@@ -155,10 +156,12 @@ public sealed class ChildHost : IAsyncDisposable
                     throw new IOException("session.reconnectFailed");
                 host.SessionId = sid;
                 host.EnsureOnline();
+                startup.RecordSlot("slotConnected", SessionExit.SlotId());
                 return sid;
             }
             catch
             {
+                if (startup.ConnectSent) startup.RecordSlot("slotFailure", SessionExit.SlotId());
                 try
                 {
                     await host.CloseAsync().ConfigureAwait(false);
@@ -284,7 +287,7 @@ public sealed class ChildHost : IAsyncDisposable
         finally { gate.Release(); }
     }
 
-    // After DisconnectAsync (including timeout), verify WTS before awaiting this task.
+    // DisconnectAsync leaves the original process handle available for supervised retirement.
     Connection? retiring;
     public Task HostExited => retiring?.Exited ?? Task.CompletedTask;
     public void EndRetiredHost() => retiring?.EndIfRunning();
@@ -514,7 +517,7 @@ public sealed class ChildHost : IAsyncDisposable
                 {
                     await SendAsync(new { cmd = "disconnect", logoff = true }, CancellationToken.None, 20)
                         .ConfigureAwait(false);
-                    if (!SessionExit.ChildSlotEmpty()) throw new IOException("session.busy");
+                    if (SessionExit.SlotProblem() is { } slot) throw new IOException(slot.Reason);
                 }
                 await SendAsync(new { cmd = "shutdown", logoff = ConnectSent }, CancellationToken.None, 10)
                     .ConfigureAwait(false);

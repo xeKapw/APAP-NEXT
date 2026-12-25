@@ -26,6 +26,12 @@ public sealed class PositionContinuity
     /// <summary>How far from the landing prior a fix may fall. A line whose start lies far from its pin sets it.</summary>
     public double LandingToleranceM { get; set; } = 24;
     public bool Landing => _landing.HasValue;
+    internal long SampleGapMs { get; private set; }
+    internal int StableSamples => _first.HasValue ? _count : 0;
+
+    // Landing is stationary. Slow local recognition can span several capture intervals.
+    internal static bool Continuous(bool landing, long gapMs) => gapMs <= (landing ? 2500 : 800);
+    internal static bool AwaitLanding(long elapsedMs) => elapsedMs < 5500;
     public bool Wide => _misses >= 2;
     // GroundTravel holds its current input through brief flicker. Sustained loss releases it.
     public int Failures => _recovering ? Math.Max(2, _misses) : Math.Min(1, _misses);
@@ -60,7 +66,8 @@ public sealed class PositionContinuity
             _misses = 0;
         }
         if (scene.FrameId <= _lastFrame || capturedMs <= _lastTime) return PositionCheck.Wait;
-        if (capturedMs - _lastTime > 800) _first = null;
+        SampleGapMs = _lastTime < 0 ? 0 : capturedMs - _lastTime;
+        if (!Continuous(Landing, SampleGapMs)) _first = null;
         _lastFrame = scene.FrameId;
         _lastTime = capturedMs;
         if ((Landing || _recovering) && _checkingSince < 0) _checkingSince = capturedMs;
@@ -78,6 +85,8 @@ public sealed class PositionContinuity
             if (_misses++ == 0) _firstMiss = capturedMs;
             long lost = capturedMs - _firstMiss;
             if (!Landing && _misses >= 3 && lost >= 350) _recovering = true;
+            // Give intermittent HUD/heading recognition the same window as unstable fixes.
+            if (Landing && AwaitLanding(capturedMs - _checkingSince)) return PositionCheck.Missing;
             if ((_misses >= 5 && lost >= 1500) || (_misses >= 3 && lost >= 2400) ||
                 (_checkingSince >= 0 && capturedMs - _checkingSince >= 2600))
                 return PositionCheck.Relocate;
@@ -99,7 +108,7 @@ public sealed class PositionContinuity
 
             if (_count < (Landing ? 3 : 2) || capturedMs - _first.Value.At < (Landing ? 80 : 40))
             {
-                if (capturedMs - _checkingSince >= 2600 && !tolerateMissing) return PositionCheck.Relocate;
+                if (!tolerateMissing && (Landing ? !AwaitLanding(capturedMs - _checkingSince) : capturedMs - _checkingSince >= 2600)) return PositionCheck.Relocate;
                 return PositionCheck.Wait;
             }
         }

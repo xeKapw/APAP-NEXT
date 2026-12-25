@@ -19,7 +19,6 @@ public sealed class Positioning(GameSession game)
     private bool _triedOtherLayer;
     private bool _checkedOrigin;
     private bool _openedRegions;
-    private bool _pickedRegion;
     private int _selectorAttempts;
     private RegionDecision? _region;
     private long _regionFrame = -1;
@@ -44,6 +43,14 @@ public sealed class Positioning(GameSession game)
     private bool _searchedAtlas;
     private int _stalledPans;
     private int _zoomAttempts;
+    private bool _viewportReset;
+    private double _scaleBefore, _scaleAfter;
+    private static readonly MapZoomHints ZoomHints = new();
+    private double _selectedScale, _failedScale;
+    private bool _enlarged;
+    private int _markerMisses;
+    private long _panelResetUntil;
+    private bool _dragOnly;
     private long _zoomFrame = -1;
     private int _teleportTries;
     private int _teleportClickTries;
@@ -76,10 +83,10 @@ public sealed class Positioning(GameSession game)
 
     // The session sees loading frames before Observe can confirm that the map closed.
     internal bool WaitingForWorld(Scene scene) =>
-        (_confirmingTeleport || _landingUntil != 0 && _continuity.Landing) &&
+        _confirmingTeleport &&
         OverlayRegion.LoadingView(scene.Page, scene.Overlay, scene.MiniMap != null, scene.Hits.ContainsKey("danger"));
 
-    public bool InTransit(long now) => _landingUntil > now && (_confirmingTeleport || _continuity.Landing);
+    public bool InTransit(long now) => _confirmingTeleport && now < _landingUntil;
     internal bool LandingExpired(long now) => now >= _landingUntil;
     public int Failures => _continuity.Failures;
     /// <summary>How far the last try for the anchor got. It goes into the log of a task that gives up.</summary>
@@ -99,11 +106,18 @@ public sealed class Positioning(GameSession game)
         _closing = _confirmingTeleport = _requestedDetail = _triedOtherLayer = false;
         _optionClicks = 0;
         _optionScrolls = 0;
+        _viewportReset = false;
+        _enlarged = false;
+        _markerMisses = 0;
+        _selectedScale = _failedScale = 0;
+        _panelResetUntil = 0;
+        _scaleBefore = _scaleAfter = 0;
+        _dragOnly = false;
         _lastOptions = null;
         _zoomFrame = -1;
         _checkedOrigin = requireTeleport;
         Teleported = false;
-        _openedRegions = _pickedRegion = false;
+        _openedRegions = false;
         _region = anchor == null ? null : game.NavigationPolicy?.Invoke(game.TargetMap);
         _regionFrame = -1;
         SwitchingRegion = false;
@@ -145,7 +159,7 @@ public sealed class Positioning(GameSession game)
         }
         MiniFix? initial = null;
         // Starting at the selected node is common after a manual teleport or resuming a probe.
-        if (!_checkedOrigin && _needMap && _anchor is { } origin && scene is { Page: "ap.world", Overlay: null })
+        if (!_checkedOrigin && !_confirmingTeleport && _needMap && _anchor is { } origin && scene is { Page: "ap.world", Overlay: null })
         {
             _checkedOrigin = true;
             var local = game.Locator.LocateMini(frame, scene, null, true, token);
@@ -179,6 +193,8 @@ public sealed class Positioning(GameSession game)
         if (_confirmingTeleport && scene is { Page: "ap.world", Overlay: null, MiniMap: not null })
         {
             _confirmingTeleport = _needMap = _requestedDetail = false;
+            // The world has returned. Coordinate validation owns its own retry budget.
+            _landingUntil = 0;
             game.Spatial.Reset();
             Teleported = true;
             _mapSeed = _landing ?? _anchor;
@@ -189,12 +205,27 @@ public sealed class Positioning(GameSession game)
         }
         if (_needMap)
         {
+            if (_panelResetUntil != 0)
+            {
+                if (scene.Overlay != null || scene.Hits.ContainsKey("customMarker"))
+                    return run.NowMs < _panelResetUntil ? LocationState.Observing : LocationState.Unavailable;
+                _panelResetUntil = 0;
+                if (scene.Page == "ap.map" && !OverlayRegion.Overview(scene.Hits.Keys))
+                    return RecoverViewport(frame, scene, run, _markerMisses >= 2 ? "marker" : "panel");
+            }
             if (scene.Page is "ap.map" or "ap.region" && _anchor != null &&
                 (scene.Overlay == null || scene.Overlay == "ap.teleport" && scene.Hits.ContainsKey("customMarker")))
             {
                 if (scene.Hits.ContainsKey("customMarker"))
                 {
-                    if (_dismissals++ >= 3) return LocationState.Unavailable;
+                    if (!game.IsCurrent(frame)) return LocationState.Observing;
+                    if (_requestedDetail && _teleportTries > 0) _markerMisses++;
+                    if (_dismissals++ >= 3 || _markerMisses >= 2)
+                    {
+                        if (_viewportReset || _confirmingTeleport || scene.Hits.ContainsKey("danger") ||
+                            scene.Hits.ContainsKey("transportCost")) return LocationState.Unavailable;
+                        _panelResetUntil = run.NowMs + 3500;
+                    }
                     _requestedDetail = false;
                     _detailSeenAt = 0;
                     game.Key(run, scene, "menu", 650);
@@ -230,7 +261,7 @@ public sealed class Positioning(GameSession game)
                         {
                             run.Log.Add("nav.regionMiss", $"target={game.TargetMap} engine={game.Settings.OcrEngine} clicks={_selectorAttempts} " +
                                 $"valley={scene.Hits.ContainsKey("sproutCard")} city={scene.Hits.ContainsKey("felisCard")} current={game.IsCurrent(frame)}");
-                            return LocationState.Unavailable;
+                            return RecoverViewport(frame, scene, run, "overview");
                         }
                         if (OverlayRegion.Card(scene.Hits.Keys, game.TargetMap) is not { } card || !game.IsCurrent(frame))
                             return LocationState.Observing;
@@ -240,10 +271,11 @@ public sealed class Positioning(GameSession game)
                         if (_selectorAttempts++ > 0) at = at with { Y = at.Y - (int)(frame.Height * .09) };
                         if (!frame.Content.Contains(at)) return LocationState.Unavailable;
                         game.Act(run, scene, new(InputKind.Click, From: at), 1800);
-                        _pickedRegion = true;
                         _openedRegions = false;
+                        _scaleBefore = _scaleAfter = 0;
                         _projected = _priorTarget = null;
-                        _registrationMisses = _pans = _stalledPans = _zoomAttempts = _teleportTries = 0;
+                        _registrationMisses = _pans = _stalledPans = _teleportTries = 0;
+                        if (_zoomAttempts > 0) _dragOnly = true;
                         _triedOtherLayer = false;
                         game.Navigation.Reset();
                         run.Log.Add("nav.pickRegion", $"map={game.TargetMap} try={_selectorAttempts} at={at.X},{at.Y}");
@@ -264,31 +296,23 @@ public sealed class Positioning(GameSession game)
                 if (_detailSeenAt == 0) _detailSeenAt = frame.CapturedMs;
                 if (run.NowMs - _detailSeenAt < 350)
                     return LocationState.Observing;
-                // A neighbouring marker may catch the click. Re-check the centred anchor after the panel animates.
-                var view = game.ReadMap(frame, scene, token);
                 if (scene.Hits.ContainsKey("danger") || scene.Hits.ContainsKey("transportCost"))
                     return LocationState.Unavailable;
-                if (!DepartureCheck.Matches(scene, view, frame.Content.Center, _anchor!.Value,
-                        _boss?.BossName, _requestedDetail))
+                if (!DepartureCheck.Matches(scene.Page, scene.Overlay, scene.Hits, _requestedDetail && _teleportTries > 0))
                 {
                     if (_requestedDetail && run.NowMs < _clickUntil) return LocationState.Observing;
                     // Starting a retry while the previous target is still open must not trap the route.
-                    if (_dismissals++ >= 2 || !game.IsCurrent(frame)) return LocationState.Unavailable;
-                    // The reason goes into the log: the view, the button, the title and the name read from the panel.
-                    string target = ChineseText.Simplify(TextMatch.Compact(_boss?.BossName ?? ""));
-                    run.Log.Add("nav.reselect", $"{(view is null ? "noview" : $"off={view.Unproject(frame.Content.Center).DistanceTo(_anchor!.Value):F1}m")} " +
-                        $"button={scene.Hits.ContainsKey("teleport")} title={scene.Hits.ContainsKey("teleportTitle")} " +
-                        $"named={target.Length > 0 && scene.PanelLabels.Any(label => ChineseText.Simplify(label).Contains(target, StringComparison.Ordinal))} " +
-                        $"labels={string.Join(';', scene.PanelLabels.Take(6))}");
+                    if (!game.IsCurrent(frame)) return LocationState.Observing;
+                    if (_dismissals++ >= 2)
+                    {
+                        if (_viewportReset || _confirmingTeleport) return LocationState.Unavailable;
+                        _panelResetUntil = run.NowMs + 3500;
+                    }
+                    run.Log.Add("nav.reselect", $"selected={_requestedDetail} button={scene.Hits.ContainsKey("teleport")}");
                     _requestedDetail = false;
                     _detailSeenAt = 0;
                     game.Key(run, scene, "menu", 650);
                     return LocationState.Observing;
-                }
-                if (!_requestedDetail)
-                {
-                    _requestedDetail = true;
-                    _clickUntil = run.NowMs + 2200;
                 }
                 if (_confirmingTeleport)
                 {
@@ -358,6 +382,11 @@ public sealed class Positioning(GameSession game)
             fix, game.Settings.MoveMetersPerSecond, tolerateMissing, game.Fights);
         if (check == PositionCheck.Accept)
         {
+            if (Teleported && _node != null && _selectedScale > 0)
+            {
+                ZoomHints.Confirm(game.TargetMap, _node.Id, _failedScale, _selectedScale);
+                _failedScale = _selectedScale = 0;
+            }
             _recoveryFix = null;
             _lastAcceptedId = scene.FrameId;
             _mapCycles = 0;
@@ -397,8 +426,10 @@ public sealed class Positioning(GameSession game)
             return LocationState.Observing;
         }
         _recoveryFix = null;
-        run.Log.Add("nav.relocate", $"cycle={++_mapCycles} mini={scene.MiniMap?.Width} score={fix?.Score:F2} ambiguous={fix?.Ambiguous} flying={scene.Flying}");
-        if (_mapCycles >= 4) return LocationState.Unavailable;
+        run.Log.Add("nav.relocate", $"cycle={++_mapCycles} mini={scene.MiniMap?.Width} score={fix?.Score:F2} ambiguous={fix?.Ambiguous} flying={scene.Flying} landing={_continuity.Landing} gapMs={_continuity.SampleGapMs} stable={_continuity.StableSamples} heading={scene.HeadingDeg:F0} fix={fix?.Position} expected={_landing}");
+        // One map registration can refresh a stale landing seed. Reopening the same
+        // map repeatedly cannot fix a missing heading or an incorrect destination.
+        if (_mapCycles >= (_continuity.Landing ? 2 : 4)) return LocationState.Unavailable;
         game.Spatial.Reset();
         _mapSeed = _continuity.Position ?? _mapSeed;
         _searchedAtlas = false;
@@ -465,8 +496,10 @@ public sealed class Positioning(GameSession game)
         _requestedDetail = false;
         game.Navigation.Reset();
         if (step == RegionStep.Wait) return true;
-        _zoomAttempts = _stalledPans = 0;
+        _stalledPans = 0;
+        if (_zoomAttempts > 0) _dragOnly = true;
         _zoomFrame = -1;
+        _scaleBefore = _scaleAfter = 0;
         string detail = $"target={game.TargetMap} action={step} hits={string.Join(',', scene.Hits.Keys)}";
         run.Log.Add("nav.regionCheck", detail);
         SwitchingRegion = true;
@@ -511,8 +544,64 @@ public sealed class Positioning(GameSession game)
         return true;
     }
 
+    private LocationState RecoverViewport(Frame frame, Scene scene, RunContext run, string reason)
+    {
+        if (_viewportReset || _anchor == null || _confirmingTeleport || scene.Overlay != null ||
+            scene.Hits.ContainsKey("danger") || scene.Hits.ContainsKey("transportCost") ||
+            (scene.Page != "ap.map" && !(reason == "overview" && scene.Page == "ap.region")))
+            return LocationState.Unavailable;
+        if (!game.IsCurrent(frame) || scene.FrameId != frame.Sequence) return LocationState.Observing;
+        _dragOnly = true;
+        _projected = _priorTarget = null;
+        _requestedDetail = false;
+        _detailSeenAt = 0;
+        _registrationMisses = _stalledPans = _pans = _teleportTries = _dismissals = 0;
+        game.Navigation.Reset();
+        _markerMisses = 0;
+        if (!_enlarged && Geometry.TryUndoZoom(reason, _scaleBefore, _scaleAfter))
+        {
+            _enlarged = true;
+            if (reason is "selection" or "marker") _failedScale = _selectedScale;
+            _selectedScale = 0;
+            _scaleBefore = _scaleAfter = 0;
+            _zoomFrame = frame.Sequence;
+            game.Act(run, scene, new(InputKind.Scroll, From: frame.Content.Center, Value: 120), 500);
+            run.Log.Add("nav.panning", $"zoomIn=1 reason={reason}");
+            return LocationState.Observing;
+        }
+        _viewportReset = true;
+        _failedScale = _selectedScale = 0;
+        _scaleBefore = _scaleAfter = 0;
+        run.Log.Add("nav.reselect", $"viewportReset={reason} zooms={_zoomAttempts}");
+        if (reason == "overview")
+        {
+            _overviewSince = _selectorAttempts = 0;
+            _openedRegions = false;
+        }
+        else if (_region == null && !_openedRegions && OpenRegions(scene, run))
+            return LocationState.Observing;
+        // Close only a confirmed map. The normal navigation path opens it from the world.
+        game.Key(run, scene, "menu", 850);
+        return LocationState.Observing;
+    }
+
+    private LocationState Zoom(Frame frame, Scene scene, RunContext run)
+    {
+        if (scene.Overlay != null || !game.IsCurrent(frame) || scene.FrameId != frame.Sequence ||
+            _zoomFrame == frame.Sequence) return LocationState.Observing;
+        _projected = _priorTarget = null;
+        _zoomFrame = frame.Sequence;
+        game.Act(run, scene, new(InputKind.Scroll, From: frame.Content.Center, Value: -120), 400);
+        run.Log.Add("nav.panning", $"zoom={++_zoomAttempts}");
+        run.Status("nav.panning");
+        return LocationState.Observing;
+    }
+
     private LocationState Register(Frame frame, Scene scene, RunContext run, CancellationToken token)
     {
+        // Finish the three-notch burst before doing another expensive map registration.
+        if (!_dragOnly && _anchor != null && _zoomAttempts is 1 or 2)
+            return Zoom(frame, scene, run);
         run.Status("nav.registering");
         if (_registrationMisses > 0 && game.CurrentMap == null && run.NowMs < _retryRegistrationAt)
             return LocationState.Observing;
@@ -520,9 +609,10 @@ public sealed class Positioning(GameSession game)
         token.ThrowIfCancellationRequested();
         if (fix == null)
         {
+            if (_zoomAttempts > 0) _dragOnly = true;
             _projected = null;
             if (_registrationMisses > 0 && _lastMissFrame == frame.Sequence)
-                return run.NowMs - _unregisteredAt < 3500 ? LocationState.Observing : LocationState.Unavailable;
+                return run.NowMs - _unregisteredAt < 5500 ? LocationState.Observing : LocationState.Unavailable;
             _lastMissFrame = frame.Sequence;
             _retryRegistrationAt = run.NowMs + 120;
             if (++_registrationMisses == 1) _unregisteredAt = run.NowMs;
@@ -530,9 +620,8 @@ public sealed class Positioning(GameSession game)
                 return LocationState.Observing;
             if (_region != null && _anchor != null && scene.Overlay == null &&
                 CheckRegion(frame, scene, run, true)) return LocationState.Observing;
-            if (_region == null && _anchor != null && _pans == 0 && !_openedRegions && !_pickedRegion &&
-                !scene.Hits.ContainsKey("mapName." + game.TargetMap) && game.IsCurrent(frame) && OpenRegions(scene, run))
-                return LocationState.Observing;
+            if (_anchor != null && !_viewportReset && scene.Page == "ap.map" && scene.Overlay == null)
+                return RecoverViewport(frame, scene, run, "registration");
             if (!_triedOtherLayer && scene.Page == "ap.map" && scene.Hits.ContainsKey("region"))
             {
                 _triedOtherLayer = true;
@@ -558,26 +647,30 @@ public sealed class Positioning(GameSession game)
             var safe = new PixelRect(box.X + pad, box.Y + pad, box.Width - 2 * pad, box.Height - 2 * pad);
             if (scene.Overlay != null || !game.IsCurrent(frame) || scene.FrameId != frame.Sequence ||
                 _zoomFrame == frame.Sequence) return LocationState.Observing;
-            // A visible icon needs no pan. Once a pan is needed, send three distinct notches
-            // on fresh map frames. A fourth can hide teleport icons. Never reuse a projection.
-            if (_zoomAttempts < 3 && (_zoomAttempts > 0 || !safe.Contains(target)))
+            double scale = MapZoomHints.Scale(fix.WorldUnitsPerPixel, frame.Content.Height);
+            if (!_viewportReset && !_enlarged && !_confirmingTeleport && scene.Page == "ap.map" &&
+                _node != null && ZoomHints.ShouldEnlarge(game.TargetMap, _node.Id, scale))
+                return RecoverViewport(frame, scene, run, "knownScale");
+            if (!_dragOnly && _zoomAttempts == 0 && !safe.Contains(target))
             {
-                _projected = _priorTarget = null;
-                _zoomFrame = frame.Sequence;
-                game.Act(run, scene, new(InputKind.Scroll, From: safe.Center, Value: -120), 0);
-                if (++_zoomAttempts == 3) run.Log.Add("nav.panning", "zoom=3");
-                run.Status("nav.panning");
-                return LocationState.Observing;
+                _scaleBefore = fix.WorldUnitsPerPixel;
+                return Zoom(frame, scene, run);
             }
+            if (_zoomAttempts == 3 && !_dragOnly && _scaleBefore > 0)
+            {
+                _scaleAfter = fix.WorldUnitsPerPixel;
+                run.Log.Add("nav.panning", $"height={frame.Content.Height} before={_scaleBefore:F4} after={_scaleAfter:F4} ratio={_scaleAfter / _scaleBefore:F2}");
+            }
+            _dragOnly = true;
             if (!safe.Contains(target))
             {
                 _projected = null;
-                if (++_pans > 12) return LocationState.Unavailable;
+                if (++_pans > 12) return RecoverViewport(frame, scene, run, "panLimit");
                 bool stalled = _priorTarget is { } prior && Math.Abs(prior.X - target.X) < 28 &&
                     Math.Abs(prior.Y - target.Y) < 28;
                 _stalledPans = stalled ? _stalledPans + 1 : 0;
                 _priorTarget = target;
-                if (_stalledPans >= 3) return LocationState.Unavailable;
+                if (_stalledPans >= 3) return RecoverViewport(frame, scene, run, "stalled");
                 var (start, end) = Geometry.MapPan(safe, target, _stalledPans);
                 // Allow map pan inertia to settle before re-projecting and clicking the teleport icon.
                 game.Act(run, scene, new(InputKind.Drag, DurationMs: 320, From: start, To: end), 900);
@@ -586,17 +679,18 @@ public sealed class Positioning(GameSession game)
             }
             // Panning and zooming can continue well after the drag input ends.
             if (_projected != null && _projectionFrame == frame.Sequence)
-                return run.NowMs - _projectionSince < 3500 ? LocationState.Observing : LocationState.Unavailable;
+                return run.NowMs - _projectionSince < 5500 ? LocationState.Observing : LocationState.Unavailable;
             _projectionFrame = frame.Sequence;
             var previous = _projected;
             _projected = target;
             if (previous == null) _projectionSince = run.NowMs;
             if (previous is not { } priorPixel || !Geometry.Settled(priorPixel, target, frame.Content.Height))
-                return run.NowMs - _projectionSince < 3500 ? LocationState.Observing : LocationState.Unavailable;
+                return run.NowMs - _projectionSince < 5500 ? LocationState.Observing : RecoverViewport(frame, scene, run, "unstable");
             _projected = null;
             if (!game.IsCurrent(frame)) return LocationState.Observing;
             if (Geometry.MapSelection(target, safe, frame.Content.Height, _teleportTries) is not { } hit)
-                return LocationState.Unavailable;
+                return RecoverViewport(frame, scene, run, "selection");
+            _selectedScale = scale;
             _detailSeenAt = run.NowMs;
             game.Act(run, scene, new(InputKind.Click, From: hit), 550);
             _teleportTries++;

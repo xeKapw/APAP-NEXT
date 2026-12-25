@@ -11,6 +11,7 @@ public sealed partial class GameSession : IDisposable
     private readonly DeliveryPopup _delivery = new();
     private readonly HatchCard _card = new();
     private readonly MenuReturn _menu = new();
+    private readonly PageRecovery _pageRecovery = new();
     private readonly Func<DeviceStatus> _device;
     private readonly Action<string> _startClient;
     private readonly bool _fight;
@@ -20,6 +21,7 @@ public sealed partial class GameSession : IDisposable
     private long _missingSince;
     private long _lastLaunch;
     private long _obscuredAt;
+    private long _lastBlackAt;
     private int _escapeStep;
     private long _lastWindow;
     private long _captureId;
@@ -176,6 +178,7 @@ public sealed partial class GameSession : IDisposable
         _delivery.Reset();
         _card.Reset();
         _menu.Reset();
+        _pageRecovery.Reset();
         _waitUntil = _missingSince = _obscuredAt = _lastWindow = 0;
         _afterFrame = -1;
         _escapeStep = 0;
@@ -309,13 +312,21 @@ public sealed partial class GameSession : IDisposable
         }
         if (_lostFocus || _lastWindow != frame.WindowId || _captureId != frame.CaptureId || _missingSince != 0)
         {
+            bool resumed = _missingSince != 0 || _lastWindow != 0;
             Reset();
             _lastWindow = frame.WindowId;
             _captureId = frame.CaptureId;
             _lostFocus = false;
+            if (resumed) _pageRecovery.Begin(run.NowMs, frame.Sequence);
         }
         long now = run.NowMs;
         if (now < _waitUntil) return null;
+        if (_pageRecovery.Waiting(now, frame.Sequence))
+        {
+            Interrupt(run, "session.waitCapture");
+            _waitUntil = now + 120;
+            return null;
+        }
         // A static window is a valid observation. It cannot confirm a change caused by a later command.
         if (frame.Sequence == _afterFrame && now - _waitUntil < 800) return null;
         seekMap |= readingPin || position?.InMap == true;
@@ -497,12 +508,15 @@ public sealed partial class GameSession : IDisposable
     private void Obstruction(Scene scene, RunContext run, Frame frame)
     {
         string top = scene.Overlay ?? scene.Page;
-        Interrupt(run, "session.obscured");
+        bool unknown = scene is { Page: "ap.unknown", Overlay: null } && !scene.Hits.ContainsKey("danger");
+        bool black = unknown && PageRecovery.Black(frame);
+        Interrupt(run, black ? "session.waitBlack" : unknown ? "session.waitPage" : "session.obscured");
         if (_block != top)
         {
             if (_fight) run.Log.Add("session.obscured", $"{scene.Page}/{top}");
             _block = top;
             _obscuredAt = run.NowMs;
+            _lastBlackAt = 0;
             _escapeStep = 0;
         }
         // Dangerous prompts never share the generic confirmation or blank-area action.
@@ -524,7 +538,20 @@ public sealed partial class GameSession : IDisposable
             if (Click(run, scene, "reconnect", 4000)) _escapeStep++;
             return;
         }
-        if (run.NowMs - _obscuredAt < 700) return;
+        long elapsed = run.NowMs - _obscuredAt;
+        if (black)
+        {
+            _lastBlackAt = run.NowMs;
+            if (elapsed >= 20000)
+            {
+                BlockedReason = "session.blackTimeout";
+                OnBlockedFrame?.Invoke(run, frame);
+            }
+            else _waitUntil = run.NowMs + 180;
+            return;
+        }
+        if (unknown && _lastBlackAt != 0 && run.NowMs - _lastBlackAt < 1200 && elapsed < 20000) return;
+        if (elapsed < (unknown ? 5000 : 700)) return;
         while (_escapeStep < 3)
         {
             switch (_escapeStep++)
@@ -542,7 +569,7 @@ public sealed partial class GameSession : IDisposable
             }
         }
         // Still on the same obstruction after the last action and its observation window.
-        BlockedReason = "session.blocked";
+        BlockedReason = unknown ? "session.unknownTimeout" : "session.blocked";
         OnBlockedFrame?.Invoke(run, frame);
     }
 

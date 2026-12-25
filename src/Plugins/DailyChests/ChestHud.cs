@@ -9,6 +9,8 @@ internal sealed class ChestHud(ChestVisionOptions options) : IDisposable
     private const int PromptRoiY = 468;
     private const int PromptRoiWidth = 150;
     private const int PromptRoiHeight = 154;
+    // Right-half text window covering only the "宝箱" glyphs inside prompt.png (excluding the shared icon + divider).
+    private static readonly Rect PromptTextCrop = new(52, 4, 40, 24);
 
     private readonly Mat _scaled = new(), _kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(5, 5));
     private readonly Dictionary<string, Mat> _templates = [];
@@ -91,7 +93,7 @@ internal sealed class ChestHud(ChestVisionOptions options) : IDisposable
     }
 
     // Centre-anchored ROIs are shifted into the unpadded image. Left HUD uses no offset.
-    internal readonly record struct Reading(bool? Mount, bool Prompt, double PromptScore, bool Currency, int? Amount, bool Essence, Rect LowRoi);
+    internal readonly record struct Reading(bool? Mount, bool Prompt, double PromptScore, double PromptTextScore, bool Currency, int? Amount, bool Essence, Rect LowRoi);
 
     public Reading Read(Mat bgr)
     {
@@ -108,8 +110,27 @@ internal sealed class ChestHud(ChestVisionOptions options) : IDisposable
         using var area = new Mat(_scaled, promptRoi);
         using var ink = new Mat();
         Cv2.CvtColor(area, ink, ColorConversionCodes.BGR2GRAY);
-        double promptScore = Match(ink, "prompt").Score;
+        var (promptScore, promptAt) = Match(ink, "prompt");
+        double promptTextScore = 0;
         bool prompt = Math.Round(promptScore, 5) >= options.PromptScore;
+        if (prompt)
+        {
+            var tmpl = _templates["prompt"];
+            if (tmpl.Width >= PromptTextCrop.Right && tmpl.Height >= PromptTextCrop.Bottom)
+            {
+                using var sub = new Mat(ink, new Rect(promptAt.X, promptAt.Y, tmpl.Width, tmpl.Height));
+                using var textSub = new Mat(sub, PromptTextCrop);
+                using var textTmpl = new Mat(tmpl, PromptTextCrop);
+                using var textRes = new Mat();
+                Cv2.MatchTemplate(textSub, textTmpl, textRes, TemplateMatchModes.CCoeffNormed);
+                Cv2.MinMaxLoc(textRes, out _, out promptTextScore);
+            }
+            else
+            {
+                promptTextScore = promptScore;
+            }
+            prompt = Math.Round(promptTextScore, 5) >= options.PromptTextScore;
+        }
         Ink(ink, new(54, 560, 185, 241), 0, true);
         var (score, at) = Match(ink, "currency");
         bool currency = Math.Round(score, 4) >= options.CurrencyScore;
@@ -129,7 +150,7 @@ internal sealed class ChestHud(ChestVisionOptions options) : IDisposable
             Cv2.AddWeighted(ink, 1.125, smooth, -.125, 0, ink);
         }
         double essence = Math.Max(Match(ink, "essence0").Score, Match(ink, "essence1").Score);
-        return new(Mounted(pad), prompt, promptScore, currency, amount, Math.Round(Math.Round(essence, 5), 4) >= options.EssenceScore, lowRoi);
+        return new(Mounted(pad), prompt, promptScore, promptTextScore, currency, amount, Math.Round(Math.Round(essence, 5), 4) >= options.EssenceScore, lowRoi);
     }
 
     internal static bool TryGetAmountRoi(Mat bgr, int x, int y, out Rect roi)

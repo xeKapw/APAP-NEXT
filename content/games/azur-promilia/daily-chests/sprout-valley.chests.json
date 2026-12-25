@@ -236,13 +236,19 @@
     {
       "chest_id": "chest-100-100802",
       "viewpoint_override_map_xy": [
-        -279.6,
-        -1057.0
+        -265.5,
+        -1035.5
       ],
       "viewpoint_altitude_above_chest_meters": 1.6,
       "force_approach": false,
       "exit_policy": "SegmentEndTeleport",
-      "before_transit_map_xy": [],
+      "before_transit_map_xy": [
+        [
+          -295.6,
+          -1112.6
+        ]
+      ],
+      "under_canopy": true,
       "is_review_flagged": false,
       "review_reason": "manual_f11_stream_side_clear_viewpoint"
     },
@@ -373,6 +379,12 @@
       ],
       "viewpoint_altitude_above_chest_meters": 1.6,
       "exit_policy": "InPlaceTakeoff",
+      "before_transit_map_xy": [
+        [
+          -1477.4,
+          -42.2
+        ]
+      ],
       "is_review_flagged": false,
       "review_reason": "manual_f11_wuyemilin_old_seg08_01_clear_viewpoint"
     },
@@ -510,7 +522,7 @@
   "teleports": [
     { "name": "tp-01", "label": "狼嚎平原·星脉节点", "map_unit_x": -929.7, "map_unit_y": -2179.9, "elevation_meters": 137.31 },
     { "name": "tp-02", "label": "倚风林地·星脉节点", "map_unit_x": 1106.9, "map_unit_y": -1185.7, "elevation_meters": 144.767 },
-    { "name": "tp-03", "label": "雾叶密林·星脉节点", "map_unit_x": -1587.8, "map_unit_y": -51.1, "elevation_meters": 166.21, "departure_clear_map_xy": [[-1543.9, -7.1]] },
+    { "name": "tp-03", "label": "雾叶密林·星脉节点", "map_unit_x": -1587.8, "map_unit_y": -51.1, "elevation_meters": 166.21 },
     { "name": "tp-04", "label": "缘岩山地·星脉节点", "map_unit_x": 1686.9, "map_unit_y": -245.2, "elevation_meters": 105.171 },
     { "name": "tp-05", "label": "迹影崖谷·星脉节点", "map_unit_x": -312.5, "map_unit_y": 1952.4, "elevation_meters": 128.74 },
     { "name": "tp-06", "label": "灰石遗迹·简易节点", "map_unit_x": -1431.5, "map_unit_y": -1158.0, "elevation_meters": 105.639 },
