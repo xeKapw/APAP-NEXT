@@ -1,5 +1,6 @@
 using Apap.Core;
 using Apap.Games.AzurPromilia.Vision;
+using Apap.Games.AzurPromilia.Minigames;
 
 namespace Apap.Games.AzurPromilia;
 
@@ -8,6 +9,8 @@ public sealed partial class GameSession : IDisposable
 {
     private readonly string? _modelRoot;
     private readonly GameVision _vision;
+    private readonly string _visualRoot;
+    private MinigameVision? _minigames;
     private readonly DeliveryPopup _delivery = new();
     private readonly HatchCard _card = new();
     private readonly MenuReturn _menu = new();
@@ -118,6 +121,7 @@ public sealed partial class GameSession : IDisposable
     /// <summary>The owner clears battles itself: positions stay valid and controls are kept while fighting.</summary>
     internal bool Fights => _fight;
     public bool IsCurrent(Frame frame) => _device().CaptureId == frame.CaptureId;
+    public MinigameVision Minigames => _minigames ??= new MinigameVision(_visualRoot);
 
     /// <param name="fight">The owner clears battles itself and must keep observing and controlling during them.</param>
     public GameSession(Settings settings, GameAssets assets, ReadText text,
@@ -127,6 +131,7 @@ public sealed partial class GameSession : IDisposable
         Func<string, RegionDecision?>? navigation = null)
     {
         _modelRoot = assets.ModelRoot;
+        _visualRoot = assets.VisualRoot;
         Settings = settings;
         Calibration = calibration ?? new(settings.TurnProfile());
         Speed = speed ?? new();
@@ -557,6 +562,7 @@ public sealed partial class GameSession : IDisposable
             finally
             {
                 Pin?.Dispose();
+                _minigames?.Dispose();
                 _vision.Dispose();
                 Locator?.Dispose();
             }

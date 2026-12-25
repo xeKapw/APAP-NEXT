@@ -1,6 +1,6 @@
 import type { FarmOverrides, Job, PartySlots, Snapshot, Summary } from './model'
 
-export const kinds = ['farm_shiny', 'farm', 'patrol', 'loop', 'condition', 'wait', 'daily', 'mail', 'harvest', 'smelt', 'mill', 'hatch', 'dailyChests', 'egg', 'shutdown'] as const
+export const kinds = ['farm_shiny', 'farm', 'patrol', 'loop', 'condition', 'wait', 'daily', 'mail', 'harvest', 'smelt', 'mill', 'hatch', 'dailyChests', 'egg', 'minigame', 'shutdown'] as const
 export type Kind = typeof kinds[number]
 export type Rule = { source: string; field: string; op: string; value: string; otherwise?: boolean; or?: boolean }
 export type ModuleLog = { summary: string; warnings: string[]; plugin: string; category: string; stepId: string; status: string; durationMs: number
@@ -10,7 +10,7 @@ export type ModuleLog = { summary: string; warnings: string[]; plugin: string; c
   routeId: string; round: number; repeat: number; jobRound: number; retry: number; startedAt: string; outputs: Record<string, unknown> }
 export type Report = { succeeded: number; failed: number; retries: number; excluded: number; cancelled: number
   recent?: ModuleLog[] }
-export const utilityKinds = ['egg', 'dailyChests', 'harvest', 'smelt', 'mill', 'hatch', 'daily', 'mail'] as const satisfies readonly Kind[]
+export const utilityKinds = ['egg', 'dailyChests', 'harvest', 'smelt', 'mill', 'hatch', 'minigame', 'daily', 'mail'] as const satisfies readonly Kind[]
 export type Row = {
   sourcePack?: Job['sourcePack']
   targets?: string[]
@@ -24,6 +24,7 @@ export type Row = {
   recipes: number[]; high: boolean; quantity: number; rescan: boolean; autoVisit?: boolean; millUntilEmpty?: boolean
   sharedFarm?: boolean
   lines?: string[]; intervalSec?: number
+  minigames?: string[]; minigameSeconds?: number; inputDelayMs?: number
   loopSource?: LoopSource
 }
 export type Plan = { id: string; name: string; rows: Row[] }
@@ -165,6 +166,7 @@ export function row(kind: Kind): Row {
   return { id: crypto.randomUUID(), kind, ...(kind === 'farm' ? {smart:true, collect:false} : {}), enabled: kind !== 'shutdown', repeats: kind === 'loop' ? 2 : 1,
     gap: 0, skip: false, seconds: kind === 'shutdown' ? 30 : kind === 'farm' ? 90 : 10, route: '', rounds: kind === 'farm' || utilityKinds.some(k => k === kind) ? 1 : 0, confirm: false,
     ...(kind === 'smelt' && { orders: Array.from({length: 12}, () => ({ recipe: -1, quantity: 0 })) }),
+    ...(kind === 'minigame' && { minigames: ['jenga', 'rhythm', 'treasure', 'kibo'], minigameSeconds: 300, inputDelayMs: 50 }),
     resume: kind === 'dailyChests', body: [], recipes: [1, 2, 3, 4, 5, 6], high: false, quantity: 0, rescan: false }
 }
 export function copy(r: Row): Row {
@@ -236,6 +238,10 @@ export function valid(data: Library): boolean {
       (r.lines === undefined ? r.intervalSec === undefined : r.kind === 'farm_shiny' && routeList(r.lines) &&
         r.lines.length > 0 && (r.intervalSec === undefined || range(r.intervalSec, 0, 86400))) &&
       (r.autoVisit === undefined || (r.kind === 'hatch' && typeof r.autoVisit === 'boolean')) &&
+      (r.kind !== 'minigame' || (Array.isArray(r.minigames) && r.minigames.length > 0 && r.minigames.length <= 4 &&
+        new Set(r.minigames).size === r.minigames.length &&
+        r.minigames.every(m => ['jenga', 'rhythm', 'treasure', 'kibo'].includes(m)) &&
+        range(r.minigameSeconds ?? 300, 1, 3600) && range(r.inputDelayMs ?? 50, 0, 150))) &&
       (r.millUntilEmpty === undefined || (r.kind === 'mill' && typeof r.millUntilEmpty === 'boolean' &&
         (!r.millUntilEmpty || (r.rounds === 1 && !r.bindings?.rounds && !(r.binding && r.target === 'rounds'))))) &&
       [r.enabled, r.skip, r.confirm, r.resume, r.high, r.rescan].every(v => typeof v === 'boolean') &&
@@ -346,6 +352,9 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
         targets: r.targets, rescan: r.rescan }); break
       case 'dailyChests': jobs.push({ ...base, plugin: 'daily-chests', routeId: r.route, category: r.map ?? '', resume: r.resume }); break
       case 'hatch': jobs.push({ ...base, plugin: 'hatch', rescan: r.rescan, ...(r.autoVisit && { autoVisit: true }) }); break
+      case 'minigame': jobs.push({ ...base, plugin: 'minigame',
+        minigames: r.minigames ?? ['jenga', 'rhythm', 'treasure', 'kibo'],
+        minigameSeconds: r.minigameSeconds ?? 300, inputDelayMs: r.inputDelayMs ?? 50 }); break
       case 'wait': break
       default: throw new Error('error.job')
     }
@@ -406,6 +415,8 @@ export function fromJob(job: Job): Row {
     ...(kind === 'farm' && job.farmSettings && { sharedFarm: true }),
     ...(kind === 'egg' && { map: job.category, targets: job.targets }),
     ...(kind === 'dailyChests' && job.category && { map: job.category }),
+    ...(kind === 'minigame' && { minigames: job.minigames ?? item.minigames,
+      minigameSeconds: job.minigameSeconds ?? 300, inputDelayMs: job.inputDelayMs ?? 50 }),
     ...(job.orders && { orders: job.orders }),
     deathRetryCount:job.deathRetryCount,
     smart:job.smart, soft:job.soft, hard:job.hard, collect:job.collect, axis: job.axis, delay: job.delay, cooldown: job.cooldown, dwell: job.dwell, route: kind === 'farm_shiny' ? '' : job.routeId || '', rounds: job.rounds, resume: job.resume,
@@ -446,7 +457,7 @@ export function readWorkflow(text: string, plans: Plan[]) {
       typeof file.clock !== 'string' || (file.clock && !/^([01]\d|2[0-3]):[0-5]\d$/.test(file.clock)) ||
       !file.plan || !valid({ plans: [file.plan], selected: file.plan.id })) throw new Error('wf.badFile')
   const source = file.plan
-  const fields = new Set([...Object.keys(row('wait')), 'lines', 'intervalSec', 'loopSource', 'autoVisit', 'millUntilEmpty', 'sharedFarm', 'orders', 'map', 'targets', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules'])
+  const fields = new Set([...Object.keys(row('wait')), 'wait', 'lines', 'intervalSec', 'loopSource', 'autoVisit', 'millUntilEmpty', 'sharedFarm', 'orders', 'map', 'targets', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules', 'minigames', 'minigameSeconds', 'inputDelayMs'])
   const all = flatten(source.rows)
   if (all.some(r => Object.keys(r).some(key => !fields.has(key)))) throw new Error('wf.badFile')
   if (workflowFile(source, file.clock).version !== file.version) throw new Error('wf.badFile')

@@ -3,14 +3,14 @@ import { useEffect, useState } from 'react'
 import { request } from './bridge'
 import type { DailyChestsPlan } from './model'
 import { FarmShinyRecords, useFoundEvents } from './FarmShinyRecords'
-import { GitBranch, Sparkles, Swords, ArrowDown, ArrowUp, ChevronDown, Hourglass, Compass, Copy, Egg, Factory, Gift, Mail, Package, Power, Repeat2, Sprout, Trash2 } from 'lucide-react'
+import { GitBranch, Sparkles, Swords, ArrowDown, ArrowUp, ChevronDown, Hourglass, Compass, Copy, Egg, Factory, Gift, Mail, Package, Power, Repeat2, Sprout, Trash2, Gamepad2 } from 'lucide-react'
 import { Variables } from './Variables'
 import { DragHandle } from './DragHandle'
 import { mapName, t } from './text'
 import { useWorkspace } from './workspace'
 import { copy, insert, packLabel, patrolSelection, utilityKinds, type Row } from './workflowPlan'
 
-export const icons = { condition: GitBranch, farm: Swords, farm_shiny: Sparkles, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, harvest: Sprout, smelt: Factory, mill: Factory, hatch: Egg, egg: Egg, dailyChests: Package, shutdown: Power }
+export const icons = { condition: GitBranch, farm: Swords, farm_shiny: Sparkles, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, harvest: Sprout, smelt: Factory, mill: Factory, hatch: Egg, egg: Egg, dailyChests: Package, minigame: Gamepad2, shutdown: Power }
 type Props = {
   list: Row[]; set: (list: Row[]) => void; open: string[]; toggle: (id: string) => void
   locked: boolean; current?: string; pick: (id: string) => void; out?: (item: Row, position?: number, nest?: number) => void
@@ -22,7 +22,7 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
   // Special kibo found on the lines of the farm batch. An open record holds its line until it is settled.
   const records = useFoundEvents()
   const loop = r.kind === 'loop'
-  function number(field: 'repeats' | 'seconds' | 'gap' | 'rounds' | 'quantity' | 'intervalSec', min: number, max: number, key = 'wf.' + field) {
+  function number(field: 'repeats' | 'seconds' | 'gap' | 'rounds' | 'quantity' | 'intervalSec' | 'minigameSeconds' | 'inputDelayMs', min: number, max: number, key = 'wf.' + field) {
     return <label>{t(key)}<input type="number" min={min} max={max} defaultValue={r[field] ?? min}
       onBlur={e => {
         const value = Math.min(max, Math.max(min, Math.trunc(Number(e.target.value))))
@@ -138,6 +138,20 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
         {t('egg.dynamic', { n: r.targets.length })}</button> : <small>{t('egg.auto')}</small>}
     </>}
     {r.kind === 'dailyChests' && check('resume', 'dailyChests.resume')}
+    {r.kind === 'minigame' && <>
+      <div className="wf-recipes">
+        {(['jenga', 'rhythm', 'treasure', 'kibo'] as const).map(mode => {
+          const list = r.minigames ?? ['jenga', 'rhythm', 'treasure', 'kibo']
+          const has = list.includes(mode)
+          return <label key={mode}><input type="checkbox" checked={has} disabled={has && list.length === 1}
+            onChange={() => patch({ minigames: has ? list.filter(v => v !== mode) : [...list, mode] })} />
+            {t('minigame.' + mode)}</label>
+        })}
+      </div>
+      {number('minigameSeconds', 1, 3600, 'minigame.seconds')}
+      {number('inputDelayMs', 0, 150, 'minigame.inputDelay')}
+      <small>{t('minigame.help')}</small>
+    </>}
     {r.kind !== 'egg' && !r.millUntilEmpty && utilityKinds.some(kind => kind === r.kind) && number('rounds', 1, 999, 'task.rounds')}
     {r.kind === 'wait' && number('seconds', 1, 86400)}
     {direct ? null : compact ? <details>
@@ -187,6 +201,7 @@ export function WorkflowRows(props: Props) {
       : r.kind === 'mill' ? r.recipes.map(n => t('recipe.' + n)).join('、') + ' × ' + (r.quantity || t('home.max'))
         + (r.millUntilEmpty ? ' · ' + t('home.millUntilEmpty') : '')
       : r.kind === 'smelt' ? t('smelt.summary', { n: r.orders?.filter(o => o.recipe >= 0).length ?? 0 })
+      : r.kind === 'minigame' ? (r.minigames ?? ['jenga', 'rhythm', 'treasure', 'kibo']).map(m => t('minigame.' + m)).join('、')
       : r.kind === 'hatch' ? [r.rescan && t('home.rescanOnce'), r.autoVisit && t('home.autoVisit')].filter(Boolean).join(' · ') : ''
     return [detail, r.kind !== 'patrol' && r.rounds > 1 && t('task.roundCount', { n: r.rounds }), r.kind !== 'loop' && r.repeats > 1 && t('wf.times', { n: r.repeats }),
       r.gap > 0 && t('wf.interval', { n: r.gap }), r.skip && t('wf.skip'), packLabel(r.sourcePack)].filter(Boolean).join(' · ')

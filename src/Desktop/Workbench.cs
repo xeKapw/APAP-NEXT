@@ -9,6 +9,7 @@ using Apap.Plugins.Home;
 using Apap.Plugins.DailyChests;
 using Apap.Plugins.EggThief;
 using Apap.Plugins.ShinyFarm;
+using Apap.Plugins.AutoMinigame;
 using Apap.Windows;
 
 namespace Apap.Desktop;
@@ -508,7 +509,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         }
     }
 
-    private static readonly PluginSpec[] Plugins = [FarmBatch.Spec, Patrol.Spec, Farm.Spec, Rewards.Spec, Harvest.Spec, Smelt.Spec, HomeTask.Mill, HomeTask.Hatch, DailyChestsActivity.Spec, EggActivity.Spec];
+    private static readonly PluginSpec[] Plugins = [FarmBatch.Spec, Patrol.Spec, Farm.Spec, Rewards.Spec, Harvest.Spec, Smelt.Spec, HomeTask.Mill, HomeTask.Hatch, DailyChestsActivity.Spec, EggActivity.Spec, AutoMinigameTask.Spec];
 
     private GameLibrary OpenLibrary(string locale) => new(_root, _content, Build, locale, _log, ValidateJob,
         pack => PackFiles.ValidateState(pack, Plugins.Select(p => p.Id), ProfileStateVersions(pack.Id)));
@@ -524,6 +525,8 @@ internal sealed partial class Workbench : IAsyncDisposable
         if (job.Party != null && job.Plugin != FarmBatch.Spec.Id) throw new DataError("error.job");
         if (job.AutoVisit && (job.Plugin != "hatch" || job.Loop)) throw new DataError("error.job");
         if (job.MillUntilEmpty && job.Plugin != "mill") throw new DataError("error.job");
+        if ((job.Minigames != null || job.MinigameSeconds != 300 || job.InputDelayMs != 50) &&
+            job.Plugin != AutoMinigameTask.Spec.Id) throw new DataError("error.job");
         bool valid = job.Plugin == Farm.Spec.Id ? Farm.Accepts(job) :
             job.Plugin == FarmBatch.Spec.Id ? FarmBatch.Accepts(job) :
             job.Plugin == Patrol.Spec.Id ? Patrol.Accepts(job) :
@@ -532,6 +535,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             job.Plugin == Smelt.Spec.Id ? Smelt.Accepts(job) :
             job.Plugin == EggActivity.Spec.Id ? EggActivity.Accepts(job) :
             job.Plugin == DailyChestsActivity.Spec.Id ? DailyChestsActivity.Accepts(job) :
+            job.Plugin == AutoMinigameTask.Spec.Id ? AutoMinigameTask.Accepts(job) :
             job.Plugin is "mill" or "hatch" ? HomeTask.Accepts(job) : throw new DataError("error.plugin");
         if (!valid) throw new DataError("error.job");
     }
@@ -699,6 +703,8 @@ internal sealed partial class Workbench : IAsyncDisposable
                         };
                     return activity;
                 }
+                if (job.Plugin == AutoMinigameTask.Spec.Id)
+                    return new AutoMinigameTask(session, job);
                 if (job.Plugin == Farm.Spec.Id) return new Farm(session, target.Atlas, routes[job.RouteId], job,
                     KiboCatalog(target.Atlas.Id).Sites.Where(s => s.Kind == "boss").ToArray());
                 return patrol ? new Patrol(session, target.Atlas, routes[job.RouteId],

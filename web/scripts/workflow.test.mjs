@@ -368,3 +368,22 @@ test('egg selection preserves the map, fixed nests and optional suspects through
   assert.ok(!check({ ...selected, map: 'other' }))
   assert.ok(!check({ ...selected, route: 'unrelated' }))
 })
+
+test('minigame row compiles, exports and round-trips selected modes and timing', () => {
+  const task = { ...row('minigame'), minigames: ['rhythm', 'kibo'], minigameSeconds: 95, inputDelayMs: 37 }
+  const saved = readWorkflow(JSON.stringify(workflowFile(plan(task), '')), []).plan
+  assert.deepEqual(saved.rows[0].minigames, task.minigames)
+  const { jobs } = compile(saved, [], '')
+  assert.equal(jobs[0].plugin, 'minigame')
+  assert.deepEqual(jobs[0].minigames, ['rhythm', 'kibo'])
+  assert.equal(jobs[0].minigameSeconds, 95)
+  assert.equal(jobs[0].inputDelayMs, 37)
+  const restored = fromJob(jobs[0])
+  assert.equal(restored.kind, 'minigame')
+  assert.deepEqual(restored.minigames, task.minigames)
+  assert.equal(restored.minigameSeconds, 95)
+  assert.equal(restored.inputDelayMs, 37)
+  assert.ok(!check({ ...task, minigames: [] }) && !check({ ...task, minigames: ['rhythm', 'rhythm'] }) &&
+    !check({ ...task, minigames: ['unknown'] }) && !check({ ...task, minigameSeconds: 0 }) &&
+    !check({ ...task, inputDelayMs: 151 }))
+})

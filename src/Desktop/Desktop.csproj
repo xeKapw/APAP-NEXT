@@ -19,6 +19,7 @@
     <ProjectReference Include="../Plugins/DailyChests/DailyChests.csproj"/>
     <ProjectReference Include="../Plugins/EggThief/EggThief.csproj"/>
     <ProjectReference Include="../Plugins/ShinyFarm/ShinyFarm.csproj"/>
+    <ProjectReference Include="../Plugins/AutoMinigame/AutoMinigame.csproj"/>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
     <Content Include="../../web/src/engine-zh.json" Link="content/ui/engine-zh.json" CopyToOutputDirectory="PreserveNewest"/>
     <Content Include="../../web/src/zh-CN.json" Link="content/ui/zh-CN.json" CopyToOutputDirectory="PreserveNewest"/>

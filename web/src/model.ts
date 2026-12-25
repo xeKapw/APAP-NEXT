@@ -159,7 +159,10 @@ export type Job = {
   smart?: boolean; soft?: number; hard?: number; collect?: boolean; fightSeconds?: number; axis?: string[]; delay?: number; cooldown?: number; dwell?: number
   deathRetryCount?: number
   targets?: string[]
-  plugin: 'egg' | 'farm_shiny' | 'farm' | 'patrol' | 'rewards' | 'mill' | 'hatch' | 'harvest' | 'smelt' | 'daily-chests'
+  plugin: 'egg' | 'farm_shiny' | 'farm' | 'patrol' | 'rewards' | 'mill' | 'hatch' | 'harvest' | 'smelt' | 'daily-chests' | 'minigame'
+  minigames?: string[]
+  minigameSeconds?: number
+  inputDelayMs?: number
   orders?: { recipe: number; quantity: number }[]
   recipe?: number
   recipes?: number[]

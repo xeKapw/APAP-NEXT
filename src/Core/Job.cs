@@ -14,7 +14,8 @@ public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, boo
     int Cooldown = 5, int Dwell = 0,
     bool Smart = false, int Soft = 0, int Hard = 0, bool Collect = true, int DeathRetryCount = 0,
     ProductionOrder[]? Orders = null, bool AutoVisit = false, string[]? Lines = null, bool MillUntilEmpty = false,
-    PartySlots? Party = null, FarmOverrides? FarmSettings = null, string[]? Targets = null)
+    PartySlots? Party = null, FarmOverrides? FarmSettings = null, string[]? Targets = null,
+    string[]? Minigames = null, int MinigameSeconds = 300, int InputDelayMs = 50)
 {
     // The playlist copied into this step, independent of the plugin and the current subscription.
     public PackVersion? SourcePack { get; init; }
