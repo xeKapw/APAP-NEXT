@@ -5,6 +5,7 @@
 >
 > - 最新版本下载：[主仓库 Releases](https://github.com/xeKapw/AzurPromilia-AutoPilot/releases)
 > - 问题反馈与建议：[主仓库 Issues](https://github.com/xeKapw/AzurPromilia-AutoPilot/issues)
+- 开源协议：本仓库与主仓库代码均遵循 **GNU AGPL-3.0** 协议
 # APAP NEXT
 
 **日服适配（实验性，默认关闭）**：在插件管理中启用，首次使用请核对 `AzurPromiliaJP` 窗口和按键。任务和工作流沿用普通客户端的启用设置。跨区连续失败时会暂停，请手动切至目标地区后继续。每日宝箱支持日文交互、奖励和首领传送名称。各模块仍需在日服实机核验，建议先单独试跑。切换前请停止运行；切换会取消孵化回访。日服使用本地 OCR 模型和独立日文词表，窗口、按键、校准参数、宝箱账本和家园索引保存在数据目录的 `ja-JP/` 中；关闭插件后恢复原客户端配置。路线和历史记录仍共用。日文词表与首领名称对照参考用户提供的 `APAP-NEXT-alpha-v0.1.1-ja` 适配包。
